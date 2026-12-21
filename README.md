@@ -16,6 +16,19 @@ Built for **ForgeHacks 2026**.
 8. **Automatic Repair Loop** — Failed checks route back to the responsible task with failure evidence injected into the next attempt's brief.
 9. **Human Diff Review & Explicit Merge** — Review unified diffs, scope badges, and verification evidence before clicking **Confirm Merge** (`--no-ff`). No silent merges, pushes, resets, or destructive actions.
 
+## Multiplayer Rooms & Live Hooks
+
+- **Share Room & Mobile Companion (`--lan` / QR `/join`)** — Run `npm start -- --lan` (or set `FORGE_LAN=1`) to expose the room on your local network. Click **Share Room** to generate a revocable invite with a 6-character room code (`FRG-XXX`), LAN/Local URLs, and a zero-dependency scannable QR code SVG. Guests join via `/join` with role-based permissions (`host`, `editor`, `viewer`) — viewers are read-only, editors can collaborate/approve/comment/handoff, and hosts control invites, kicks, and merges.
+- **Header Presence Dock & Follow Mode** — Live avatars distinguish humans (circular initials) from AI agents (rounded-square badges with status dots). Click any participant chip to jump to their active view/task.
+- **Live Hooks Engine & 5 Built-in Recipes** — Every `PreToolUse`, `PostToolUse`, `Stop`, `Verification`, `Approval`, `Overlap`, and `Handoff` event streams into the **Hooks** rail with filter tabs, expandable JSON payloads, and live policy toggles:
+  - `enforce-owned-paths` (`PreToolUse`, `deny`) — segment-aware glob scope guard
+  - `approve-shell-commands` (`PreToolUse`, `ask`) — pauses guarded shell commands in **Needs You** until a human clicks Approve/Deny
+  - `block-leaked-secrets` (`PostToolUse`, `deny`) — canonical secret detector & redactor (JWT, Bearer, Stripe, GitHub, AWS, OpenAI/Anthropic, DB URLs, private keys)
+  - `auto-verify-on-stop` (`Stop`, `allow`) — runs independent verification automatically when an agent finishes
+  - `warn-overlapping-edits` (`PreToolUse`, `ask`) — flags edits overlapping active sibling tasks before they collide
+- **Claude Code HTTP Hook Integration** — Open **Share Room → Connect Claude Code** (or `GET /api/hooks/claude-config`) for a ready-to-paste `.claude/settings.json` snippet forwarding `PreToolUse`, `PostToolUse`, and `Stop` hooks to `POST /api/hooks/:eventType` using `$FORGE_AGENT_TOKEN`.
+- **`@mentions`, Anchored Comments & Pass-the-Baton Handoffs** — Use `@agent` / `@human` / `@task` autocomplete in the room feed and live WS `stdin` bar, pin comments directly on diff lines or hook events (with **Send to @agent**), and pass task ownership cleanly with branch/worktree context and decisions via **Handoff** (`forge handoff`).
+
 ## Requirements
 
 - **Node.js 24+** (uses built-in `node:sqlite` and native TypeScript type stripping)
@@ -59,8 +72,10 @@ npm run security:scan  # Zero-dependency secret & forbidden-file check
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design, security boundaries, and shared contracts.
 
 - `packages/protocol` — Shared runtime-free TypeScript wire contracts
-- `apps/host/src/runtime` — Provider discovery, safe executable resolution, env redaction, session manager
-- `apps/host/src/agents` — Scoped `forge` CLI, brief generator, built-in local demo simulator
+- `apps/host/src/hooks` — Live `HookEngine`, 5 toggleable recipes, Claude Code HTTP hook adapter
+- `apps/host/src/collab` — Multiplayer `RoomManager`, RBAC, zero-dep ISO/IEC 18004 QR SVG generator, `HookEnginePort`
+- `apps/host/src/runtime` — Provider discovery, safe executable resolution, canonical secret detection/redaction, session manager
+- `apps/host/src/agents` — Scoped `forge` CLI (`hook`, `handoff`, `send`, `inbox --peek`, `done`, `blocked`), brief generator, local demo simulator
 - `apps/host/src/orchestration` — Task DAG planner, conflict detector, scheduler, orchestration state machine
 - `apps/host/src/db` — SQLite persistence (`node:sqlite`), hashed agent tokens, audit log
 - `apps/host/src/git` — Safe shell-free Git wrapper, worktree isolation, diff/review, `--no-ff` merge gate

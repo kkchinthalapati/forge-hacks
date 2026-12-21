@@ -627,14 +627,15 @@ describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
       expect(overlapRes.json().matchedRuleKeys).toContain('warn-overlapping-edits');
       expect(overlapRes.json().overlappingTaskIds?.length).toBeGreaterThanOrEqual(1);
 
-      // Pause + approve long-poll roundtrip
+      // Pause + approve long-poll roundtrip (guarded command triggers approve-shell-commands)
+      const guardedCmd = 'npm install lodash';
       const hookPromise = h.server.inject({
         method: 'POST',
         url: '/api/hooks/PreToolUse',
         headers: { 'x-forge-agent-token': agentToken },
         payload: {
           toolName: 'Bash',
-          command: 'npm test',
+          command: guardedCmd,
           waitForApprovalMs: 4000,
         },
       });
@@ -642,7 +643,7 @@ describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
       // Wait briefly for pending approval row to appear, then approve it as host
       let pendingId: string | null = null;
       for (let i = 0; i < 40; i++) {
-        const pending = h.db.listApprovals(project.id).find((a) => a.status === 'pending' && a.command === 'npm test');
+        const pending = h.db.listApprovals(project.id).find((a) => a.status === 'pending' && a.command === guardedCmd);
         if (pending) {
           pendingId = pending.id;
           break;

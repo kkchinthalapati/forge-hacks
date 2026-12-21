@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import type { AgentSession, AgentState } from '@forge/protocol';
+import { sessionBriefFileName } from '../agents/brief.ts';
 import { findProvider } from './providers.ts';
 import { buildAgentEnv, redactText } from './redact.ts';
 import { planSpawn, resolveExecutable } from './resolveExecutable.ts';
@@ -78,16 +79,21 @@ export class SessionManager extends EventEmitter<{
     const sessionId = randomUUID();
     const agentsDir = path.join(input.cwd, '.forge', 'agents');
     mkdirSync(agentsDir, { recursive: true });
-    const briefPath = path.join(agentsDir, `${sessionId.slice(0, 8)}.md`);
+    const briefPath = path.join(agentsDir, sessionBriefFileName(sessionId));
     writeFileSync(briefPath, input.briefMarkdown, 'utf8');
-    // Also mirror to .forge/agents/brief.md so prompts referencing the canonical worktree brief path resolve cleanly.
-    writeFileSync(path.join(agentsDir, 'brief.md'), input.briefMarkdown, 'utf8');
+    // Mirror to .forge/agents/brief.md only when no other active session shares this worktree path.
+    const sharedCwdActive = [...this.handles.values()].some((h) => h.session.cwd === input.cwd);
+    if (!sharedCwdActive) {
+      writeFileSync(path.join(agentsDir, 'brief.md'), input.briefMarkdown, 'utf8');
+    }
 
     const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
     const currentPath = process.env[pathKey] ?? '';
     const extraEnv: Record<string, string> = {
       [pathKey]: `${input.binDir}${path.delimiter}${currentPath}`,
       FORGE_API: input.apiUrl,
+      FORGE_HOST_URL: input.apiUrl,
+      FORGE_HOOK_URL: `${input.apiUrl.replace(/\/+$/, '')}/api/hooks`,
       FORGE_AGENT_TOKEN: input.agentToken,
       FORGE_WORKSPACE_ID: input.projectId,
       FORGE_AGENT_BRIEF: briefPath,

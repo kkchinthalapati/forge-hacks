@@ -28,12 +28,15 @@ import type {
 } from '@forge/protocol';
 import {
   canEditorMutate,
-  createFallbackHookEngine,
   isHostRole,
-  normalizeHookRequest,
   RoomManager,
   type HookEnginePort,
 } from './collab/index.ts';
+import {
+  buildClaudeHookSettings,
+  HookEngine,
+  normalizeHookPayload,
+} from './hooks/index.ts';
 import { ForgeError, OrchestrationService } from './orchestration/orchestrationService.ts';
 import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
@@ -146,22 +149,137 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     broadcastRoom();
   });
 
-  const hookEngine: HookEnginePort = opts.hookEngine ?? createFallbackHookEngine({
-    db: orchestration.db,
-    onHookEvent: (event) => {
-      broadcast({ type: 'hook-event', event });
-    },
-    onPolicyUpdated: (policy) => {
-      broadcast({ type: 'hook-policy-updated', policy });
-    },
-    onApprovalCreated: (approval) => {
-      orchestration.createHookApproval(approval);
-    },
-    waitForApproval: (approvalId, timeoutMs) => roomManager.waitForApproval(approvalId, timeoutMs),
-    onStopVerify: (taskId, actor) => {
-      void orchestration.triggerVerification(taskId, actor).catch(() => {});
-    },
-  });
+  const createRealHookEnginePort = (): HookEnginePort => {
+    // Capture human decision metadata (decidedBy + note) so the returned HookDecisionResponse includes it cleanly.
+    const approvalMeta = new Map<string, { decidedBy: string; note: string | null }>();
+
+    const engine = new HookEngine({
+      getPolicies: (projectId) => orchestration.db.listHookPolicies(projectId),
+      updatePolicy: (ruleKey, patch, projectId) => {
+        const updated = orchestration.db.updateHookPolicy(ruleKey, patch, projectId);
+        if (!updated) throw new ForgeError(404, `Hook policy not found: ${ruleKey}`);
+        return updated;
+      },
+      getTaskContext: (taskId) => {
+        const ctx = orchestration.getTaskContext(taskId);
+        if (!ctx) return null;
+        return {
+          taskId: ctx.task.id,
+          missionId: ctx.task.missionId,
+          projectId: ctx.task.projectId,
+          title: ctx.task.title,
+          ownedPaths: ctx.ownedPaths,
+          worktreePath: ctx.task.worktreePath,
+          activeSiblingTasks: ctx.siblingTasks,
+        };
+      },
+      saveEvent: (event) => {
+        orchestration.db.addHookEvent(event);
+        return event;
+      },
+      createApproval: (req) => {
+        const approval = {
+          id: `${req.hookEventId}-approval`,
+          projectId: req.projectId ?? '',
+          missionId: req.missionId,
+          taskId: req.taskId,
+          sessionId: req.sessionId,
+          kind: req.kind,
+          title: req.title,
+          description: req.description,
+          status: 'pending' as const,
+          requestedBy: req.requestedBy,
+          decidedBy: null,
+          decisionNote: null,
+          toolName: req.toolName,
+          targetPath: req.targetPath,
+          command: req.command,
+          hookEventId: req.hookEventId,
+          createdAt: Date.now(),
+          decidedAt: null,
+        };
+        if (req.projectId) {
+          return orchestration.createHookApproval(approval);
+        }
+        return approval;
+      },
+      waitForApproval: async (approvalId, timeoutMs) => {
+        const outcome = await roomManager.waitForApproval(approvalId, timeoutMs);
+        if (outcome === 'timeout') return 'timeout';
+        approvalMeta.set(approvalId, { decidedBy: outcome.decidedBy, note: outcome.note });
+        return outcome.decision;
+      },
+      emitEvent: (event) => {
+        broadcast({ type: 'hook-event', event });
+      },
+      emitPolicyUpdated: (policy) => {
+        broadcast({ type: 'hook-policy-updated', policy });
+      },
+      triggerVerification: (taskId) => {
+        void orchestration.triggerVerification(taskId, 'hook:stop').catch(() => {});
+      },
+      postOverlapNotice: (notice) => {
+        if (!notice.projectId) return;
+        orchestration.sendMessage(
+          {
+            projectId: notice.projectId,
+            missionId: notice.missionId,
+            taskId: notice.taskId,
+            toTarget: 'human',
+            kind: 'discovery',
+            body: notice.summary,
+          },
+          { kind: 'forge', id: 'hooks', name: 'FORGE Hooks' },
+        );
+      },
+    });
+
+    return {
+      async evaluate(req, ctx) {
+        const normalized = normalizeHookPayload(
+          {
+            ...req,
+            projectId: req.projectId ?? ctx?.projectId ?? null,
+            taskId: req.taskId ?? ctx?.taskId ?? null,
+            sessionId: req.sessionId ?? ctx?.sessionId ?? null,
+            agentName: req.agentName ?? ctx?.agentName ?? null,
+          },
+          req.eventType,
+        );
+        const res = await engine.evaluate(normalized);
+        if (res.approvalId) {
+          const meta = approvalMeta.get(res.approvalId);
+          approvalMeta.delete(res.approvalId);
+          if (meta) {
+            const verb = res.decision === 'allow' ? 'Approved' : res.decision === 'deny' ? 'Denied' : 'Pending';
+            return {
+              ...res,
+              reason: meta.note ? `${verb} by ${meta.decidedBy}: ${meta.note}` : `${verb} by ${meta.decidedBy}.`,
+            };
+          }
+        }
+        return res;
+      },
+      listEvents(projectId, limit = 200) {
+        return orchestration.db.listHookEvents(projectId, limit);
+      },
+      listPolicies(projectId = null) {
+        return engine.listPolicies(projectId);
+      },
+      updatePolicy(ruleKey, patch, projectId = null) {
+        const existing = orchestration.db.getHookPolicy(ruleKey, projectId);
+        if (!existing) return null;
+        return engine.updatePolicy(ruleKey, patch, projectId);
+      },
+      getClaudeConfig(baseUrl, projectIdOrPlaceholder) {
+        // Second arg is projectId when called from /api/hooks/claude-config, or token placeholder when called by legacy callers.
+        const projectId = projectIdOrPlaceholder && !projectIdOrPlaceholder.includes('$') ? projectIdOrPlaceholder : null;
+        return buildClaudeHookSettings(baseUrl, projectId) as unknown as Record<string, unknown>;
+      },
+    };
+  };
+
+  const hookEngine: HookEnginePort = opts.hookEngine ?? createRealHookEnginePort();
 
   const onChanged = (projectId: string | null, reason: string) => {
     broadcast({ type: 'state-changed', projectId, reason });
@@ -478,8 +596,8 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   app.post('/api/room/revoke', { preHandler: requireHost }, async (req) => {
-    const body = (req.body as { inviteId?: string } | undefined) ?? {};
-    const revoked = roomManager.revokeInvites(body.inviteId);
+    const body = (req.body as { inviteId?: string; tokenId?: string } | undefined) ?? {};
+    const revoked = roomManager.revokeInvites(body.inviteId ?? body.tokenId);
     broadcastRoom();
     return { ok: true, revoked };
   });
@@ -533,18 +651,26 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     }
 
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    const normalized = normalizeHookRequest(body, eventType);
+    const normalized = normalizeHookPayload(body, (eventType as Parameters<typeof normalizeHookPayload>[1]) || 'PreToolUse');
     const effectiveTaskId = normalized.taskId ?? taskId;
     const taskCtx = effectiveTaskId ? orchestration.getTaskContext(effectiveTaskId) : null;
     const effectiveProjectId = normalized.projectId ?? projectId ?? taskCtx?.task.projectId ?? null;
 
     return hookEngine.evaluate(
       {
-        ...normalized,
+        eventType: normalized.eventType,
         projectId: effectiveProjectId,
+        missionId: normalized.missionId ?? taskCtx?.task.missionId ?? null,
         taskId: effectiveTaskId,
         sessionId: normalized.sessionId ?? sessionId,
         agentName: normalized.agentName ?? agentName,
+        toolName: normalized.toolName,
+        targetPath: normalized.targetPath,
+        command: normalized.command,
+        content: normalized.content,
+        summary: normalized.summary,
+        payload: normalized.payload,
+        waitForApprovalMs: normalized.waitForApprovalMs,
       },
       {
         sessionId: normalized.sessionId ?? sessionId,
@@ -573,14 +699,15 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     const body = (req.body as (UpdateHookPolicyRequest & { projectId?: string | null }) | undefined) ?? {};
     const updated = hookEngine.updatePolicy(ruleKey, body, body.projectId ?? null);
     if (!updated) return reply.code(404).send({ error: `Hook policy not found: ${ruleKey}` });
-    broadcast({ type: 'hook-policy-updated', policy: updated });
     return updated;
   });
 
   app.get('/api/hooks/claude-config', { preHandler: requireRead }, async (req) => {
-    const q = req.query as { baseUrl?: string };
-    const baseUrl = q.baseUrl?.trim() || `http://127.0.0.1:${port}`;
-    return hookEngine.getClaudeConfig(baseUrl);
+    const q = req.query as { baseUrl?: string; projectId?: string };
+    const lanAddrs = lanEnabled ? roomManager.getLanAddresses() : [];
+    const fallbackBase = lanAddrs.length > 0 ? `http://${lanAddrs[0]}:${port}` : `http://127.0.0.1:${port}`;
+    const baseUrl = q.baseUrl?.trim() || fallbackBase;
+    return hookEngine.getClaudeConfig(baseUrl, q.projectId || undefined);
   });
 
   // ---- Anchored Comments API ----
