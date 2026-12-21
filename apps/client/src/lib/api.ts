@@ -1,16 +1,34 @@
 import type {
+  AnchoredComment,
   ApprovalRequest,
+  CommentTargetType,
+  CreateCommentRequest,
   CreateContextRequest,
+  CreateHandoffRequest,
   CreateMissionRequest,
   CreateProjectRequest,
   DecideApprovalRequest,
   GitDiffResult,
   GitReview,
+  HandoffRecord,
+  HookDecision,
+  HookDecisionRequest,
+  HookDecisionResponse,
+  HookEvent,
+  HookEventType,
+  HookPolicy,
+  JoinRoomResponse,
   Mission,
+  ParticipantStatus,
   Project,
   ResolveConflictRequest,
+  RoomInvite,
+  RoomParticipant,
+  RoomRole,
+  RoomState,
   SendMessageRequest,
   Task,
+  UpdateCommentRequest,
   UpdateTaskPlanRequest,
   VerificationReport,
   VerifyConfig,
@@ -20,7 +38,14 @@ import type {
 /** Body accepted by POST /api/missions/:id/tasks (host addManualTask). */
 export type AddTaskRequest = { title: string } & Omit<UpdateTaskPlanRequest, 'title'>;
 
-const TOKEN_KEY = 'forge_hacks_token';
+const OWNER_TOKEN_KEY = 'forge_hacks_token';
+const GUEST_TOKEN_KEY = 'forge_guest_token';
+const GUEST_NAME_KEY = 'forge_guest_name';
+const GUEST_ROLE_KEY = 'forge_guest_role';
+
+export function isJoinRoute(): boolean {
+  return window.location.pathname === '/join' || window.location.pathname === '/join/';
+}
 
 export function captureTokenFromHash(): string | null {
   const hash = window.location.hash;
@@ -28,24 +53,75 @@ export function captureTokenFromHash(): string | null {
     const params = new URLSearchParams(hash.slice(1));
     const token = params.get('token');
     if (token) {
-      localStorage.setItem(TOKEN_KEY, token);
+      localStorage.setItem(OWNER_TOKEN_KEY, token);
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
       return token;
     }
   }
-  return localStorage.getItem(TOKEN_KEY);
+  return localStorage.getItem(OWNER_TOKEN_KEY);
 }
 
 export function setStoredToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token.trim());
+  localStorage.setItem(OWNER_TOKEN_KEY, token.trim());
 }
 
 export function clearStoredToken(): void {
-  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(OWNER_TOKEN_KEY);
 }
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return localStorage.getItem(OWNER_TOKEN_KEY);
+}
+
+/* ---- Guest session storage (separate from host owner token) ---- */
+
+export interface GuestSession {
+  token: string;
+  displayName: string;
+  role: RoomRole;
+}
+
+export function getGuestSession(): GuestSession | null {
+  const token = sessionStorage.getItem(GUEST_TOKEN_KEY);
+  const displayName = sessionStorage.getItem(GUEST_NAME_KEY);
+  const role = (sessionStorage.getItem(GUEST_ROLE_KEY) as RoomRole | null) ?? 'editor';
+  if (!token || !displayName) return null;
+  return { token, displayName, role };
+}
+
+export function setGuestSession(session: GuestSession): void {
+  sessionStorage.setItem(GUEST_TOKEN_KEY, session.token.trim());
+  sessionStorage.setItem(GUEST_NAME_KEY, session.displayName.trim());
+  sessionStorage.setItem(GUEST_ROLE_KEY, session.role);
+}
+
+export function clearGuestSession(): void {
+  sessionStorage.removeItem(GUEST_TOKEN_KEY);
+  sessionStorage.removeItem(GUEST_NAME_KEY);
+  sessionStorage.removeItem(GUEST_ROLE_KEY);
+}
+
+/** Resolve the active auth token: guest session on /join or when no owner token is stored. */
+export function getActiveAuth(): { token: string | null; isGuest: boolean; displayName: string | null; role: RoomRole | null } {
+  const owner = getStoredToken();
+  const guest = getGuestSession();
+  if (isJoinRoute() && guest) {
+    return { token: guest.token, isGuest: true, displayName: guest.displayName, role: guest.role };
+  }
+  if (owner) {
+    return { token: owner, isGuest: false, displayName: null, role: 'host' };
+  }
+  if (guest) {
+    return { token: guest.token, isGuest: true, displayName: guest.displayName, role: guest.role };
+  }
+  return { token: null, isGuest: false, displayName: null, role: null };
+}
+
+/** Render a raw SVG string safely as a data URL for <img> tags (never dangerouslySetInnerHTML). */
+export function svgToDataUrl(svg: string): string {
+  const trimmed = svg.trim();
+  if (!trimmed.startsWith('<svg')) return '';
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`;
 }
 
 export class ApiError extends Error {
@@ -56,8 +132,8 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const token = getStoredToken();
+async function req<T>(method: string, path: string, body?: unknown, options?: { authToken?: string | null; skipAuth?: boolean }): Promise<T> {
+  const token = options?.skipAuth ? null : options?.authToken !== undefined ? options.authToken : getActiveAuth().token;
   const res = await fetch(path, {
     method,
     headers: {
@@ -80,9 +156,27 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+function queryString(params: Record<string, string | number | null | undefined>): string {
+  const sp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+export interface ClaudeHookConfigResponse {
+  projectId?: string | null;
+  settings?: Record<string, unknown>;
+  snippet?: string;
+  config?: Record<string, unknown>;
+  hookUrl?: string;
+}
+
 export const api = {
+  // Core workspace
   snapshot: (projectId?: string | null) =>
-    req<WorkspaceSnapshot>('GET', `/api/snapshot${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`),
+    req<WorkspaceSnapshot>('GET', `/api/snapshot${queryString({ projectId })}`),
   addProject: (body: CreateProjectRequest) => req<Project>('POST', '/api/projects', body),
   updateVerifyConfig: (projectId: string, body: Partial<VerifyConfig>) =>
     req('PATCH', `/api/projects/${projectId}/verify-config`, body),
@@ -95,7 +189,7 @@ export const api = {
   retryTask: (taskId: string) => req('POST', `/api/tasks/${taskId}/retry`),
   reviewTask: (taskId: string) => req<GitReview>('GET', `/api/tasks/${taskId}/review`),
   diffTaskFile: (taskId: string, filePath: string) =>
-    req<GitDiffResult>('GET', `/api/tasks/${taskId}/diff?path=${encodeURIComponent(filePath)}`),
+    req<GitDiffResult>('GET', `/api/tasks/${taskId}/diff${queryString({ path: filePath })}`),
   mergeTask: (taskId: string, commitMessage?: string) =>
     req<{ task: unknown; commitHash: string }>('POST', `/api/tasks/${taskId}/merge`, { confirm: true, commitMessage }),
   scanConflicts: (projectId: string) => req('POST', '/api/conflicts/scan', { projectId }),
@@ -107,4 +201,40 @@ export const api = {
   addContext: (body: CreateContextRequest) => req('POST', '/api/context', body),
   deleteContext: (id: string) => req('DELETE', `/api/context/${id}`),
   stopSession: (sessionId: string) => req('POST', `/api/sessions/${sessionId}/stop`),
+
+  // Hooks & Guardrails
+  postHookEvent: (eventType: HookEventType, body: HookDecisionRequest) =>
+    req<HookDecisionResponse>('POST', `/api/hooks/${encodeURIComponent(eventType)}`, body),
+  listHookEvents: (params?: { projectId?: string | null; eventType?: HookEventType; taskId?: string; limit?: number }) =>
+    req<HookEvent[]>('GET', `/api/hooks/events${queryString(params ?? {})}`),
+  listHookPolicies: (projectId?: string | null) =>
+    req<HookPolicy[]>('GET', `/api/hooks/policies${queryString({ projectId })}`),
+  updateHookPolicy: (ruleKey: string, body: { enabled?: boolean; action?: HookDecision; projectId?: string | null }) =>
+    req<HookPolicy>('PATCH', `/api/hooks/policies/${encodeURIComponent(ruleKey)}`, body),
+  getClaudeHookConfig: (projectId?: string | null) =>
+    req<ClaudeHookConfigResponse>('GET', `/api/hooks/claude-config${queryString({ projectId })}`),
+
+  // Multiplayer Room & Presence
+  getRoom: () => req<RoomState>('GET', '/api/room'),
+  createInvite: (body: { role: 'editor' | 'viewer'; ttlMinutes?: number }) =>
+    req<RoomInvite>('POST', '/api/room/invite', body),
+  revokeInvite: (tokenId: string) => req<{ ok?: boolean }>('POST', '/api/room/revoke', { tokenId }),
+  joinRoom: (body: { roomCode?: string; joinToken?: string; displayName: string }) =>
+    req<JoinRoomResponse>('POST', '/api/room/join', body, { skipAuth: true }),
+  listParticipants: () => req<RoomParticipant[]>('GET', '/api/room/participants'),
+  kickParticipant: (id: string) => req<{ ok?: boolean }>('POST', `/api/room/participants/${encodeURIComponent(id)}/kick`),
+  updatePresence: (body: { activeView?: string | null; activeTaskId?: string | null; status?: ParticipantStatus }) =>
+    req<RoomParticipant>('PATCH', '/api/room/presence', body),
+
+  // Anchored Comments
+  listComments: (params?: { projectId?: string | null; targetType?: CommentTargetType; targetId?: string; taskId?: string }) =>
+    req<AnchoredComment[]>('GET', `/api/comments${queryString(params ?? {})}`),
+  createComment: (body: CreateCommentRequest) => req<AnchoredComment>('POST', '/api/comments', body),
+  updateComment: (id: string, body: UpdateCommentRequest) =>
+    req<AnchoredComment>('PATCH', `/api/comments/${encodeURIComponent(id)}`, body),
+
+  // Handoffs ("Pass the Baton")
+  listHandoffs: (params?: { projectId?: string | null; taskId?: string }) =>
+    req<HandoffRecord[]>('GET', `/api/handoffs${queryString(params ?? {})}`),
+  createHandoff: (body: CreateHandoffRequest) => req<HandoffRecord>('POST', '/api/handoffs', body),
 };

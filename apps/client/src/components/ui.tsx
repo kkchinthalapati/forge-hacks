@@ -1,21 +1,24 @@
 import React, { useEffect, useId, useRef } from 'react';
-import { X } from 'lucide-react';
-import { toneClass, type StatusMeta, type Tone } from '../lib/status.ts';
+import { Bot, X } from 'lucide-react';
+import type { ParticipantKind, ParticipantStatus, RoomRole } from '@forge/protocol';
+import { initials } from '../lib/mentions.ts';
+import { participantStatusTone, roleLabel, roleTone, toneClass, type StatusMeta, type Tone } from '../lib/status.ts';
 
 const cx = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' ');
 export { cx };
 
 /* ---------- Button ---------- */
 
-type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success';
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success' | 'needs';
 type ButtonSize = 'sm' | 'md';
 
 const variantClass: Record<ButtonVariant, string> = {
   primary: 'bg-fg text-canvas hover:bg-white border border-transparent font-medium',
-  secondary: 'bg-raised text-fg border border-line-strong hover:bg-hover hover:border-[#3c3c43]',
+  secondary: 'bg-raised text-fg border border-line-strong hover:bg-hover hover:border-[#40404a]',
   ghost: 'text-fg-muted border border-transparent hover:bg-hover hover:text-fg',
-  danger: 'bg-bad/10 text-bad border border-bad/30 hover:bg-bad/15',
-  success: 'bg-ok text-[#06140d] border border-transparent hover:bg-[#52c18b] font-medium',
+  danger: 'bg-bad/12 text-bad border border-bad/30 hover:bg-bad/20',
+  success: 'bg-ok text-[#05140c] border border-transparent hover:bg-[#49c988] font-medium',
+  needs: 'bg-needs text-[#170c04] border border-transparent hover:bg-[#f29558] font-medium',
 };
 
 const sizeClass: Record<ButtonSize, string> = {
@@ -119,6 +122,12 @@ export const StatusBadge: React.FC<{ meta: StatusMeta; className?: string }> = (
   </Badge>
 );
 
+export const RoleBadge: React.FC<{ role: RoomRole | 'agent'; className?: string }> = ({ role, className }) => (
+  <Badge tone={roleTone(role)} className={cx('h-[18px] px-1 text-[10px] uppercase tracking-[0.04em]', className)}>
+    {roleLabel(role)}
+  </Badge>
+);
+
 export const Count: React.FC<{ value: number; tone?: Tone }> = ({ value, tone = 'neutral' }) => (
   <span
     className={cx(
@@ -128,6 +137,82 @@ export const Count: React.FC<{ value: number; tone?: Tone }> = ({ value, tone = 
   >
     {value}
   </span>
+);
+
+/* ---------- Participant Identity (Human circle vs AI rounded-square) ---------- */
+
+export const ParticipantAvatar: React.FC<{
+  name: string;
+  kind: ParticipantKind;
+  color?: string;
+  status?: ParticipantStatus;
+  size?: 'sm' | 'md';
+  title?: string;
+  className?: string;
+}> = ({ name, kind, color = '#539bf5', status, size = 'md', title, className }) => {
+  const dim = size === 'sm' ? 'h-6 w-6 text-[10px]' : 'h-7 w-7 text-[10.5px]';
+  const dotTone = status ? participantStatusTone(status) : null;
+  const isLive = status === 'working' || status === 'waiting';
+
+  return (
+    <span
+      title={title ?? name}
+      className={cx(
+        'relative inline-flex shrink-0 items-center justify-center font-semibold select-none',
+        dim,
+        kind === 'human'
+          ? 'rounded-full text-white ring-1 ring-white/15'
+          : 'rounded-md border border-line-strong bg-raised text-fg-muted',
+        className,
+      )}
+      style={kind === 'human' ? { backgroundColor: color } : { borderColor: `${color}66` }}
+    >
+      {kind === 'human' ? (
+        initials(name)
+      ) : (
+        <Bot className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4'} style={{ color }} />
+      )}
+      {dotTone && (
+        <span
+          aria-hidden="true"
+          className={cx(
+            'absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-surface',
+            toneClass[dotTone].dot,
+            isLive && 'animate-pulse-soft',
+          )}
+        />
+      )}
+    </span>
+  );
+};
+
+/* ---------- Switch ---------- */
+
+export const Switch: React.FC<{
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  label: string;
+}> = ({ checked, onChange, disabled, label }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    disabled={disabled}
+    onClick={() => onChange(!checked)}
+    className={cx(
+      'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-45',
+      checked ? 'border-ok/50 bg-ok/25' : 'border-line-strong bg-canvas',
+    )}
+  >
+    <span
+      className={cx(
+        'inline-block h-3.5 w-3.5 rounded-full transition-transform',
+        checked ? 'translate-x-[18px] bg-ok' : 'translate-x-[2px] bg-fg-subtle',
+      )}
+    />
+  </button>
 );
 
 /* ---------- Layout ---------- */
@@ -183,11 +268,15 @@ export const Kbd: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <kbd className="rounded border border-line-strong bg-raised px-1 mono text-[10px] text-fg-subtle">{children}</kbd>
 );
 
-export const PathChip: React.FC<{ path: string; tone?: 'default' | 'bad' }> = ({ path, tone = 'default' }) => (
+export const PathChip: React.FC<{ path: string; tone?: 'default' | 'bad' | 'needs' }> = ({ path, tone = 'default' }) => (
   <span
     className={cx(
       'inline-flex max-w-full items-center truncate rounded border px-1.5 py-px mono text-[11px]',
-      tone === 'bad' ? 'border-bad/30 bg-bad/10 text-bad' : 'border-line-strong bg-raised text-fg-muted',
+      tone === 'bad'
+        ? 'border-bad/30 bg-bad/10 text-bad'
+        : tone === 'needs'
+          ? 'border-needs/35 bg-needs/10 text-needs'
+          : 'border-line-strong bg-raised text-fg-muted',
     )}
     title={path}
   >
@@ -255,7 +344,7 @@ export const Modal: React.FC<{
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
-  width?: 'md' | 'lg';
+  width?: 'md' | 'lg' | 'xl';
   onSubmit?: (e: React.FormEvent) => void;
 }> = ({ title, description, onClose, children, footer, width = 'md', onSubmit }) => {
   const ref = useRef<HTMLDivElement>(null);
@@ -282,7 +371,7 @@ export const Modal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 px-4 py-[8vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 px-4 py-[6vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -293,8 +382,8 @@ export const Modal: React.FC<{
         aria-modal="true"
         aria-labelledby={titleId}
         className={cx(
-          'w-full rounded-xl border border-line-strong bg-surface shadow-[0_24px_64px_-12px_rgba(0,0,0,0.6)]',
-          width === 'lg' ? 'max-w-2xl' : 'max-w-md',
+          'w-full rounded-xl border border-line-strong bg-surface shadow-[0_24px_64px_-12px_rgba(0,0,0,0.65)]',
+          width === 'xl' ? 'max-w-3xl' : width === 'lg' ? 'max-w-2xl' : 'max-w-md',
         )}
       >
         <Body onSubmit={onSubmit} className="flex flex-col">

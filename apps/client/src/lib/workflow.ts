@@ -1,6 +1,6 @@
 import type { ConflictRecord, Mission, Task } from '@forge/protocol';
 
-export type NavView = 'mission' | 'graph' | 'conflicts' | 'review' | 'fleet' | 'context';
+export type NavView = 'mission' | 'graph' | 'conflicts' | 'review' | 'fleet' | 'hooks' | 'context';
 
 export interface PipelineCounts {
   planned: number;
@@ -82,7 +82,7 @@ export function nextAction(mission: Mission, tasks: Task[], openConflicts: Confl
     return {
       kind: 'conflicts',
       title: `${plural(openConflicts.length, 'conflict')} need${openConflicts.length === 1 ? 's' : ''} a decision`,
-      body: 'Two tasks are touching the same files. Serialize them so one waits for the other, or dismiss if the overlap is intended.',
+      body: 'Two tasks are touching the same files. Serialize them so one waits for the other, reassign, or dismiss if the overlap is intended.',
     };
   }
 
@@ -146,14 +146,124 @@ export function dependents(taskId: string, tasks: Task[]): Set<string> {
   return out;
 }
 
-function normPath(p: string): string {
-  return p.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+/** Normalize a relative path or glob pattern the same way as apps/host/src/fs/pathGuard.ts + gitService.ts. */
+export function normalizeRelPath(p: string): string {
+  const cleaned = p
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/)+/, '')
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/, '');
+  return cleaned;
 }
 
-/** True if two ownedPath prefixes could cover the same file. */
+function globSegmentToRegExp(segment: string): RegExp {
+  const escaped = segment.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+  return new RegExp(`^${escaped}$`);
+}
+
+function isGlobSegment(seg: string): boolean {
+  return seg.includes('*') || seg.includes('?');
+}
+
+/** Segment-aware glob match matching apps/host/src/git/gitService.ts (`*` in one segment, `**` spans segments). */
+export function globMatches(filePath: string, pattern: string): boolean {
+  const fileSegs = normalizeRelPath(filePath).split('/').filter(Boolean);
+  const patSegs = normalizeRelPath(pattern).split('/').filter(Boolean);
+  const memo = new Map<string, boolean>();
+  const match = (fi: number, pi: number): boolean => {
+    const key = `${fi}:${pi}`;
+    const cached = memo.get(key);
+    if (cached !== undefined) return cached;
+    let res = false;
+    if (pi === patSegs.length) {
+      res = fi === fileSegs.length;
+    } else {
+      const seg = patSegs[pi]!;
+      if (seg === '**') {
+        res = match(fi, pi + 1) || (fi < fileSegs.length && match(fi + 1, pi));
+      } else if (fi < fileSegs.length) {
+        res = globSegmentToRegExp(seg).test(fileSegs[fi]!) && match(fi + 1, pi + 1);
+      }
+    }
+    memo.set(key, res);
+    return res;
+  };
+  return match(0, 0);
+}
+
+/**
+ * Segment-aware overlap test for two ownedPaths entries (mirrors gitService.ts
+ * and handles `*`, `**`, `?`, `.`, trailing slashes, and literal prefixes).
+ */
 export function pathsOverlap(a: string, b: string): boolean {
-  const x = normPath(a);
-  const y = normPath(b);
-  if (!x || !y) return false;
-  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
+  const normA = normalizeRelPath(a);
+  const normB = normalizeRelPath(b);
+  if (!normA || !normB) return false;
+  if (normA === '.' || normB === '.' || normA === '*' || normB === '*' || normA === '**' || normB === '**') return true;
+
+  const hasGlobA = isGlobSegment(normA);
+  const hasGlobB = isGlobSegment(normB);
+
+  // If neither has glob wildcards, exact segment prefix check is exact.
+  if (!hasGlobA && !hasGlobB) {
+    return normA === normB || normA.startsWith(`${normB}/`) || normB.startsWith(`${normA}/`);
+  }
+
+  // If one is a literal path and the other is a glob, test direct glob match as well as prefix reachability.
+  if (hasGlobA && !hasGlobB) {
+    if (globMatches(normB, normA)) return true;
+    const prefixA = literalPrefix(normA);
+    if (!prefixA) return true;
+    return normB === prefixA || normB.startsWith(`${prefixA}/`) || prefixA.startsWith(`${normB}/`);
+  }
+  if (!hasGlobA && hasGlobB) {
+    if (globMatches(normA, normB)) return true;
+    const prefixB = literalPrefix(normB);
+    if (!prefixB) return true;
+    return normA === prefixB || normA.startsWith(`${prefixB}/`) || prefixB.startsWith(`${normA}/`);
+  }
+
+  // Both contain globs — mirror gitService.ts conservative literalPrefix overlap,
+  // plus handle disjoint literal prefixes under shared root and `**` reachability.
+  const prefixA = literalPrefix(normA);
+  const prefixB = literalPrefix(normB);
+  if (!prefixA || !prefixB) return true;
+  if (prefixA === '.' || prefixB === '.') return true;
+  if (prefixA !== prefixB && !prefixA.startsWith(`${prefixB}/`) && !prefixB.startsWith(`${prefixA}/`)) {
+    return false;
+  }
+
+  // Same prefix: refine when both are single-segment patterns without `**` (e.g. `src/*.ts` vs `src/*.md`).
+  const segsA = normA.split('/');
+  const segsB = normB.split('/');
+  const minLen = Math.min(segsA.length, segsB.length);
+  for (let i = 0; i < minLen; i++) {
+    const sa = segsA[i]!;
+    const sb = segsB[i]!;
+    if (sa === '**' || sb === '**') return true;
+    if (!isGlobSegment(sa) && !isGlobSegment(sb) && sa !== sb) return false;
+    if (!isGlobSegment(sa) && isGlobSegment(sb) && !globSegmentToRegExp(sb).test(sa)) return false;
+    if (isGlobSegment(sa) && !isGlobSegment(sb) && !globSegmentToRegExp(sa).test(sb)) return false;
+    // Check disjoint literal extensions like `*.ts` vs `*.md`
+    const extA = staticExtension(sa);
+    const extB = staticExtension(sb);
+    if (extA && extB && extA !== extB) return false;
+  }
+  return true;
+}
+
+function literalPrefix(normPath: string): string {
+  const segs = normPath.split('/').filter(Boolean);
+  const keep: string[] = [];
+  for (const seg of segs) {
+    if (isGlobSegment(seg)) break;
+    keep.push(seg);
+  }
+  return keep.join('/');
+}
+
+function staticExtension(seg: string): string | null {
+  const m = /^\*\.([a-zA-Z0-9_-]+)$/.exec(seg);
+  return m ? m[1]!.toLowerCase() : null;
 }

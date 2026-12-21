@@ -1,5 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Mission, ServerEvent, Task, WorkspaceSnapshot } from '@forge/protocol';
+import type {
+  AgentSession,
+  AnchoredComment,
+  CheckStatus,
+  HandoffRecord,
+  HookEvent,
+  HookPolicy,
+  Mission,
+  RoomParticipant,
+  RoomRole,
+  RoomState,
+  ServerEvent,
+  Task,
+  WorkspaceSnapshot,
+} from '@forge/protocol';
 import {
   BookOpen,
   CheckCircle2,
@@ -11,11 +25,22 @@ import {
   LayoutList,
   Network,
   Plus,
+  Share2,
+  Shield,
   ShieldAlert,
   X,
   XCircle,
 } from 'lucide-react';
-import { api, ApiError, captureTokenFromHash, clearStoredToken, setStoredToken } from './lib/api.ts';
+import {
+  api,
+  ApiError,
+  captureTokenFromHash,
+  clearGuestSession,
+  clearStoredToken,
+  getActiveAuth,
+  isJoinRoute,
+  setStoredToken,
+} from './lib/api.ts';
 import { LIVE_TASK_STATUSES, missionStatusMeta } from './lib/status.ts';
 import type { NavView } from './lib/workflow.ts';
 import { TaskGraph } from './components/TaskGraph.tsx';
@@ -25,13 +50,30 @@ import { ContextPanel } from './components/ContextPanel.tsx';
 import { MissionView } from './components/MissionView.tsx';
 import { TaskInspector } from './components/TaskInspector.tsx';
 import { ConflictsPanel } from './components/ConflictsPanel.tsx';
+import { HooksPanel } from './components/HooksPanel.tsx';
 import { TaskEditor } from './components/TaskEditor.tsx';
+import { ShareRoomModal } from './components/ShareRoomModal.tsx';
+import { HandoffModal } from './components/HandoffModal.tsx';
+import { NeedsYouBanner } from './components/NeedsYouBanner.tsx';
+import { JoinView } from './components/JoinView.tsx';
 import { MissionModal, ProjectModal } from './components/Modals.tsx';
-import { Button, Count, Dot, EmptyState, IconButton, PageHeader, StatusBadge, cx } from './components/ui.tsx';
+import {
+  Button,
+  Count,
+  Dot,
+  EmptyState,
+  IconButton,
+  PageHeader,
+  ParticipantAvatar,
+  RoleBadge,
+  StatusBadge,
+  cx,
+} from './components/ui.tsx';
 
 type Toast = { id: number; kind: 'ok' | 'err'; text: string };
-type Conn = 'connecting' | 'live' | 'offline';
+type Conn = 'connecting' | 'live' | 'offline' | 'kicked';
 type EditorState = { mode: 'add' } | { mode: 'edit'; task: Task } | null;
+type HandoffState = { task: Task | null; session?: AgentSession | null } | null;
 
 const NAV: Array<{ id: NavView; label: string; icon: React.ReactNode }> = [
   { id: 'mission', label: 'Mission Control', icon: <LayoutList className="h-4 w-4" /> },
@@ -39,32 +81,54 @@ const NAV: Array<{ id: NavView; label: string; icon: React.ReactNode }> = [
   { id: 'conflicts', label: 'Conflicts', icon: <ShieldAlert className="h-4 w-4" /> },
   { id: 'review', label: 'Review & Merge', icon: <FileDiff className="h-4 w-4" /> },
   { id: 'fleet', label: 'Agent Fleet', icon: <Cpu className="h-4 w-4" /> },
+  { id: 'hooks', label: 'Hooks & Rules', icon: <Shield className="h-4 w-4" /> },
   { id: 'context', label: 'Project Context', icon: <BookOpen className="h-4 w-4" /> },
 ];
 
-const INSPECTOR_VIEWS: ReadonlySet<NavView> = new Set(['mission', 'graph', 'conflicts']);
+const VALID_VIEWS: ReadonlySet<string> = new Set(NAV.map((n) => n.id));
+const INSPECTOR_VIEWS: ReadonlySet<NavView> = new Set(['mission', 'graph', 'conflicts', 'hooks']);
 
 export const App: React.FC = () => {
-  const [token, setToken] = useState<string | null>(() => captureTokenFromHash());
+  const [joinMode, setJoinMode] = useState<boolean>(() => isJoinRoute());
+  const [auth, setAuth] = useState(() => {
+    captureTokenFromHash();
+    return getActiveAuth();
+  });
   const [authError, setAuthError] = useState<string | null>(null);
+  const [selfParticipant, setSelfParticipant] = useState<RoomParticipant | null>(null);
 
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [activeMissionId, setActiveMissionId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [view, setView] = useState<NavView>('mission');
+
   const [liveOutputs, setLiveOutputs] = useState<Record<string, string>>({});
+  const [liveVerification, setLiveVerification] = useState<
+    Record<string, Array<{ checkName: string; status: CheckStatus | 'running' }>>
+  >({});
+  const [hookEvents, setHookEvents] = useState<HookEvent[]>([]);
+  const [hookPolicies, setHookPolicies] = useState<HookPolicy[]>([]);
+  const [participants, setParticipants] = useState<RoomParticipant[]>([]);
+  const [room, setRoom] = useState<RoomState | null>(null);
+  const [comments, setComments] = useState<AnchoredComment[]>([]);
+  const [handoffs, setHandoffs] = useState<HandoffRecord[]>([]);
+  const [followingId, setFollowingId] = useState<string | null>(null);
+
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [conn, setConn] = useState<Conn>('connecting');
 
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [showMissionModal, setShowMissionModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [handoffState, setHandoffState] = useState<HandoffState>(null);
   const [editor, setEditor] = useState<EditorState>(null);
   const [approving, setApproving] = useState(false);
 
-  // Refs so WebSocket-triggered refreshes always use the latest selection.
+  const wsRef = useRef<WebSocket | null>(null);
   const projectRef = useRef<string | null>(null);
   const missionRef = useRef<string | null>(null);
+  const prevProjectRef = useRef<string | null>(null);
   projectRef.current = activeProjectId;
   missionRef.current = activeMissionId;
 
@@ -89,19 +153,59 @@ export const App: React.FC = () => {
           missionRef.current = next;
           setActiveMissionId(next);
         }
+        if (snap.hooks) setHookEvents(snap.hooks);
+        if (snap.hookPolicies) setHookPolicies(snap.hookPolicies);
+        if (snap.participants) setParticipants(snap.participants);
+        if (snap.room) {
+          setRoom(snap.room);
+          if (!snap.participants) setParticipants(snap.room.participants);
+        }
+        if (snap.comments) setComments(snap.comments);
+        if (snap.handoffs) setHandoffs(snap.handoffs);
         setAuthError(null);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
-          clearStoredToken();
-          setToken(null);
-          setAuthError('That token was rejected or has expired. Paste the token printed by the FORGE host.');
+          if (auth.isGuest) {
+            clearGuestSession();
+          } else {
+            clearStoredToken();
+          }
+          setAuth(getActiveAuth());
+          setAuthError('That token was rejected or has expired. Reconnect with a valid host or invite token.');
         } else {
           notify('err', (err as Error).message);
         }
       }
     },
-    [notify],
+    [notify, auth.isGuest],
   );
+
+  // Also hydrate multiplayer resources from dedicated endpoints when snapshot omits them.
+  const refreshCollab = useCallback(async (pid: string | null) => {
+    api
+      .listHookEvents(pid ? { projectId: pid, limit: 150 } : { limit: 150 })
+      .then(setHookEvents)
+      .catch(() => {});
+    api
+      .listHookPolicies(pid)
+      .then(setHookPolicies)
+      .catch(() => {});
+    api
+      .getRoom()
+      .then((r) => {
+        setRoom(r);
+        setParticipants(r.participants);
+      })
+      .catch(() => {});
+    api
+      .listComments(pid ? { projectId: pid } : undefined)
+      .then(setComments)
+      .catch(() => {});
+    api
+      .listHandoffs(pid ? { projectId: pid } : undefined)
+      .then(setHandoffs)
+      .catch(() => {});
+  }, []);
 
   // Coalesce bursts of state-changed events into one fetch.
   const refreshTimer = useRef<number | null>(null);
@@ -113,47 +217,134 @@ export const App: React.FC = () => {
     }, 120);
   }, [refresh]);
 
+  // Prune liveOutputs & liveVerification when switching projects so buffers never leak.
   useEffect(() => {
-    if (!token) return;
-    void refresh(activeProjectId);
-  }, [token, activeProjectId]);
+    if (prevProjectRef.current && prevProjectRef.current !== activeProjectId) {
+      setLiveOutputs({});
+      setLiveVerification({});
+    }
+    prevProjectRef.current = activeProjectId;
+  }, [activeProjectId]);
 
-  // WebSocket with automatic reconnect.
   useEffect(() => {
-    if (!token) return;
+    if (joinMode || !auth.token) return;
+    void refresh(activeProjectId);
+    void refreshCollab(activeProjectId);
+  }, [joinMode, auth.token, activeProjectId, refresh, refreshCollab]);
+
+  // WebSocket with strict `ready` handshake and `4003` stop-on-kick.
+  useEffect(() => {
+    if (joinMode || !auth.token) return;
     let ws: WebSocket | null = null;
     let retry = 0;
     let timer: number | null = null;
     let disposed = false;
+    let haltedByAuth = false;
 
     const connect = () => {
       setConn('connecting');
       const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      ws = new WebSocket(`${proto}://${window.location.host}/ws`);
+      const qs = new URLSearchParams({ token: auth.token! });
+      if (auth.displayName) qs.set('name', auth.displayName);
+      ws = new WebSocket(`${proto}://${window.location.host}/ws?${qs.toString()}`);
+      wsRef.current = ws;
+
       ws.onopen = () => {
-        ws?.send(JSON.stringify({ type: 'auth', token }));
-        retry = 0;
-        setConn('live');
-        // Catch up on anything that changed while we were disconnected.
-        scheduleRefresh();
+        // Send auth frame for compatibility with both single-owner and room hosts.
+        ws?.send(JSON.stringify({ type: 'auth', token: auth.token, displayName: auth.displayName ?? undefined }));
       };
+
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data)) as ServerEvent;
-          if (msg.type === 'state-changed') {
-            scheduleRefresh();
-          } else if (msg.type === 'session-output') {
-            setLiveOutputs((prev) => ({
-              ...prev,
-              [msg.sessionId]: ((prev[msg.sessionId] ?? '') + msg.chunk).slice(-48_000),
-            }));
+          switch (msg.type) {
+            case 'ready':
+              retry = 0;
+              setConn('live');
+              if (msg.participant) setSelfParticipant(msg.participant);
+              if (msg.room) {
+                setRoom(msg.room);
+                setParticipants(msg.room.participants);
+              }
+              scheduleRefresh();
+              break;
+            case 'state-changed':
+              scheduleRefresh();
+              break;
+            case 'session-output':
+              setLiveOutputs((prev) => ({
+                ...prev,
+                [msg.sessionId]: ((prev[msg.sessionId] ?? '') + msg.chunk).slice(-48_000),
+              }));
+              break;
+            case 'verification-progress':
+              setLiveVerification((prev) => {
+                const list = prev[msg.taskId] ?? [];
+                const idx = list.findIndex((c) => c.checkName === msg.checkName);
+                const nextList =
+                  idx >= 0
+                    ? list.map((c, i) => (i === idx ? { checkName: msg.checkName, status: msg.status } : c))
+                    : [...list, { checkName: msg.checkName, status: msg.status }];
+                return { ...prev, [msg.taskId]: nextList };
+              });
+              break;
+            case 'hook-event':
+              setHookEvents((prev) => [msg.event, ...prev.filter((e) => e.id !== msg.event.id)].slice(0, 200));
+              if (msg.event.decision === 'ask') {
+                scheduleRefresh();
+              }
+              break;
+            case 'hook-policy-updated':
+              setHookPolicies((prev) => {
+                const idx = prev.findIndex((p) => p.ruleKey === msg.policy.ruleKey);
+                if (idx >= 0) return prev.map((p, i) => (i === idx ? msg.policy : p));
+                return [...prev, msg.policy];
+              });
+              break;
+            case 'presence-updated':
+              setParticipants(msg.participants);
+              break;
+            case 'comment-added':
+              setComments((prev) => (prev.some((c) => c.id === msg.comment.id) ? prev : [...prev, msg.comment]));
+              break;
+            case 'comment-updated':
+              setComments((prev) => prev.map((c) => (c.id === msg.comment.id ? msg.comment : c)));
+              break;
+            case 'handoff-created':
+              setHandoffs((prev) => [msg.handoff, ...prev.filter((h) => h.id !== msg.handoff.id)]);
+              break;
+            case 'room-updated':
+              setRoom(msg.room);
+              setParticipants(msg.room.participants);
+              break;
+            case 'error':
+              notify('err', msg.message);
+              break;
+            default:
+              break;
           }
         } catch {
           /* ignore malformed frames */
         }
       };
-      ws.onclose = () => {
+
+      ws.onclose = (ev) => {
+        if (wsRef.current === ws) wsRef.current = null;
         if (disposed) return;
+        if (ev.code === 4003) {
+          haltedByAuth = true;
+          setConn('kicked');
+          if (auth.isGuest) {
+            clearGuestSession();
+            setAuthError('Your session was removed or revoked by the room host.');
+          } else {
+            clearStoredToken();
+            setAuthError('Invalid host token (4003). Paste the token printed by the FORGE host.');
+          }
+          setAuth(getActiveAuth());
+          return;
+        }
+        if (haltedByAuth) return;
         setConn('offline');
         const delay = Math.min(5000, 500 * 2 ** retry++);
         timer = window.setTimeout(connect, delay);
@@ -166,9 +357,34 @@ export const App: React.FC = () => {
       if (timer !== null) window.clearTimeout(timer);
       ws?.close();
     };
-  }, [token, scheduleRefresh]);
+  }, [joinMode, auth.token, auth.displayName, auth.isGuest, scheduleRefresh, notify]);
 
-  /* ---------- Derived state ---------- */
+  // Broadcast presence updates when view or selected task changes.
+  useEffect(() => {
+    if (conn !== 'live') return;
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(
+      JSON.stringify({
+        type: 'presence-update',
+        activeView: view,
+        activeTaskId: selectedTaskId,
+        status: 'active',
+      }),
+    );
+  }, [conn, view, selectedTaskId]);
+
+  const sendStdin = useCallback((sessionId: string, input: string): boolean => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify({ type: 'stdin', sessionId, input }));
+    return true;
+  }, []);
+
+  /* ---------- Role & Derived State ---------- */
+
+  const currentRole: RoomRole = selfParticipant?.role ?? auth.role ?? 'host';
+  const isViewer = currentRole === 'viewer';
 
   const activeProject = snapshot?.projects.find((p) => p.id === activeProjectId) ?? null;
   const projectMissions = useMemo(
@@ -204,37 +420,90 @@ export const App: React.FC = () => {
       ),
     [snapshot?.sessions, activeProjectId, activeMission, missionTaskIds],
   );
+  const pendingApprovals = useMemo(
+    () => (snapshot?.approvals ?? []).filter((a) => a.status === 'pending'),
+    [snapshot?.approvals],
+  );
+  const projectHookEvents = useMemo(
+    () => hookEvents.filter((e) => !activeProjectId || !e.projectId || e.projectId === activeProjectId),
+    [hookEvents, activeProjectId],
+  );
+  const projectHandoffs = useMemo(
+    () => handoffs.filter((h) => !activeProjectId || h.projectId === activeProjectId),
+    [handoffs, activeProjectId],
+  );
+  const projectComments = useMemo(
+    () => comments.filter((c) => !activeProjectId || c.projectId === activeProjectId),
+    [comments, activeProjectId],
+  );
+
+  // Follow mode: sync view/task when followed participant moves.
+  useEffect(() => {
+    if (!followingId) return;
+    const target = participants.find((p) => p.id === followingId);
+    if (!target) {
+      setFollowingId(null);
+      return;
+    }
+    if (target.activeView && VALID_VIEWS.has(target.activeView)) {
+      setView(target.activeView as NavView);
+    }
+    if (target.activeTaskId) {
+      setSelectedTaskId(target.activeTaskId);
+    }
+  }, [followingId, participants]);
 
   const selectedTask = missionTasks.find((t) => t.id === selectedTaskId) ?? null;
   const readyCount = missionTasks.filter((t) => t.status === 'review').length;
   const liveCount = missionTasks.filter((t) => LIVE_TASK_STATUSES.has(t.status)).length;
+  const hookAlertCount = projectHookEvents.filter((e) => e.decision === 'ask' || e.decision === 'deny').length;
   const planMode = activeMission?.status === 'planning' || activeMission?.status === 'awaiting-approval';
-  const canAddTask = Boolean(activeMission && activeMission.status !== 'completed' && activeMission.status !== 'cancelled');
+  const canAddTask = !isViewer && Boolean(activeMission && activeMission.status !== 'completed' && activeMission.status !== 'cancelled');
 
-  const badges: Partial<Record<NavView, { value: number; tone: 'warn' | 'ok' | 'run' | 'bad' }>> = {
+  const badges: Partial<Record<NavView, { value: number; tone: 'warn' | 'ok' | 'run' | 'bad' | 'needs' }>> = {
     ...(planMode && missionTasks.length ? { mission: { value: 1, tone: 'warn' as const } } : {}),
     ...(openConflicts.length ? { conflicts: { value: openConflicts.length, tone: 'warn' as const } } : {}),
     ...(readyCount ? { review: { value: readyCount, tone: 'ok' as const } } : {}),
     ...(liveCount ? { fleet: { value: liveCount, tone: 'run' as const } } : {}),
+    ...(pendingApprovals.length
+      ? { hooks: { value: pendingApprovals.length, tone: 'needs' as const } }
+      : hookAlertCount
+        ? { hooks: { value: hookAlertCount, tone: 'warn' as const } }
+        : {}),
   };
 
   /* ---------- Actions ---------- */
 
   const navigate = useCallback((next: NavView, taskId?: string) => {
+    setFollowingId(null);
     setView(next);
     if (taskId) setSelectedTaskId(taskId);
   }, []);
 
-  const selectTask = useCallback(
-    (id: string) => {
-      setSelectedTaskId(id);
-      setView((v) => (INSPECTOR_VIEWS.has(v) ? v : 'mission'));
-    },
-    [],
-  );
+  const selectTask = useCallback((id: string) => {
+    setSelectedTaskId(id);
+    setView((v) => (INSPECTOR_VIEWS.has(v) ? v : 'mission'));
+  }, []);
+
+  const followParticipant = (p: RoomParticipant) => {
+    if (p.id === selfParticipant?.id) return;
+    if (followingId === p.id) {
+      setFollowingId(null);
+      notify('ok', `Stopped following ${p.displayName}.`);
+      return;
+    }
+    setFollowingId(p.id);
+    if (p.activeView && VALID_VIEWS.has(p.activeView)) {
+      setView(p.activeView as NavView);
+    }
+    if (p.activeTaskId) {
+      setSelectedTaskId(p.activeTaskId);
+    }
+    notify('ok', `Following ${p.displayName}${p.activeView ? ` (${p.activeView})` : ''}.`);
+  };
 
   const approve = async () => {
-    if (!activeMission) return;
+    if (!activeMission || isViewer) return;
     setApproving(true);
     try {
       await api.approveMission(activeMission.id, 'Approved via Mission Control');
@@ -247,15 +516,33 @@ export const App: React.FC = () => {
     }
   };
 
-  // Keyboard: 1–6 switch views, Esc closes the inspector.
+  const handleCommentAdded = useCallback((comment: AnchoredComment) => {
+    setComments((prev) => (prev.some((c) => c.id === comment.id) ? prev : [...prev, comment]));
+  }, []);
+
+  const handleCommentUpdated = useCallback((comment: AnchoredComment) => {
+    setComments((prev) => prev.map((c) => (c.id === comment.id ? comment : c)));
+  }, []);
+
+  const handlePolicyUpdated = useCallback((policy: HookPolicy) => {
+    setHookPolicies((prev) => {
+      const idx = prev.findIndex((p) => p.ruleKey === policy.ruleKey);
+      if (idx >= 0) return prev.map((p, i) => (i === idx ? policy : p));
+      return [...prev, policy];
+    });
+  }, []);
+
+  // Keyboard: 1–7 switch views, Esc closes the inspector.
   useEffect(() => {
+    if (joinMode) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-      if (showProjectModal || showMissionModal || editor) return;
+      if (showProjectModal || showMissionModal || showShareModal || handoffState || editor) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < NAV.length && activeProject) {
+        setFollowingId(null);
         setView(NAV[idx]!.id);
       } else if (e.key === 'Escape') {
         setSelectedTaskId(null);
@@ -263,12 +550,39 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showProjectModal, showMissionModal, editor, activeProject]);
+  }, [joinMode, showProjectModal, showMissionModal, showShareModal, handoffState, editor, activeProject]);
+
+  /* ---------- /join Mobile Companion Route ---------- */
+
+  if (joinMode) {
+    return (
+      <JoinView
+        onOpenDesktop={() => {
+          window.history.pushState(null, '', '/');
+          setAuth(getActiveAuth());
+          setJoinMode(false);
+        }}
+      />
+    );
+  }
 
   /* ---------- Auth gate ---------- */
 
-  if (!token) {
-    return <TokenGate error={authError} onSubmit={(t) => { setStoredToken(t); setToken(t); }} />;
+  if (!auth.token) {
+    return (
+      <TokenGate
+        error={authError}
+        onSubmit={(t) => {
+          setStoredToken(t);
+          setAuth(getActiveAuth());
+          setAuthError(null);
+        }}
+        onGoJoin={() => {
+          window.history.pushState(null, '', '/join');
+          setJoinMode(true);
+        }}
+      />
+    );
   }
 
   /* ---------- Main body ---------- */
@@ -277,9 +591,26 @@ export const App: React.FC = () => {
   if (!snapshot) {
     body = <div className="flex h-full items-center justify-center text-[12.5px] text-fg-faint">Connecting to host…</div>;
   } else if (!activeProject) {
-    body = <Welcome onOpen={() => setShowProjectModal(true)} />;
+    body = <Welcome isViewer={isViewer} onOpen={() => setShowProjectModal(true)} />;
   } else if (view === 'context') {
     body = <ContextPanel projectId={activeProject.id} entries={snapshot.context} notify={notify} />;
+  } else if (view === 'hooks') {
+    body = (
+      <HooksPanel
+        projectId={activeProject.id}
+        events={projectHookEvents}
+        policies={hookPolicies}
+        handoffs={projectHandoffs}
+        comments={projectComments}
+        tasks={missionTasks}
+        isViewer={isViewer}
+        onSelectTask={selectTask}
+        onCommentAdded={handleCommentAdded}
+        onCommentUpdated={handleCommentUpdated}
+        onPolicyUpdated={handlePolicyUpdated}
+        notify={notify}
+      />
+    );
   } else if (!activeMission) {
     body = (
       <div className="mx-auto mt-10 max-w-xl">
@@ -288,9 +619,11 @@ export const App: React.FC = () => {
           title={`${activeProject.name} is ready`}
           body="Start a mission: describe the outcome you want, and FORGE proposes a plan of parallel tasks with clear file ownership for you to review."
           action={
-            <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
-              New mission
-            </Button>
+            !isViewer && (
+              <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
+                New mission
+              </Button>
+            )
           }
         />
       </div>
@@ -303,11 +636,14 @@ export const App: React.FC = () => {
         providers={snapshot.providers}
         openConflicts={openConflicts}
         messages={missionMessages}
+        handoffs={projectHandoffs}
         selectedTaskId={selectedTaskId}
         approving={approving}
+        isViewer={isViewer}
         onSelectTask={selectTask}
         onEditTask={(task) => setEditor({ mode: 'edit', task })}
         onAddTask={() => setEditor({ mode: 'add' })}
+        onHandoffTask={(task) => setHandoffState({ task })}
         onApprove={approve}
         onNavigate={navigate}
       />
@@ -341,6 +677,8 @@ export const App: React.FC = () => {
         projectId={activeProject.id}
         conflicts={missionConflicts}
         tasks={missionTasks}
+        providers={snapshot.providers}
+        isViewer={isViewer}
         onSelectTask={setSelectedTaskId}
         notify={notify}
       />
@@ -348,10 +686,16 @@ export const App: React.FC = () => {
   } else if (view === 'review') {
     body = (
       <ReviewPanel
+        projectId={activeProject.id}
         tasks={missionTasks}
         verifications={snapshot.verifications}
+        comments={projectComments}
+        liveVerification={liveVerification}
         selectedTaskId={selectedTaskId}
+        isViewer={isViewer}
         onSelectTask={setSelectedTaskId}
+        onCommentAdded={handleCommentAdded}
+        onCommentUpdated={handleCommentUpdated}
         notify={notify}
       />
     );
@@ -361,9 +705,13 @@ export const App: React.FC = () => {
         providers={snapshot.providers}
         sessions={missionSessions}
         tasks={missionTasks}
+        participants={participants}
         liveOutputs={liveOutputs}
         focusTaskId={selectedTaskId}
+        isViewer={isViewer}
         onSelectTask={selectTask}
+        onSendStdin={sendStdin}
+        onHandoff={(task, session) => setHandoffState({ task, session })}
         notify={notify}
       />
     );
@@ -372,16 +720,21 @@ export const App: React.FC = () => {
   const fullHeight = view === 'review' || view === 'fleet';
   const showInspector = Boolean(selectedTask && INSPECTOR_VIEWS.has(view) && activeMission);
   const missionMeta = activeMission ? missionStatusMeta(activeMission.status) : null;
+  const visibleParticipants = participants.slice(0, 6);
+  const overflowCount = Math.max(0, participants.length - visibleParticipants.length);
 
   return (
     <div className="flex h-full overflow-hidden bg-canvas text-fg">
       {/* Sidebar */}
       <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-surface" aria-label="Navigation">
-        <div className="flex h-12 shrink-0 items-center gap-2.5 px-4">
-          <span className="flex h-5 w-5 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas" aria-hidden="true">
-            F
-          </span>
-          <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
+        <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-5 w-5 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas" aria-hidden="true">
+              F
+            </span>
+            <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
+          </div>
+          {isViewer && <RoleBadge role="viewer" />}
         </div>
 
         {/* Project */}
@@ -407,14 +760,18 @@ export const App: React.FC = () => {
                   </option>
                 ))}
               </select>
-              <IconButton label="Open another repository" onClick={() => setShowProjectModal(true)} className="h-8 w-8 shrink-0">
-                <FolderPlus className="h-4 w-4" />
-              </IconButton>
+              {!isViewer && (
+                <IconButton label="Open another repository" onClick={() => setShowProjectModal(true)} className="h-8 w-8 shrink-0">
+                  <FolderPlus className="h-4 w-4" />
+                </IconButton>
+              )}
             </div>
           ) : (
-            <Button variant="secondary" className="w-full" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => setShowProjectModal(true)}>
-              Open repository
-            </Button>
+            !isViewer && (
+              <Button variant="secondary" className="w-full" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => setShowProjectModal(true)}>
+                Open repository
+              </Button>
+            )
           )}
           {activeProject && (
             <p className="mt-1.5 truncate px-0.5 mono text-[10.5px] text-fg-faint" title={activeProject.rootPath}>
@@ -428,9 +785,11 @@ export const App: React.FC = () => {
             <>
               <div className="flex items-center justify-between px-4 pb-1 pt-3">
                 <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Missions</span>
-                <IconButton label="New mission" className="-mr-1.5 h-6 w-6" onClick={() => setShowMissionModal(true)}>
-                  <Plus className="h-3.5 w-3.5" />
-                </IconButton>
+                {!isViewer && (
+                  <IconButton label="New mission" className="-mr-1.5 h-6 w-6" onClick={() => setShowMissionModal(true)}>
+                    <Plus className="h-3.5 w-3.5" />
+                  </IconButton>
+                )}
               </div>
               <ul className="px-2">
                 {projectMissions.map((m) => {
@@ -443,7 +802,7 @@ export const App: React.FC = () => {
                         onClick={() => {
                           setActiveMissionId(m.id);
                           setSelectedTaskId(null);
-                          if (view === 'context') setView('mission');
+                          if (view === 'context' || view === 'hooks') setView('mission');
                         }}
                         aria-current={sel ? 'true' : undefined}
                         title={`${m.title} — ${meta.label}`}
@@ -466,13 +825,16 @@ export const App: React.FC = () => {
                 {NAV.map((item, i) => {
                   const badge = badges[item.id];
                   const sel = view === item.id;
-                  const disabled = !activeMission && item.id !== 'context';
+                  const disabled = !activeMission && item.id !== 'context' && item.id !== 'hooks';
                   return (
                     <li key={item.id}>
                       <button
                         type="button"
                         disabled={disabled}
-                        onClick={() => setView(item.id)}
+                        onClick={() => {
+                          setFollowingId(null);
+                          setView(item.id);
+                        }}
                         aria-current={sel ? 'page' : undefined}
                         title={`${item.label} (${i + 1})`}
                         className={cx(
@@ -494,30 +856,86 @@ export const App: React.FC = () => {
 
         <div className="flex items-center gap-2 border-t border-line px-4 py-2.5 text-[11.5px] text-fg-faint" role="status">
           <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
-          {conn === 'live' ? 'Connected to local host' : conn === 'connecting' ? 'Connecting…' : 'Host offline — retrying'}
+          <span className="truncate">
+            {conn === 'live'
+              ? room?.roomCode
+                ? `Live · ${room.roomCode}`
+                : 'Connected to host'
+              : conn === 'connecting'
+                ? 'Connecting…'
+                : conn === 'kicked'
+                  ? 'Disconnected (4003)'
+                  : 'Host offline — retrying'}
+          </span>
         </div>
       </aside>
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-line px-5">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/60 px-5">
           <div className="flex min-w-0 items-center gap-2.5">
             {activeProject && (
               <span className="hidden shrink-0 text-[12.5px] text-fg-faint sm:inline">{activeProject.name} /</span>
             )}
             <h1 className="truncate text-[13.5px] font-semibold text-fg">
-              {view === 'context' ? 'Project context' : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
+              {view === 'context'
+                ? 'Project context'
+                : view === 'hooks'
+                  ? 'Hooks & guardrails'
+                  : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
             </h1>
-            {missionMeta && view !== 'context' && <StatusBadge meta={missionMeta} />}
+            {missionMeta && view !== 'context' && view !== 'hooks' && <StatusBadge meta={missionMeta} />}
           </div>
-          {activeProject && (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            {/* Header Presence Dock + Follow Mode */}
+            {visibleParticipants.length > 0 && (
+              <div className="hidden items-center gap-1 md:flex" role="group" aria-label="Room presence">
+                {visibleParticipants.map((p) => {
+                  const isFollowing = followingId === p.id;
+                  const isSelf = p.id === selfParticipant?.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => followParticipant(p)}
+                      disabled={isSelf}
+                      title={`${p.displayName} (${p.kind === 'agent' ? 'agent' : p.role})${p.activeView ? ` · ${p.activeView}` : ''}${isSelf ? ' · you' : ' · click to follow'}`}
+                      className={cx(
+                        'flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-1.5 transition-colors disabled:cursor-default',
+                        isFollowing ? 'ring-1 ring-run bg-run/15' : 'hover:bg-hover',
+                      )}
+                    >
+                      <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
+                      {isFollowing && <span className="text-[10.5px] font-medium text-run">Following</span>}
+                    </button>
+                  );
+                })}
+                {overflowCount > 0 && (
+                  <span className="rounded-full bg-raised px-1.5 py-0.5 mono text-[10px] text-fg-subtle">+{overflowCount}</span>
+                )}
+              </div>
+            )}
+
+            <Button size="sm" variant="secondary" icon={<Share2 className="h-3.5 w-3.5" />} onClick={() => setShowShareModal(true)}>
+              Share room
+            </Button>
+
+            {activeProject && !isViewer && (
+              <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
                 New mission
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </header>
+
+        {/* Pinned Needs You Hook Approval Rail */}
+        <NeedsYouBanner
+          approvals={pendingApprovals}
+          isViewer={isViewer}
+          onSelectTask={selectTask}
+          notify={notify}
+        />
 
         <main className="flex min-h-0 flex-1 overflow-hidden">
           <div className={cx('min-w-0 flex-1 p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto')}>{body}</div>
@@ -528,7 +946,11 @@ export const App: React.FC = () => {
               mission={activeMission}
               allTasks={missionTasks}
               providers={snapshot?.providers ?? []}
+              sessions={missionSessions}
+              participants={participants}
               messages={missionMessages}
+              liveChecks={liveVerification[selectedTask.id] ?? []}
+              isViewer={isViewer}
               report={
                 snapshot?.verifications.find((v) => v.id === selectedTask.latestVerificationId) ??
                 snapshot?.verifications.find((v) => v.taskId === selectedTask.id) ??
@@ -536,6 +958,7 @@ export const App: React.FC = () => {
               }
               onClose={() => setSelectedTaskId(null)}
               onEdit={(task) => setEditor({ mode: 'edit', task })}
+              onHandoff={(task) => setHandoffState({ task })}
               onNavigate={navigate}
               onSelectTask={setSelectedTaskId}
               notify={notify}
@@ -573,6 +996,36 @@ export const App: React.FC = () => {
             notify('ok', `Proposed ${count} task${count === 1 ? '' : 's'}. Review the plan, then approve.`);
             void refresh();
           }}
+        />
+      )}
+
+      {showShareModal && (
+        <ShareRoomModal
+          projectId={activeProjectId}
+          room={room}
+          currentRole={currentRole}
+          onClose={() => setShowShareModal(false)}
+          onRoomUpdated={(updated) => {
+            setRoom(updated);
+            setParticipants(updated.participants);
+          }}
+          notify={notify}
+        />
+      )}
+
+      {handoffState && activeProject && (
+        <HandoffModal
+          projectId={activeProject.id}
+          task={handoffState.task}
+          session={handoffState.session}
+          participants={participants}
+          sessions={missionSessions}
+          onClose={() => setHandoffState(null)}
+          onCreated={() => {
+            setHandoffState(null);
+            void refreshCollab(activeProject.id);
+          }}
+          notify={notify}
         />
       )}
 
@@ -624,7 +1077,11 @@ export const App: React.FC = () => {
 
 /* ---------------------------------------------------------------- */
 
-const TokenGate: React.FC<{ error: string | null; onSubmit: (token: string) => void }> = ({ error, onSubmit }) => {
+const TokenGate: React.FC<{
+  error: string | null;
+  onSubmit: (token: string) => void;
+  onGoJoin: () => void;
+}> = ({ error, onSubmit, onGoJoin }) => {
   const [draft, setDraft] = useState('');
   return (
     <div className="flex h-full items-center justify-center p-6">
@@ -644,7 +1101,7 @@ const TokenGate: React.FC<{ error: string | null; onSubmit: (token: string) => v
           Open the link printed by <span className="mono text-fg-muted">npm run dev</span> or <span className="mono text-fg-muted">npm start</span> to
           sign in automatically, or paste the token from that link below.
         </p>
-        {error && <p className="mt-4 rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[12.5px] text-fg-muted">{error}</p>}
+        {error && <p className="mt-4 rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[12.5px] text-bad">{error}</p>}
         <label htmlFor="token" className="mt-5 mb-1.5 block text-[12px] font-medium text-fg-muted">
           Host token
         </label>
@@ -662,18 +1119,21 @@ const TokenGate: React.FC<{ error: string | null; onSubmit: (token: string) => v
           />
         </div>
         <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!draft.trim()}>
-          Connect
+          Connect as host
+        </Button>
+        <Button type="button" variant="ghost" className="mt-2 w-full text-fg-subtle" onClick={onGoJoin}>
+          Join a teammate&apos;s room with a code
         </Button>
       </form>
     </div>
   );
 };
 
-const Welcome: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
+const Welcome: React.FC<{ isViewer: boolean; onOpen: () => void }> = ({ isViewer, onOpen }) => {
   const steps = [
     ['Open a repository', 'Point FORGE at any local Git repo. Your working branch is never touched.'],
     ['Describe a mission', 'FORGE proposes parallel tasks, each owning specific files. Edit the plan, then approve it.'],
-    ['Watch agents work', 'Each task runs in its own worktree. Overlaps are flagged before they collide.'],
+    ['Collaborate with live hooks', 'Invite teammates over QR, watch every PreToolUse/PostToolUse decision, and approve paused agents together.'],
     ['Review and merge', 'An independent verifier checks scope, secrets, tests and build. You read the diff and merge.'],
   ];
   return (
@@ -695,14 +1155,16 @@ const Welcome: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
           </li>
         ))}
       </ol>
-      <div className="mt-7 flex items-center gap-3">
-        <Button variant="primary" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={onOpen}>
-          Open repository
-        </Button>
-        <span className="text-[12px] text-fg-faint">
-          or run <span className="mono text-fg-subtle">npm run demo:sandbox</span> first
-        </span>
-      </div>
+      {!isViewer && (
+        <div className="mt-7 flex items-center gap-3">
+          <Button variant="primary" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={onOpen}>
+            Open repository
+          </Button>
+          <span className="text-[12px] text-fg-faint">
+            or run <span className="mono text-fg-subtle">npm run demo:sandbox</span> first
+          </span>
+        </div>
+      )}
     </div>
   );
 };
