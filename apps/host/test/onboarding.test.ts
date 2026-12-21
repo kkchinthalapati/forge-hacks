@@ -59,7 +59,11 @@ describe('OnboardingStore', () => {
     const raw = readFileSync(file, 'utf8');
     expect(raw).not.toContain(GOOD.password);
     expect(raw).toContain('scrypt:');
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // POSIX mode bits don't exist on Windows (stat reports 0o666); the
+    // store still requests 0600, which NTFS ACLs simply don't model.
+    if (process.platform !== 'win32') {
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+    }
     const reloaded = new OnboardingStore(file);
     expect(reloaded.status().account?.name).toBe('Ada Lovelace');
     expect(reloaded.login('ada@example.com', GOOD.password, '127.0.0.1').email).toBe('ada@example.com');
