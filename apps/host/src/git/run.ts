@@ -24,8 +24,24 @@ export interface GitOptions {
 }
 
 const MAX_OUTPUT = 16 * 1024 * 1024;
-const BASE_ARGS = ['--literal-pathspecs', '-c', 'core.quotepath=false', '-c', 'color.ui=false', '-c', 'advice.detachedHead=false'];
+const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null';
+// Repo-local config must never turn a FORGE git call into code execution:
+// disable hooks, fsmonitor, pagers, credential helpers and external diff.
+const BASE_ARGS = [
+  '--literal-pathspecs',
+  '-c', 'core.quotepath=false',
+  '-c', 'color.ui=false',
+  '-c', 'advice.detachedHead=false',
+  '-c', `core.hooksPath=${NULL_DEVICE}`,
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.pager=cat',
+  '-c', 'credential.helper=',
+  '-c', 'diff.external=',
+  '-c', 'protocol.ext.allow=never',
+];
 export const READ_ONLY_ARGS = ['-c', 'core.fsmonitor=false', '-c', 'diff.external='];
+/** Append to every `git diff` so repo-configured drivers cannot execute. */
+export const SAFE_DIFF_ARGS = ['--no-ext-diff', '--no-textconv'];
 
 /**
  * Runs the real Git CLI without a shell. Callers place `--` before any path.
@@ -41,6 +57,12 @@ export function runGit(cwd: string, args: string[], options: GitOptions = {}): P
         GIT_ASKPASS: '',
         SSH_ASKPASS: '',
         GIT_OPTIONAL_LOCKS: '0',
+        GIT_DIR: undefined,
+        GIT_WORK_TREE: undefined,
+        GIT_INDEX_FILE: undefined,
+        GIT_OBJECT_DIRECTORY: undefined,
+        GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+        GIT_CONFIG_COUNT: undefined,
         LC_ALL: 'C',
         LANGUAGE: '',
       },
@@ -59,7 +81,15 @@ export function runGit(cwd: string, args: string[], options: GitOptions = {}): P
       }
       out.push(chunk);
     });
-    child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_OUTPUT) {
+        killed = true;
+        child.kill();
+        return;
+      }
+      err.push(chunk);
+    });
     const timer = setTimeout(() => {
       killed = true;
       child.kill();

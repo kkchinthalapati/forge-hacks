@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Lightweight zero-dependency secret scanner for pre-publish & CI checks.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
@@ -16,6 +16,12 @@ const PATTERNS = [
   { name: 'Slack Token', re: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/ },
   { name: 'Private Key Block', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
   { name: 'Hardcoded FORGE agent token', re: /\bfa_[A-Za-z0-9_-]{24,}\b/ },
+  { name: 'JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
+  { name: 'Bearer token', re: /\bBearer\s+[A-Za-z0-9._~+/-]{20,}={0,2}/ },
+  { name: 'Stripe live key', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/ },
+  { name: 'npm token', re: /\bnpm_[A-Za-z0-9]{30,}\b/ },
+  { name: 'Database URL with password', re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s:/@]+:[^\s/@]+@/ },
+  { name: 'PGP private key block', re: /-----BEGIN PGP PRIVATE KEY BLOCK-----/ },
 ];
 
 const findings = [];
@@ -25,7 +31,10 @@ function walk(dir) {
     if (IGNORE_DIRS.has(entry)) continue;
     const full = path.join(dir, entry);
     const rel = path.relative(ROOT, full).replace(/\\/g, '/');
-    const st = statSync(full);
+    const st = lstatSync(full);
+    // Never follow symlinks: a link could point outside the repo (or loop),
+    // and its target is not part of what gets published from here.
+    if (st.isSymbolicLink()) continue;
     if (st.isDirectory()) {
       walk(full);
       continue;
@@ -38,7 +47,7 @@ function walk(dir) {
     if (/\.(png|jpg|jpeg|gif|webp|ico|woff2?|pdf|zip)$/i.test(entry)) continue;
     const text = readFileSync(full, 'utf8');
     // Skip regex definition files themselves when scanning for pattern strings
-    if (rel === 'scripts/secret-scan.mjs' || rel === 'apps/host/src/runtime/redact.ts') continue;
+    if (rel === 'scripts/secret-scan.mjs' || rel === 'apps/host/src/runtime/redact.ts' || rel === 'apps/host/src/verification/verificationEngine.ts') continue;
     const lines = text.split(/\r?\n/);
     lines.forEach((line, idx) => {
       for (const p of PATTERNS) {

@@ -1,9 +1,9 @@
-import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { GitDiffResult, GitFileChange, GitReview } from '@forge/protocol';
 import { normalizeRelPath, resolveInside } from '../fs/pathGuard.ts';
 import { parseNameStatus, parseNumstat, parseStatus } from './parse.ts';
-import { GitError, READ_ONLY_ARGS, runGit } from './run.ts';
+import { GitError, READ_ONLY_ARGS, SAFE_DIFF_ARGS, runGit } from './run.ts';
 
 export const WORKTREE_DIR = '.forge/worktrees';
 const MAX_PATCH_BYTES = 250_000;
@@ -14,28 +14,70 @@ function safeWorktreeName(name: string): string {
   return clean;
 }
 
-function safeBranchName(name: string): string {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(name) || name.includes('..') || name.endsWith('.lock')) {
-    throw new GitError(400, `Invalid branch name: ${name}`);
-  }
+export function safeBranchName(name: string): string {
+  // Mirror `git check-ref-format --branch` closely enough that a name can
+  // never be parsed as an option, a revision range, or a reflog selector.
+  const invalid =
+    name.length === 0 ||
+    name.length > 100 ||
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(name) ||
+    name.includes('..') ||
+    name.includes('//') ||
+    name.includes('@{') ||
+    name.endsWith('/') ||
+    name.endsWith('.') ||
+    name.endsWith('.lock') ||
+    name.split('/').some((seg) => !seg || seg.startsWith('.') || seg.endsWith('.lock'));
+  if (invalid) throw new GitError(400, `Invalid branch name: ${name}`);
   return name;
+}
+
+function globSegmentToRegExp(segment: string): RegExp {
+  const escaped = segment.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+  return new RegExp(`^${escaped}$`);
+}
+
+/** Segment-wise glob match: `*` stays in one segment, `**` spans segments. */
+function globMatches(filePath: string, pattern: string): boolean {
+  const fileSegs = filePath.split('/');
+  const patSegs = pattern.split('/');
+  const match = (fi: number, pi: number): boolean => {
+    if (pi === patSegs.length) return fi === fileSegs.length;
+    const seg = patSegs[pi]!;
+    if (seg === '**') {
+      return match(fi, pi + 1) || (fi < fileSegs.length && match(fi + 1, pi));
+    }
+    if (fi >= fileSegs.length) return false;
+    return globSegmentToRegExp(seg).test(fileSegs[fi]!) && match(fi + 1, pi + 1);
+  };
+  return match(0, 0);
 }
 
 export function pathMatchesScope(filePath: string, ownedPaths: readonly string[]): boolean {
   if (!ownedPaths.length) return true;
   const norm = normalizeRelPath(filePath);
   return ownedPaths.some((raw) => {
-    const scope = normalizeRelPath(raw).replace(/\/\*\*$/, '').replace(/\/\*$/, '');
+    const scope = normalizeRelPath(raw);
     if (!scope || scope === '.' || scope === '*') return true;
+    if (scope.includes('*') || scope.includes('?')) return globMatches(norm, scope);
     return norm === scope || norm.startsWith(scope + '/');
   });
 }
 
 export function pathsOverlap(a: string, b: string): boolean {
-  const na = normalizeRelPath(a).replace(/\/\*\*$/, '').replace(/\/\*$/, '');
-  const nb = normalizeRelPath(b).replace(/\/\*\*$/, '').replace(/\/\*$/, '');
-  if (!na || !nb) return false;
-  if (na === '.' || na === '*' || nb === '.' || nb === '*') return true;
+  const literalPrefix = (v: string) => {
+    const segs = normalizeRelPath(v).split('/');
+    const keep: string[] = [];
+    for (const seg of segs) {
+      if (seg.includes('*') || seg.includes('?')) break;
+      keep.push(seg);
+    }
+    return keep.join('/');
+  };
+  const na = literalPrefix(a);
+  const nb = literalPrefix(b);
+  if (!na || !nb) return true; // a leading glob can reach anywhere: assume overlap
+  if (na === '.' || nb === '.') return true;
   return na === nb || na.startsWith(nb + '/') || nb.startsWith(na + '/');
 }
 
@@ -84,7 +126,19 @@ export class GitService {
       await this.ensureForgeExcluded(rootPath);
       const wtPath = await resolveInside(rootPath, `${WORKTREE_DIR}/${safeName}`);
       const existing = await stat(wtPath).catch(() => null);
-      if (existing?.isDirectory()) {
+      if (existing) {
+        // A pre-existing directory is only reusable if it really is the
+        // worktree for this branch — otherwise isolation is a fiction.
+        const [top, branch] = await Promise.all([
+          runGit(wtPath, [...READ_ONLY_ARGS, 'rev-parse', '--show-toplevel'], { allowFailure: true }),
+          runGit(wtPath, [...READ_ONLY_ARGS, 'rev-parse', '--abbrev-ref', 'HEAD'], { allowFailure: true }),
+        ]);
+        const samePath =
+          top.code === 0 &&
+          (await realpath(top.stdout.trim()).catch(() => '')) === (await realpath(wtPath).catch(() => ''));
+        if (!existing.isDirectory() || !samePath || branch.stdout.trim() !== safeBranch) {
+          throw new GitError(409, `Worktree path already exists and is not branch '${safeBranch}': ${safeName}`);
+        }
         return { worktreeName: safeName, worktreePath: wtPath, branchName: safeBranch };
       }
       await mkdir(path.dirname(wtPath), { recursive: true });
@@ -108,7 +162,7 @@ export class GitService {
         .filter((p) => p && !p.startsWith('.forge/'));
       if (!filesToStage.length) return { committed: false, hash: null };
       await runGit(worktreePath, ['add', '-A', '--', ...filesToStage]);
-      const staged = await runGit(worktreePath, ['diff', '--cached', '--name-only'], { allowFailure: true });
+      const staged = await runGit(worktreePath, ['diff', ...SAFE_DIFF_ARGS, '--cached', '--name-only'], { allowFailure: true });
       if (!staged.stdout.trim()) return { committed: false, hash: null };
       await runGit(worktreePath, [
         '-c', 'user.name=FORGE Agent',
@@ -122,8 +176,9 @@ export class GitService {
 
   /** Lists all changed files in a worktree (committed vs base + uncommitted + untracked). */
   async changedFiles(worktreePath: string, baseBranch: string): Promise<string[]> {
+    baseBranch = safeBranchName(baseBranch);
     const [committed, working] = await Promise.all([
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', '--name-status', '-z', `${baseBranch}...HEAD`], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--name-status', '-z', `${baseBranch}...HEAD`], { allowFailure: true }),
       runGit(worktreePath, [...READ_ONLY_ARGS, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.'], { allowFailure: true }),
     ]);
     const set = new Set<string>();
@@ -156,15 +211,16 @@ export class GitService {
     baseBranch: string,
     ownedPaths: readonly string[] = [],
   ): Promise<GitReview> {
+    baseBranch = safeBranchName(baseBranch);
     const safeName = safeWorktreeName(worktreeName);
     const wtPath = await resolveInside(rootPath, `${WORKTREE_DIR}/${safeName}`);
     const [branchRes, statusRes, logRes, diffNamesRes, diffStatRes, workingStatRes] = await Promise.all([
       runGit(wtPath, [...READ_ONLY_ARGS, 'rev-parse', '--abbrev-ref', 'HEAD']),
       runGit(wtPath, [...READ_ONLY_ARGS, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.']),
       runGit(wtPath, [...READ_ONLY_ARGS, 'log', '--format=%h%x00%s%x00%an%x00%aI', `${baseBranch}..HEAD`], { allowFailure: true }),
-      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', '--name-status', '-z', `${baseBranch}...HEAD`], { allowFailure: true }),
-      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', '--numstat', `${baseBranch}...HEAD`], { allowFailure: true }),
-      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', '--numstat', 'HEAD'], { allowFailure: true }),
+      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--name-status', '-z', `${baseBranch}...HEAD`], { allowFailure: true }),
+      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--numstat', `${baseBranch}...HEAD`], { allowFailure: true }),
+      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--numstat', 'HEAD'], { allowFailure: true }),
     ]);
 
     const branchName = branchRes.stdout.trim();
@@ -237,17 +293,18 @@ export class GitService {
     baseBranch: string,
     filePath: string,
   ): Promise<GitDiffResult> {
+    baseBranch = safeBranchName(baseBranch);
     const safeName = safeWorktreeName(worktreeName);
     const wtPath = await resolveInside(rootPath, `${WORKTREE_DIR}/${safeName}`);
     const rel = normalizeRelPath(filePath);
     await resolveInside(wtPath, rel);
 
-    const working = await runGit(wtPath, [...READ_ONLY_ARGS, 'diff', 'HEAD', '--', rel], { allowFailure: true });
+    const working = await runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, 'HEAD', '--', rel], { allowFailure: true });
     let patch = working.code === 0 ? working.stdout : '';
     let mode: 'worktree' | 'branch' = 'worktree';
 
     if (!patch.trim()) {
-      const branch = await runGit(wtPath, [...READ_ONLY_ARGS, 'diff', `${baseBranch}...HEAD`, '--', rel], { allowFailure: true });
+      const branch = await runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, `${baseBranch}...HEAD`, '--', rel], { allowFailure: true });
       if (branch.code === 0 && branch.stdout.trim()) {
         patch = branch.stdout;
         mode = 'branch';
@@ -272,11 +329,31 @@ export class GitService {
   }
 
   async fullPatch(worktreePath: string, baseBranch: string): Promise<string> {
-    const [committed, working] = await Promise.all([
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', `${baseBranch}...HEAD`], { allowFailure: true }),
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', 'HEAD'], { allowFailure: true }),
+    const safeBase = safeBranchName(baseBranch);
+    const [committed, working, statusRes] = await Promise.all([
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, `${safeBase}...HEAD`], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, 'HEAD'], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.'], { allowFailure: true }),
     ]);
-    return `${committed.stdout}\n${working.stdout}`;
+    const parts = [committed.stdout, working.stdout];
+    // Untracked files never appear in `git diff`; without this the secret
+    // scan can be bypassed by simply not staging the file.
+    if (statusRes.code === 0) {
+      for (const f of parseStatus(statusRes.stdout).files) {
+        if (!f.untracked) continue;
+        const rel = normalizeRelPath(f.path);
+        if (!rel || rel.startsWith('.forge/')) continue;
+        const full = await resolveInside(worktreePath, rel).catch(() => null);
+        if (!full) continue;
+        const info = await stat(full).catch(() => null);
+        if (!info?.isFile()) continue;
+        const buf = await readFile(full).catch(() => null);
+        if (!buf) continue;
+        const text = buf.subarray(0, 1_000_000).toString('latin1');
+        parts.push(`--- /dev/null\n+++ b/${rel}\n${text.split(/\r?\n/).map((l) => `+${l}`).join('\n')}`);
+      }
+    }
+    return parts.join('\n');
   }
 
   /**
@@ -301,6 +378,17 @@ export class GitService {
           error: `Main workspace has uncommitted changes (${dirty.slice(0, 3).join(', ')}). Commit or stash them before merging.`,
         };
       }
+      if (safeBranch === safeBase) {
+        return { merged: false, commitHash: null, conflicts: [], error: 'Branch and base branch are the same.' };
+      }
+      const branchExists = await runGit(rootPath, ['show-ref', '--verify', '--quiet', `refs/heads/${safeBranch}`], { allowFailure: true });
+      if (branchExists.code !== 0) {
+        return { merged: false, commitHash: null, conflicts: [], error: `Branch '${safeBranch}' does not exist.` };
+      }
+      const ahead = await runGit(rootPath, ['rev-list', '--count', `${safeBase}..${safeBranch}`], { allowFailure: true });
+      if (ahead.code !== 0 || Number(ahead.stdout.trim()) === 0) {
+        return { merged: false, commitHash: null, conflicts: [], error: `Branch '${safeBranch}' has no commits ahead of '${safeBase}'; nothing to merge.` };
+      }
       const cur = await runGit(rootPath, ['rev-parse', '--abbrev-ref', 'HEAD']);
       if (cur.stdout.trim() !== safeBase) {
         return {
@@ -315,12 +403,12 @@ export class GitService {
         [
           '-c', 'user.name=FORGE',
           '-c', 'user.email=forge@local',
-          'merge', '--no-ff', '-m', commitMessage.slice(0, 200), safeBranch,
+          'merge', '--no-ff', '--no-edit', '-m', commitMessage.replace(/[\r\n]+/g, ' ').slice(0, 200), safeBranch,
         ],
         { allowFailure: true },
       );
       if (merge.code !== 0) {
-        const conflictRes = await runGit(rootPath, ['diff', '--name-only', '--diff-filter=U'], { allowFailure: true });
+        const conflictRes = await runGit(rootPath, ['diff', ...SAFE_DIFF_ARGS, '--name-only', '--diff-filter=U'], { allowFailure: true });
         const conflicts = conflictRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
         await runGit(rootPath, ['merge', '--abort'], { allowFailure: true });
         return {
@@ -341,7 +429,15 @@ export class GitService {
     const safeName = safeWorktreeName(worktreeName);
     return this.queue(rootPath, async () => {
       const wtPath = await resolveInside(rootPath, `${WORKTREE_DIR}/${safeName}`);
-      await runGit(rootPath, ['worktree', 'remove', wtPath], { allowFailure: true });
+      const existing = await stat(wtPath).catch(() => null);
+      if (!existing) {
+        await runGit(rootPath, ['worktree', 'prune'], { allowFailure: true });
+        return;
+      }
+      // No --force: a dirty worktree must refuse removal, and the caller
+      // must hear about it instead of believing cleanup happened.
+      await runGit(rootPath, ['worktree', 'remove', wtPath]);
+      await runGit(rootPath, ['worktree', 'prune'], { allowFailure: true });
     });
   }
 }

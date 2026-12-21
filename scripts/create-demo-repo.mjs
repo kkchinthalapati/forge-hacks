@@ -3,7 +3,7 @@
 // real tests so anyone can try the complete Verified Parallel Development flow.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const target = path.resolve(process.argv[2] ?? '.demo-sandbox/forge-demo-app');
@@ -12,6 +12,10 @@ if (existsSync(path.join(target, '.git'))) {
   process.exit(0);
 }
 
+if (existsSync(target) && readdirSync(target).length > 0) {
+  console.error(`[demo] Refusing to write into non-empty directory without a .git: ${target}`);
+  process.exit(1);
+}
 mkdirSync(path.join(target, 'src'), { recursive: true });
 mkdirSync(path.join(target, 'test'), { recursive: true });
 mkdirSync(path.join(target, 'docs'), { recursive: true });
@@ -52,7 +56,7 @@ execFileSync('git', ['init', '-b', 'main'], { cwd: target });
 execFileSync('git', ['config', 'user.name', 'FORGE Demo'], { cwd: target });
 execFileSync('git', ['config', 'user.email', 'demo@forge.local'], { cwd: target });
 execFileSync('git', ['add', '-A'], { cwd: target });
-execFileSync('git', ['commit', '-m', 'chore: initial sandbox commit'], { cwd: target });
+execFileSync('git', ['-c', `core.hooksPath=${process.platform === 'win32' ? 'NUL' : '/dev/null'}`, 'commit', '-m', 'chore: initial sandbox commit'], { cwd: target });
 
 console.log(`[demo] Created sandbox Git repo at: ${target}`);
 console.log('[demo] Open that absolute path inside FORGE Mission Control to run a live parallel mission.');
