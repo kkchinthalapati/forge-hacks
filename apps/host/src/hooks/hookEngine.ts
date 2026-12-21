@@ -57,6 +57,8 @@ export interface HookEngineDeps {
   emitPolicyUpdated?: (policy: HookPolicy) => void;
   triggerVerification?: (taskId: string) => void | Promise<void>;
   postOverlapNotice?: (notice: HookOverlapNotice) => void | Promise<void>;
+  /** Set false when host orchestration already emits 'Approval' on human decisions (timeouts still emit). */
+  emitApprovalOnOutcome?: boolean;
   redactLiterals?: readonly string[];
   maxWaitMs?: number;
 }
@@ -245,29 +247,31 @@ export class HookEngine {
       else if (outcome === 'denied') finalDecision = 'deny';
       else finalDecision = 'ask';
 
-      this.persistAndEmit({
-        id: randomUUID(),
-        projectId,
-        missionId,
-        taskId: input.taskId,
-        sessionId: input.sessionId,
-        agentName: input.agentName,
-        eventType: 'Approval',
-        toolName: input.toolName,
-        targetPath: input.targetPath,
-        command: redactedCommand,
-        summary:
-          outcome === 'approved'
-            ? `Human approved ${input.toolName ?? 'action'}.`
-            : outcome === 'denied'
-              ? `Human denied ${input.toolName ?? 'action'}.`
-              : `Approval timed out after ${cappedWait}ms; remaining paused.`,
-        decision: finalDecision,
-        approvalId,
-        payloadJson: JSON.stringify({ outcome, waitedMs: Date.now() - startedAt }),
-        durationMs: Date.now() - startedAt,
-        createdAt: Date.now(),
-      });
+      if (outcome === 'timeout' || this.deps.emitApprovalOnOutcome !== false) {
+        this.persistAndEmit({
+          id: randomUUID(),
+          projectId,
+          missionId,
+          taskId: input.taskId,
+          sessionId: input.sessionId,
+          agentName: input.agentName,
+          eventType: 'Approval',
+          toolName: input.toolName,
+          targetPath: input.targetPath,
+          command: redactedCommand,
+          summary:
+            outcome === 'approved'
+              ? `Human approved ${input.toolName ?? 'action'}.`
+              : outcome === 'denied'
+                ? `Human denied ${input.toolName ?? 'action'}.`
+                : `Approval timed out after ${cappedWait}ms; remaining paused.`,
+          decision: finalDecision,
+          approvalId,
+          payloadJson: JSON.stringify({ outcome, waitedMs: Date.now() - startedAt }),
+          durationMs: Date.now() - startedAt,
+          createdAt: Date.now(),
+        });
+      }
     }
 
     if (shouldVerify && input.taskId && this.deps.triggerVerification) {

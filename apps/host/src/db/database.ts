@@ -73,7 +73,7 @@ const DEFAULT_HOOK_POLICIES: ReadonlyArray<{
     id: 'policy:approve-shell-commands',
     ruleKey: 'approve-shell-commands',
     name: 'Require approval for shell commands',
-    description: 'Pause PreToolUse shell/terminal tool calls until a host or editor approves them.',
+    description: 'Pause PreToolUse guarded/dangerous shell commands (install, delete, push, network, sudo) until a host or editor approves them.',
     eventType: 'PreToolUse',
     action: 'ask',
     enabled: true,
@@ -91,8 +91,8 @@ const DEFAULT_HOOK_POLICIES: ReadonlyArray<{
     id: 'policy:block-leaked-secrets',
     ruleKey: 'block-leaked-secrets',
     name: 'Block leaked secrets',
-    description: 'Scan PreToolUse/PostToolUse payloads for API keys, tokens, and private keys and block leaks.',
-    eventType: 'PreToolUse',
+    description: 'Scan PostToolUse outputs and payloads for API keys, tokens, and private keys and block leaks.',
+    eventType: 'PostToolUse',
     action: 'deny',
     enabled: true,
   },
@@ -411,6 +411,13 @@ export class ForgeDb {
     for (const p of DEFAULT_HOOK_POLICIES) {
       insertPolicy.run(p.id, p.name, p.description, p.enabled ? 1 : 0, p.eventType, p.action, p.ruleKey, now);
     }
+    // Idempotent self-heal for existing DBs seeded with block-leaked-secrets on PreToolUse
+    this.db.prepare(`
+      UPDATE hook_policies
+      SET event_type = 'PostToolUse',
+          description = 'Scan PostToolUse outputs and payloads for API keys, tokens, and private keys and block leaks.'
+      WHERE rule_key = 'block-leaked-secrets' AND event_type != 'PostToolUse'
+    `).run();
   }
 
   // ---- Row Mappers ----

@@ -99,7 +99,12 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   };
 
   useEffect(() => {
-    if (tab !== 'claude' || claudeSnippet || claudeLoading) return;
+    setClaudeSnippet('');
+    setClaudeError(null);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (tab !== 'claude' || claudeSnippet || claudeLoading || claudeError) return;
     setClaudeLoading(true);
     setClaudeError(null);
     api
@@ -117,7 +122,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
       })
       .catch((err: Error) => setClaudeError(err.message))
       .finally(() => setClaudeLoading(false));
-  }, [tab, projectId, claudeSnippet, claudeLoading]);
+  }, [tab, projectId, claudeSnippet, claudeLoading, claudeError]);
 
   const qrUrl = useMemo(() => (invite?.qrSvg ? svgToDataUrl(invite.qrSvg) : ''), [invite?.qrSvg]);
   const participants = room?.participants ?? [];

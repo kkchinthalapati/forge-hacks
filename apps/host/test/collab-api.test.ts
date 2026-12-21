@@ -597,11 +597,11 @@ describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
       expect(denyRes.json().decision).toBe('deny');
       expect(denyRes.json().matchedRuleKeys).toContain('enforce-owned-paths');
 
-      // Secret leak blocked
+      // Secret leak blocked on PostToolUse and redacted from persisted hook events
       const fakeSecret = 'ghp_' + 'a'.repeat(32);
       const secretRes = await h.server.inject({
         method: 'POST',
-        url: '/api/hooks/PreToolUse',
+        url: '/api/hooks/PostToolUse',
         headers: { 'x-forge-agent-token': agentToken },
         payload: {
           toolName: 'Write',
@@ -612,6 +612,8 @@ describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
       expect(secretRes.statusCode).toBe(200);
       expect(secretRes.json().decision).toBe('deny');
       expect(secretRes.json().matchedRuleKeys).toContain('block-leaked-secrets');
+      expect(h.db.getHookPolicy('block-leaked-secrets')?.eventType).toBe('PostToolUse');
+      expect(JSON.stringify(h.db.listHookEvents(project.id))).not.toContain(fakeSecret);
 
       // Overlap detection against sibling task
       const overlapRes = await h.server.inject({
@@ -667,9 +669,10 @@ describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
       expect(hookJson.approvalId).toBe(pendingId);
       expect(hookJson.reason).toContain('Safe test run');
 
-      // Approval hook event emitted
+      // Exactly ONE Approval hook event emitted (no duplicate from HookEngine + decideApproval)
       const events = h.db.listHookEvents(project.id);
-      expect(events.some((e) => e.eventType === 'Approval' && e.approvalId === pendingId)).toBe(true);
+      const approvalEvents = events.filter((e) => e.eventType === 'Approval' && e.approvalId === pendingId);
+      expect(approvalEvents.length).toBe(1);
 
       // Anchored comment with @claude-auth mention routes straight to agent inbox!
       const commentRes = await h.server.inject({
@@ -787,6 +790,27 @@ describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
       viewerWs.ws.send(JSON.stringify({ type: 'stdin', sessionId: 'any', input: 'ls\n' }));
       const errEv = await errPromise;
       expect(errEv.message).toMatch(/viewer/i);
+
+      // GET /api/room/invite returns invite summaries
+      const invitesListRes = await h.server.inject({
+        method: 'GET',
+        url: '/api/room/invite',
+        headers: { authorization: `Bearer ${h.ownerToken}` },
+      });
+      expect(invitesListRes.statusCode).toBe(200);
+      expect(Array.isArray((invitesListRes.json() as { invites?: unknown[] }).invites)).toBe(true);
+
+      // Disconnecting a WS participant marks them offline and broadcasts presence-updated
+      const invite2 = h.roomManager.createInvite('editor', 30);
+      const edJoined = h.roomManager.joinWithInvite(invite2.joinToken, 'Bob')!;
+      const edWs = await openWs(`${wsBase}?token=${encodeURIComponent(edJoined.token)}&name=Bob`);
+      await edWs.waitFor('ready');
+      const offlinePromise = hostWs.waitFor('presence-updated', (ev) =>
+        ev.participants.some((p) => p.id === edJoined.participant.id && p.status === 'offline'),
+      );
+      edWs.ws.close();
+      const offlinePresence = await offlinePromise;
+      expect(offlinePresence.participants.some((p) => p.id === edJoined.participant.id && p.status === 'offline')).toBe(true);
 
       // Kick closes viewer WS immediately with 4003
       const kickClosePromise = viewerWs.waitForClose();

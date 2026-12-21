@@ -209,6 +209,8 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
         approvalMeta.set(approvalId, { decidedBy: outcome.decidedBy, note: outcome.note });
         return outcome.decision;
       },
+      // orchestration.decideApproval already emits the human 'Approval' event; HookEngine only emits on timeout.
+      emitApprovalOnOutcome: false,
       emitEvent: (event) => {
         broadcast({ type: 'hook-event', event });
       },
@@ -447,6 +449,10 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   // WebSocket hub — accepts owner token, fp_ participant token, OR valid fj_ join token
   // via `?token=...&name=...` query string OR first `{ type: 'auth', token, displayName? }` frame.
   app.get('/ws', { websocket: true }, (socket, req) => {
+    if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
+      socket.close(4003, 'Cross-origin WebSocket denied');
+      return;
+    }
     let authed = false;
     let tracked: TrackedSocket | null = null;
     let timer: NodeJS.Timeout | null = null;
@@ -560,7 +566,11 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
         const set = socketsByParticipant.get(tracked.participantId);
         if (set) {
           set.delete(tracked);
-          if (!set.size) socketsByParticipant.delete(tracked.participantId);
+          if (!set.size) {
+            socketsByParticipant.delete(tracked.participantId);
+            roomManager.updatePresence(tracked.participantId, { status: 'offline' });
+            broadcastPresence();
+          }
         }
       }
     });
@@ -585,6 +595,10 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   app.get('/api/room', { preHandler: requireRead }, async () => {
     roomManager.syncAgentSessions(orchestration.sessions.list());
     return roomManager.getRoomState();
+  });
+
+  app.get('/api/room/invite', { preHandler: requireRead }, async () => {
+    return { invites: roomManager.getRoomState().invitesSummary };
   });
 
   app.post('/api/room/invite', { preHandler: requireHost }, async (req) => {
@@ -650,11 +664,12 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
       agentName = auth.displayName;
     }
 
+    const q = (req.query as { projectId?: string } | undefined) ?? {};
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const normalized = normalizeHookPayload(body, (eventType as Parameters<typeof normalizeHookPayload>[1]) || 'PreToolUse');
     const effectiveTaskId = normalized.taskId ?? taskId;
     const taskCtx = effectiveTaskId ? orchestration.getTaskContext(effectiveTaskId) : null;
-    const effectiveProjectId = normalized.projectId ?? projectId ?? taskCtx?.task.projectId ?? null;
+    const effectiveProjectId = normalized.projectId ?? (q.projectId?.trim() || null) ?? projectId ?? taskCtx?.task.projectId ?? null;
 
     return hookEngine.evaluate(
       {

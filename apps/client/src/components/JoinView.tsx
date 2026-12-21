@@ -260,9 +260,13 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
               />
             </div>
 
-            {joinToken && (
+            {joinToken ? (
               <p className="rounded-md border border-ok/25 bg-ok/10 px-3 py-1.5 text-[11.5px] text-ok">
                 Invite token detected from QR link.
+              </p>
+            ) : (
+              <p className="rounded-md border border-line bg-raised px-3 py-1.5 text-[11.5px] text-fg-subtle">
+                Open the invite URL or scan the QR code from Share Room to include the room token.
               </p>
             )}
 
@@ -271,7 +275,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
               variant="primary"
               className="mt-1 h-10 w-full text-[13.5px]"
               busy={joining}
-              disabled={!displayName.trim() || (!roomCode.trim() && !joinToken.trim())}
+              disabled={!displayName.trim() || !joinToken.trim()}
             >
               Join room
             </Button>

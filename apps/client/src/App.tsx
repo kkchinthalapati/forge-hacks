@@ -593,7 +593,7 @@ export const App: React.FC = () => {
   } else if (!activeProject) {
     body = <Welcome isViewer={isViewer} onOpen={() => setShowProjectModal(true)} />;
   } else if (view === 'context') {
-    body = <ContextPanel projectId={activeProject.id} entries={snapshot.context} notify={notify} />;
+    body = <ContextPanel projectId={activeProject.id} entries={snapshot.context} isViewer={isViewer} notify={notify} />;
   } else if (view === 'hooks') {
     body = (
       <HooksPanel
