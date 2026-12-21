@@ -5,10 +5,32 @@ import path from 'node:path';
 import type { CheckStatus, Project, Task, VerificationCheck, VerificationReport } from '@forge/protocol';
 import { resolveInside } from '../fs/pathGuard.ts';
 import { GitService, pathMatchesScope } from '../git/gitService.ts';
-import { findSecretPatterns, redactText } from '../runtime/redact.ts';
+import { buildAgentEnv, findSecretPatterns, redactText } from '../runtime/redact.ts';
 
 const MAX_OUTPUT = 16_000;
 const CMD_TIMEOUT_MS = 120_000;
+
+// Patterns beyond the shared redactor: a verification failure must name the
+// kind of leak without ever echoing the value itself.
+const EXTRA_SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
+  { name: 'JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
+  { name: 'Bearer token', re: /\bBearer\s+[A-Za-z0-9._~+/-]{20,}={0,2}/ },
+  { name: 'GitHub token', re: /\bgh[pousr]_[A-Za-z0-9]{30,}\b/ },
+  { name: 'Stripe live key', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/ },
+  { name: 'npm token', re: /\bnpm_[A-Za-z0-9]{30,}\b/ },
+  { name: 'Database URL with password', re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s:/@]+:[^\s/@]+@/ },
+  { name: 'PGP private key block', re: /-----BEGIN PGP PRIVATE KEY BLOCK-----/ },
+];
+
+export function findExtraSecretPatterns(text: string): string[] {
+  return EXTRA_SECRET_PATTERNS.filter((p) => p.re.test(text)).map((p) => p.name);
+}
+
+function redactAll(text: string): string {
+  let out = redactText(text);
+  for (const p of EXTRA_SECRET_PATTERNS) out = out.replace(new RegExp(p.re.source, 'g'), '[redacted]');
+  return out;
+}
 
 export interface VerifyOptions {
   project: Project;
@@ -24,7 +46,11 @@ function runShellCheck(cwd: string, command: string, timeoutMs = CMD_TIMEOUT_MS)
       cwd,
       shell: true,
       windowsHide: true,
-      env: { ...process.env, CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' },
+      // Verification commands come from the project (which an agent may have
+      // just edited), so they get the same allow-listed env as agents —
+      // never the host's FORGE_TOKEN or provider keys.
+      env: buildAgentEnv(process.env, { CI: '1', FORCE_COLOR: '0', NO_COLOR: '1' }),
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const chunks: Buffer[] = [];
@@ -43,7 +69,14 @@ function runShellCheck(cwd: string, command: string, timeoutMs = CMD_TIMEOUT_MS)
 
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill();
+      // Kill the whole process group so a hung test runner's children
+      // cannot outlive the check.
+      try {
+        if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        child.kill('SIGKILL');
+      }
     }, timeoutMs);
 
     child.on('error', (err) => {
@@ -53,7 +86,7 @@ function runShellCheck(cwd: string, command: string, timeoutMs = CMD_TIMEOUT_MS)
 
     child.on('close', (code) => {
       clearTimeout(timer);
-      const text = redactText(Buffer.concat(chunks).toString('utf8'));
+      const text = redactAll(Buffer.concat(chunks).toString('utf8'));
       resolve({
         exitCode: timedOut ? 124 : (code ?? 1),
         output: timedOut ? `${text}\n[verification check timed out]` : text,
@@ -113,7 +146,15 @@ export class VerificationEngine {
     // 2. File Ownership Scope Check
     onProgress?.('File Ownership Scope', 'running');
     const scopeStart = Date.now();
-    const scopeViolations = changedFiles.filter((f) => !pathMatchesScope(f, task.ownedPaths));
+    const scopeViolations = [
+      ...new Set([
+        ...changedFiles.filter((f) => !pathMatchesScope(f, task.ownedPaths)),
+        // Renaming a file OUT of someone else's scope is still touching it.
+        ...(review?.files ?? [])
+          .filter((f) => f.from && !pathMatchesScope(f.from, task.ownedPaths))
+          .map((f) => f.from as string),
+      ]),
+    ];
     record({
       name: 'File Ownership Scope',
       category: 'scope',
@@ -137,7 +178,7 @@ export class VerificationEngine {
       .split(/\r?\n/)
       .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
       .join('\n');
-    const secretFindings = findSecretPatterns(addedLines);
+    const secretFindings = [...findSecretPatterns(addedLines), ...findExtraSecretPatterns(addedLines)];
     record({
       name: 'Secret Scan',
       category: 'security',
@@ -146,7 +187,7 @@ export class VerificationEngine {
       exitCode: secretFindings.length === 0 ? 0 : 1,
       durationMs: Date.now() - secStart,
       output: secretFindings.length
-        ? `Detected potential secret patterns in added lines: ${secretFindings.join(', ')}`
+        ? `Detected potential secret patterns in added lines: ${secretFindings.map((f) => (f.includes('[') ? 'credential pattern' : f)).join(', ')}`
         : 'No API keys, private keys, or token patterns detected in diff.',
       summary: secretFindings.length === 0
         ? 'Clean — no credentials detected in diff.'
