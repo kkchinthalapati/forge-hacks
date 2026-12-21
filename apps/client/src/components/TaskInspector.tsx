@@ -1,0 +1,323 @@
+import React, { useState } from 'react';
+import type { AgentMessage, Mission, ProviderInfo, Task, VerificationReport } from '@forge/protocol';
+import { AlertTriangle, CheckCircle2, CircleDot, FileDiff, Pencil, RotateCcw, Send, Square, Terminal, X, XCircle } from 'lucide-react';
+import { api } from '../lib/api.ts';
+import { EDITABLE_TASK_STATUSES, relativeTime, shortId, taskStatusMeta } from '../lib/status.ts';
+import type { NavView } from '../lib/workflow.ts';
+import { Button, IconButton, PathChip, StatusBadge, cx } from './ui.tsx';
+
+interface TaskInspectorProps {
+  task: Task;
+  mission: Mission | null;
+  allTasks: Task[];
+  providers: ProviderInfo[];
+  messages: AgentMessage[];
+  report: VerificationReport | null;
+  onClose: () => void;
+  onEdit: (task: Task) => void;
+  onNavigate: (view: NavView, taskId?: string) => void;
+  onSelectTask: (id: string) => void;
+  notify: (kind: 'ok' | 'err', text: string) => void;
+}
+
+const Section: React.FC<{ label: string; children: React.ReactNode; className?: string }> = ({ label, children, className }) => (
+  <section className={cx('border-t border-line px-4 py-3.5', className)}>
+    <h4 className="mb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">{label}</h4>
+    {children}
+  </section>
+);
+
+export const TaskInspector: React.FC<TaskInspectorProps> = ({
+  task,
+  mission,
+  allTasks,
+  providers,
+  messages,
+  report,
+  onClose,
+  onEdit,
+  onNavigate,
+  onSelectTask,
+  notify,
+}) => {
+  const [msg, setMsg] = useState('');
+  const [sending, setSending] = useState(false);
+  const meta = taskStatusMeta(task.status);
+  const planMode = mission?.status === 'planning' || mission?.status === 'awaiting-approval';
+  const editable = planMode && EDITABLE_TASK_STATUSES.has(task.status);
+  const providerLocked = ['running', 'verifying', 'repair', 'review', 'done'].includes(task.status);
+  const deps = task.dependsOn.map((id) => allTasks.find((t) => t.id === id)).filter((t): t is Task => Boolean(t));
+  const dependents = allTasks.filter((t) => t.dependsOn.includes(task.id));
+  const taskMessages = messages.filter((m) => m.taskId === task.id).slice(-6).reverse();
+  const canMessage = !['done', 'cancelled'].includes(task.status) && !planMode;
+
+  const send = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msg.trim()) return;
+    setSending(true);
+    try {
+      await api.sendMessage({
+        projectId: task.projectId,
+        missionId: task.missionId,
+        taskId: task.id,
+        toTarget: task.sessionId ?? task.id,
+        kind: 'message',
+        body: msg.trim(),
+      });
+      setMsg('');
+      notify('ok', 'Guidance sent. The agent sees it in its inbox.');
+    } catch (err) {
+      notify('err', (err as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface" aria-label="Task details">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
+        <span className="mono text-[11px] text-fg-faint">task {shortId(task.id)}</span>
+        <div className="flex items-center gap-0.5">
+          {editable && (
+            <IconButton label="Edit task" onClick={() => onEdit(task)}>
+              <Pencil className="h-3.5 w-3.5" />
+            </IconButton>
+          )}
+          <IconButton label="Close details" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </IconButton>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        <div className="px-4 pb-4">
+          <h3 className="text-[14px] font-semibold leading-snug text-fg">{task.title}</h3>
+          <div className="mt-2 flex items-center gap-2">
+            <StatusBadge meta={meta} />
+            {task.attempts > 0 && (
+              <span className="mono text-[11px] text-fg-subtle">
+                attempt {task.attempts}/{task.maxAttempts}
+              </span>
+            )}
+          </div>
+          <p className="mt-2 text-[12px] text-fg-subtle">{meta.hint}</p>
+          {task.description && task.description !== task.title && (
+            <p className="mt-3 whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg-muted">{task.description}</p>
+          )}
+
+          {/* Primary actions */}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {editable && (
+              <Button size="sm" variant="secondary" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => onEdit(task)}>
+                Edit task
+              </Button>
+            )}
+            {task.worktreeName && (
+              <Button
+                size="sm"
+                variant={task.status === 'review' ? 'primary' : 'secondary'}
+                icon={<FileDiff className="h-3.5 w-3.5" />}
+                onClick={() => onNavigate('review', task.id)}
+              >
+                {task.status === 'review' ? 'Review & merge' : 'Diff & checks'}
+              </Button>
+            )}
+            {task.sessionId && (
+              <Button size="sm" variant="ghost" icon={<Terminal className="h-3.5 w-3.5" />} onClick={() => onNavigate('fleet', task.id)}>
+                Output
+              </Button>
+            )}
+            {(task.status === 'failed' || task.status === 'blocked' || task.status === 'cancelled') && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<RotateCcw className="h-3.5 w-3.5" />}
+                onClick={() => api.retryTask(task.id).then(() => notify('ok', 'Task re-queued.')).catch((e: Error) => notify('err', e.message))}
+              >
+                Retry
+              </Button>
+            )}
+            {task.status === 'running' && (
+              <Button
+                size="sm"
+                variant="danger"
+                icon={<Square className="h-3 w-3" />}
+                onClick={() => api.stopTask(task.id).then(() => notify('ok', 'Stop requested.')).catch((e: Error) => notify('err', e.message))}
+              >
+                Stop
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {task.error && (
+          <div className="mx-4 mb-4 flex gap-2 rounded-md border border-bad/25 bg-bad/[0.07] p-3 text-[12px] leading-relaxed text-fg-muted">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-bad" />
+            <span className="break-words">{task.error}</span>
+          </div>
+        )}
+
+        {task.summary && (
+          <Section label="Agent summary">
+            <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg-muted">{task.summary}</p>
+          </Section>
+        )}
+
+        <Section label="Agent">
+          <select
+            aria-label="Agent provider"
+            className="field h-8 py-1"
+            value={task.providerId}
+            disabled={providerLocked}
+            onChange={(e) =>
+              api
+                .updateTask(task.id, { providerId: e.target.value })
+                .then(() => notify('ok', 'Agent updated.'))
+                .catch((err: Error) => notify('err', err.message))
+            }
+          >
+            {providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+                {p.kind === 'simulator' ? ' (offline demo)' : p.installed ? '' : ' — not installed'}
+              </option>
+            ))}
+          </select>
+          {providerLocked && <p className="mt-1.5 text-[11.5px] text-fg-faint">Locked once an agent has started work on this task.</p>}
+        </Section>
+
+        <Section label="Owned files">
+          {task.ownedPaths.length ? (
+            <div className="flex flex-wrap gap-1.5">
+              {task.ownedPaths.map((p) => (
+                <PathChip key={p} path={p} />
+              ))}
+            </div>
+          ) : (
+            <p className="text-[12px] text-warn">No file scope — any change will fail the scope check.</p>
+          )}
+        </Section>
+
+        {(deps.length > 0 || dependents.length > 0) && (
+          <Section label="Dependencies">
+            <ul className="space-y-1.5 text-[12.5px]">
+              {deps.map((d) => (
+                <DepRow key={d.id} prefix="Waits for" task={d} onSelect={onSelectTask} />
+              ))}
+              {dependents.map((d) => (
+                <DepRow key={d.id} prefix="Unblocks" task={d} onSelect={onSelectTask} />
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {task.acceptanceCriteria.length > 0 && (
+          <Section label="Acceptance criteria">
+            <ul className="space-y-1.5">
+              {task.acceptanceCriteria.map((c) => (
+                <li key={c.id} className="flex items-start gap-2 text-[12.5px] text-fg-muted">
+                  {c.status === 'passed' ? (
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ok" />
+                  ) : c.status === 'failed' ? (
+                    <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-bad" />
+                  ) : (
+                    <CircleDot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-faint" />
+                  )}
+                  {c.text}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {report && (
+          <Section label="Latest verification">
+            <button
+              type="button"
+              onClick={() => onNavigate('review', task.id)}
+              className="flex w-full items-center justify-between rounded-md border border-line bg-canvas px-3 py-2 text-left text-[12.5px] hover:border-line-strong"
+            >
+              <span className="flex items-center gap-2">
+                {report.overallStatus === 'passed' ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-ok" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 text-bad" />
+                )}
+                {report.checks.filter((c) => c.status === 'passed').length}/{report.checks.length} checks passed
+              </span>
+              <span className="text-[11px] text-fg-faint">{relativeTime(report.completedAt)}</span>
+            </button>
+          </Section>
+        )}
+
+        {task.branchName && (
+          <Section label="Worktree">
+            <dl className="space-y-1 text-[12px]">
+              <div className="flex justify-between gap-3">
+                <dt className="text-fg-subtle">Branch</dt>
+                <dd className="truncate mono text-[11px] text-fg-muted">{task.branchName}</dd>
+              </div>
+              {task.mergedCommit && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-fg-subtle">Merged at</dt>
+                  <dd className="mono text-[11px] text-ok">{task.mergedCommit.slice(0, 10)}</dd>
+                </div>
+              )}
+            </dl>
+          </Section>
+        )}
+
+        {taskMessages.length > 0 && (
+          <Section label="Recent messages">
+            <ul className="space-y-2.5">
+              {taskMessages.map((m) => (
+                <li key={m.id} className="text-[12px]">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-medium text-fg-muted">
+                      {m.fromName} <span className="font-normal text-fg-faint">· {m.kind}</span>
+                    </span>
+                    <span className="shrink-0 text-[11px] text-fg-faint">{relativeTime(m.createdAt)}</span>
+                  </div>
+                  <p className="mt-0.5 whitespace-pre-wrap break-words leading-relaxed text-fg-subtle">{m.body}</p>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+      </div>
+
+      {canMessage && (
+        <form onSubmit={send} className="shrink-0 border-t border-line p-3">
+          <label htmlFor="task-guidance" className="sr-only">
+            Send guidance to the agent
+          </label>
+          <div className="flex gap-1.5">
+            <input
+              id="task-guidance"
+              value={msg}
+              onChange={(e) => setMsg(e.target.value)}
+              placeholder="Send guidance to the agent…"
+              className="field h-8 py-1"
+            />
+            <Button type="submit" size="md" variant="secondary" busy={sending} disabled={!msg.trim()} aria-label="Send" className="w-8 px-0">
+              {!sending && <Send className="h-3.5 w-3.5" />}
+            </Button>
+          </div>
+        </form>
+      )}
+    </aside>
+  );
+};
+
+const DepRow: React.FC<{ prefix: string; task: Task; onSelect: (id: string) => void }> = ({ prefix, task, onSelect }) => {
+  const meta = taskStatusMeta(task.status);
+  return (
+    <li className="flex items-center gap-2">
+      <span className="w-[62px] shrink-0 text-[11.5px] text-fg-faint">{prefix}</span>
+      <button type="button" onClick={() => onSelect(task.id)} className="min-w-0 flex-1 truncate text-left text-fg-muted hover:text-fg">
+        {task.title}
+      </button>
+      <StatusBadge meta={meta} className="h-[18px] text-[10px]" />
+    </li>
+  );
+};

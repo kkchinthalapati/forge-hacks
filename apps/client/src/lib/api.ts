@@ -6,13 +6,19 @@ import type {
   DecideApprovalRequest,
   GitDiffResult,
   GitReview,
+  Mission,
+  Project,
   ResolveConflictRequest,
   SendMessageRequest,
+  Task,
   UpdateTaskPlanRequest,
   VerificationReport,
   VerifyConfig,
   WorkspaceSnapshot,
 } from '@forge/protocol';
+
+/** Body accepted by POST /api/missions/:id/tasks (host addManualTask). */
+export type AddTaskRequest = { title: string } & Omit<UpdateTaskPlanRequest, 'title'>;
 
 const TOKEN_KEY = 'forge_hacks_token';
 
@@ -77,14 +83,13 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 export const api = {
   snapshot: (projectId?: string | null) =>
     req<WorkspaceSnapshot>('GET', `/api/snapshot${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''}`),
-  addProject: (body: CreateProjectRequest) => req('POST', '/api/projects', body),
+  addProject: (body: CreateProjectRequest) => req<Project>('POST', '/api/projects', body),
   updateVerifyConfig: (projectId: string, body: Partial<VerifyConfig>) =>
     req('PATCH', `/api/projects/${projectId}/verify-config`, body),
-  createMission: (body: CreateMissionRequest) => req('POST', '/api/missions', body),
+  createMission: (body: CreateMissionRequest) => req<{ mission: Mission; tasks: Task[] }>('POST', '/api/missions', body),
   approveMission: (missionId: string, note?: string) => req('POST', `/api/missions/${missionId}/approve`, { note }),
-  addTask: (missionId: string, body: { title: string; description?: string; providerId?: string; ownedPaths?: string[]; dependsOn?: string[] }) =>
-    req('POST', `/api/missions/${missionId}/tasks`, body),
-  updateTask: (taskId: string, body: UpdateTaskPlanRequest) => req('PATCH', `/api/tasks/${taskId}`, body),
+  addTask: (missionId: string, body: AddTaskRequest) => req<Task>('POST', `/api/missions/${missionId}/tasks`, body),
+  updateTask: (taskId: string, body: UpdateTaskPlanRequest) => req<Task>('PATCH', `/api/tasks/${taskId}`, body),
   verifyTask: (taskId: string) => req<VerificationReport>('POST', `/api/tasks/${taskId}/verify`),
   stopTask: (taskId: string) => req('POST', `/api/tasks/${taskId}/stop`),
   retryTask: (taskId: string) => req('POST', `/api/tasks/${taskId}/retry`),

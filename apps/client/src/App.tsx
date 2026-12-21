@@ -1,39 +1,51 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { ServerEvent, Task, WorkspaceSnapshot } from '@forge/protocol';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Mission, ServerEvent, Task, WorkspaceSnapshot } from '@forge/protocol';
 import {
-  Activity,
-  AlertTriangle,
   BookOpen,
   CheckCircle2,
   Cpu,
   FileDiff,
+  FolderGit2,
   FolderPlus,
-  GitBranch,
   KeyRound,
-  LayoutGrid,
+  LayoutList,
   Network,
-  Play,
   Plus,
-  RefreshCw,
-  RotateCcw,
-  Send,
   ShieldAlert,
-  ShieldCheck,
-  Square,
   X,
+  XCircle,
 } from 'lucide-react';
 import { api, ApiError, captureTokenFromHash, clearStoredToken, setStoredToken } from './lib/api.ts';
-import { relativeTime, taskStatusMeta } from './lib/status.ts';
+import { LIVE_TASK_STATUSES, missionStatusMeta } from './lib/status.ts';
+import type { NavView } from './lib/workflow.ts';
 import { TaskGraph } from './components/TaskGraph.tsx';
 import { ReviewPanel } from './components/ReviewPanel.tsx';
 import { FleetPanel } from './components/FleetPanel.tsx';
 import { ContextPanel } from './components/ContextPanel.tsx';
+import { MissionView } from './components/MissionView.tsx';
+import { TaskInspector } from './components/TaskInspector.tsx';
+import { ConflictsPanel } from './components/ConflictsPanel.tsx';
+import { TaskEditor } from './components/TaskEditor.tsx';
+import { MissionModal, ProjectModal } from './components/Modals.tsx';
+import { Button, Count, Dot, EmptyState, IconButton, PageHeader, StatusBadge, cx } from './components/ui.tsx';
 
-type NavView = 'mission' | 'graph' | 'conflicts' | 'review' | 'fleet' | 'context';
+type Toast = { id: number; kind: 'ok' | 'err'; text: string };
+type Conn = 'connecting' | 'live' | 'offline';
+type EditorState = { mode: 'add' } | { mode: 'edit'; task: Task } | null;
+
+const NAV: Array<{ id: NavView; label: string; icon: React.ReactNode }> = [
+  { id: 'mission', label: 'Mission Control', icon: <LayoutList className="h-4 w-4" /> },
+  { id: 'graph', label: 'Task Graph', icon: <Network className="h-4 w-4" /> },
+  { id: 'conflicts', label: 'Conflicts', icon: <ShieldAlert className="h-4 w-4" /> },
+  { id: 'review', label: 'Review & Merge', icon: <FileDiff className="h-4 w-4" /> },
+  { id: 'fleet', label: 'Agent Fleet', icon: <Cpu className="h-4 w-4" /> },
+  { id: 'context', label: 'Project Context', icon: <BookOpen className="h-4 w-4" /> },
+];
+
+const INSPECTOR_VIEWS: ReadonlySet<NavView> = new Set(['mission', 'graph', 'conflicts']);
 
 export const App: React.FC = () => {
   const [token, setToken] = useState<string | null>(() => captureTokenFromHash());
-  const [tokenDraft, setTokenDraft] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
@@ -42,886 +54,655 @@ export const App: React.FC = () => {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [view, setView] = useState<NavView>('mission');
   const [liveOutputs, setLiveOutputs] = useState<Record<string, string>>({});
-  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [conn, setConn] = useState<Conn>('connecting');
 
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [showMissionModal, setShowMissionModal] = useState(false);
-  const [newProjPath, setNewProjPath] = useState('');
-  const [newProjName, setNewProjName] = useState('');
-  const [newMissionTitle, setNewMissionTitle] = useState('Add rate-limit & bearer token guard');
-  const [newMissionObj, setNewMissionObj] = useState('Implement strict rate-limit boundary validation, contract documentation, and regression tests in isolated parallel Git worktrees.');
-  const [newMissionCriteria, setNewMissionCriteria] = useState('Strict count < limit boundary enforced\nAll changes pass independent verification\nZero out-of-scope file edits');
-  const [maxConcurrent, setMaxConcurrent] = useState(2);
-  const [msgDraft, setMsgDraft] = useState('');
+  const [editor, setEditor] = useState<EditorState>(null);
+  const [approving, setApproving] = useState(false);
 
-  const wsRef = useRef<WebSocket | null>(null);
+  // Refs so WebSocket-triggered refreshes always use the latest selection.
+  const projectRef = useRef<string | null>(null);
+  const missionRef = useRef<string | null>(null);
+  projectRef.current = activeProjectId;
+  missionRef.current = activeMissionId;
 
-  const notify = (kind: 'ok' | 'err', text: string) => {
-    setToast({ kind, text });
-    setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 4500);
-  };
+  const notify = useCallback((kind: 'ok' | 'err', text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((cur) => [...cur.slice(-3), { id, kind, text }]);
+    window.setTimeout(() => setToasts((cur) => cur.filter((t) => t.id !== id)), kind === 'err' ? 7000 : 4000);
+  }, []);
 
-  const refresh = async (pid?: string | null) => {
-    try {
-      const snap = await api.snapshot(pid ?? activeProjectId);
-      setSnapshot(snap);
-      if (snap.activeProjectId && snap.activeProjectId !== activeProjectId) {
-        setActiveProjectId(snap.activeProjectId);
+  const refresh = useCallback(
+    async (pid?: string | null) => {
+      try {
+        const snap = await api.snapshot(pid === undefined ? projectRef.current : pid);
+        setSnapshot(snap);
+        if (snap.activeProjectId && snap.activeProjectId !== projectRef.current) {
+          projectRef.current = snap.activeProjectId;
+          setActiveProjectId(snap.activeProjectId);
+        }
+        const projectMissions = snap.missions.filter((m) => m.projectId === (snap.activeProjectId ?? projectRef.current));
+        if (!projectMissions.some((m) => m.id === missionRef.current)) {
+          const next = projectMissions[0]?.id ?? null;
+          missionRef.current = next;
+          setActiveMissionId(next);
+        }
+        setAuthError(null);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          clearStoredToken();
+          setToken(null);
+          setAuthError('That token was rejected or has expired. Paste the token printed by the FORGE host.');
+        } else {
+          notify('err', (err as Error).message);
+        }
       }
-      if (!activeMissionId && snap.missions.length) {
-        setActiveMissionId(snap.missions[0]!.id);
-      }
-      setAuthError(null);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        clearStoredToken();
-        setToken(null);
-        setAuthError('Token rejected or expired. Paste the owner token printed by the FORGE host.');
-      } else {
-        notify('err', (err as Error).message);
-      }
-    }
-  };
+    },
+    [notify],
+  );
+
+  // Coalesce bursts of state-changed events into one fetch.
+  const refreshTimer = useRef<number | null>(null);
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current !== null) return;
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = null;
+      void refresh();
+    }, 120);
+  }, [refresh]);
 
   useEffect(() => {
     if (!token) return;
     void refresh(activeProjectId);
   }, [token, activeProjectId]);
 
+  // WebSocket with automatic reconnect.
   useEffect(() => {
     if (!token) return;
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${window.location.host}/ws`);
-    wsRef.current = ws;
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'auth', token }));
-    };
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(String(ev.data)) as ServerEvent;
-        if (msg.type === 'state-changed') {
-          void refresh();
-        } else if (msg.type === 'session-output') {
-          setLiveOutputs((prev) => ({
-            ...prev,
-            [msg.sessionId]: ((prev[msg.sessionId] ?? '') + msg.chunk).slice(-24_000),
-          }));
-        }
-      } catch {}
-    };
-    return () => {
-      ws.close();
-      wsRef.current = null;
-    };
-  }, [token]);
+    let ws: WebSocket | null = null;
+    let retry = 0;
+    let timer: number | null = null;
+    let disposed = false;
 
-  const activeMission = useMemo(
-    () => snapshot?.missions.find((m) => m.id === activeMissionId) ?? snapshot?.missions[0] ?? null,
-    [snapshot?.missions, activeMissionId],
+    const connect = () => {
+      setConn('connecting');
+      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      ws = new WebSocket(`${proto}://${window.location.host}/ws`);
+      ws.onopen = () => {
+        ws?.send(JSON.stringify({ type: 'auth', token }));
+        retry = 0;
+        setConn('live');
+        // Catch up on anything that changed while we were disconnected.
+        scheduleRefresh();
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as ServerEvent;
+          if (msg.type === 'state-changed') {
+            scheduleRefresh();
+          } else if (msg.type === 'session-output') {
+            setLiveOutputs((prev) => ({
+              ...prev,
+              [msg.sessionId]: ((prev[msg.sessionId] ?? '') + msg.chunk).slice(-48_000),
+            }));
+          }
+        } catch {
+          /* ignore malformed frames */
+        }
+      };
+      ws.onclose = () => {
+        if (disposed) return;
+        setConn('offline');
+        const delay = Math.min(5000, 500 * 2 ** retry++);
+        timer = window.setTimeout(connect, delay);
+      };
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (timer !== null) window.clearTimeout(timer);
+      ws?.close();
+    };
+  }, [token, scheduleRefresh]);
+
+  /* ---------- Derived state ---------- */
+
+  const activeProject = snapshot?.projects.find((p) => p.id === activeProjectId) ?? null;
+  const projectMissions = useMemo(
+    () => (snapshot?.missions ?? []).filter((m) => m.projectId === activeProjectId),
+    [snapshot?.missions, activeProjectId],
   );
+  const activeMission: Mission | null = projectMissions.find((m) => m.id === activeMissionId) ?? null;
 
   const missionTasks = useMemo(
-    () => (snapshot?.tasks ?? []).filter((t) => !activeMission || t.missionId === activeMission.id),
+    () => (snapshot?.tasks ?? []).filter((t) => activeMission && t.missionId === activeMission.id),
     [snapshot?.tasks, activeMission],
   );
-
-  const selectedTask: Task | null = useMemo(
-    () => (snapshot?.tasks ?? []).find((t) => t.id === selectedTaskId) ?? null,
-    [snapshot?.tasks, selectedTaskId],
+  const missionTaskIds = useMemo(() => new Set(missionTasks.map((t) => t.id)), [missionTasks]);
+  const missionConflicts = useMemo(
+    () =>
+      (snapshot?.conflicts ?? []).filter(
+        (c) => c.projectId === activeProjectId && (!activeMission || c.missionId === activeMission.id || c.missionId === null),
+      ),
+    [snapshot?.conflicts, activeMission, activeProjectId],
+  );
+  const openConflicts = missionConflicts.filter((c) => c.status === 'open');
+  const missionMessages = useMemo(
+    () =>
+      (snapshot?.messages ?? []).filter(
+        (m) => activeMission && (m.missionId === activeMission.id || (m.taskId !== null && missionTaskIds.has(m.taskId))),
+      ),
+    [snapshot?.messages, activeMission, missionTaskIds],
+  );
+  const missionSessions = useMemo(
+    () =>
+      (snapshot?.sessions ?? []).filter(
+        (s) => s.projectId === activeProjectId && (!activeMission || s.missionId === activeMission.id || (s.taskId !== null && missionTaskIds.has(s.taskId))),
+      ),
+    [snapshot?.sessions, activeProjectId, activeMission, missionTaskIds],
   );
 
-  const openConflicts = (snapshot?.conflicts ?? []).filter((c) => c.status === 'open');
-  const pendingApprovals = (snapshot?.approvals ?? []).filter((a) => a.status === 'pending');
-  const reviewReadyCount = missionTasks.filter((t) => t.status === 'review').length;
-  const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
+  const selectedTask = missionTasks.find((t) => t.id === selectedTaskId) ?? null;
+  const readyCount = missionTasks.filter((t) => t.status === 'review').length;
+  const liveCount = missionTasks.filter((t) => LIVE_TASK_STATUSES.has(t.status)).length;
+  const planMode = activeMission?.status === 'planning' || activeMission?.status === 'awaiting-approval';
+  const canAddTask = Boolean(activeMission && activeMission.status !== 'completed' && activeMission.status !== 'cancelled');
 
-  const submitToken = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tokenDraft.trim()) return;
-    setStoredToken(tokenDraft.trim());
-    setToken(tokenDraft.trim());
-    setTokenDraft('');
+  const badges: Partial<Record<NavView, { value: number; tone: 'warn' | 'ok' | 'run' | 'bad' }>> = {
+    ...(planMode && missionTasks.length ? { mission: { value: 1, tone: 'warn' as const } } : {}),
+    ...(openConflicts.length ? { conflicts: { value: openConflicts.length, tone: 'warn' as const } } : {}),
+    ...(readyCount ? { review: { value: readyCount, tone: 'ok' as const } } : {}),
+    ...(liveCount ? { fleet: { value: liveCount, tone: 'run' as const } } : {}),
   };
 
-  const handleAddProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newProjPath.trim()) return;
+  /* ---------- Actions ---------- */
+
+  const navigate = useCallback((next: NavView, taskId?: string) => {
+    setView(next);
+    if (taskId) setSelectedTaskId(taskId);
+  }, []);
+
+  const selectTask = useCallback(
+    (id: string) => {
+      setSelectedTaskId(id);
+      setView((v) => (INSPECTOR_VIEWS.has(v) ? v : 'mission'));
+    },
+    [],
+  );
+
+  const approve = async () => {
+    if (!activeMission) return;
+    setApproving(true);
     try {
-      const proj = (await api.addProject({ rootPath: newProjPath.trim(), name: newProjName.trim() || undefined })) as { id: string; name: string };
-      setActiveProjectId(proj.id);
-      setActiveMissionId(null);
-      setShowProjectModal(false);
-      setNewProjPath('');
-      setNewProjName('');
-      notify('ok', `Opened project "${proj.name}".`);
-      await refresh(proj.id);
+      await api.approveMission(activeMission.id, 'Approved via Mission Control');
+      notify('ok', 'Plan approved. Agents are starting in isolated worktrees.');
+      await refresh();
     } catch (err) {
       notify('err', (err as Error).message);
+    } finally {
+      setApproving(false);
     }
   };
 
-  const handleCreateMission = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeProjectId || !newMissionTitle.trim()) return;
-    try {
-      const res = (await api.createMission({
-        projectId: activeProjectId,
-        title: newMissionTitle.trim(),
-        objective: newMissionObj.trim(),
-        acceptanceCriteria: newMissionCriteria.split('\n').map((s) => s.trim()).filter(Boolean),
-        maxConcurrent,
-        autoPropose: true,
-      })) as { mission: { id: string; title: string } };
-      setActiveMissionId(res.mission.id);
-      setShowMissionModal(false);
-      setView('mission');
-      notify('ok', `Proposed task graph for "${res.mission.title}". Review and approve to launch.`);
-      await refresh(activeProjectId);
-    } catch (err) {
-      notify('err', (err as Error).message);
-    }
-  };
+  // Keyboard: 1–6 switch views, Esc closes the inspector.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+      if (showProjectModal || showMissionModal || editor) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < NAV.length && activeProject) {
+        setView(NAV[idx]!.id);
+      } else if (e.key === 'Escape') {
+        setSelectedTaskId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showProjectModal, showMissionModal, editor, activeProject]);
+
+  /* ---------- Auth gate ---------- */
 
   if (!token) {
-    return (
-      <div className="flex h-full items-center justify-center bg-[#0B0C0E] p-6">
-        <form onSubmit={submitToken} className="w-full max-w-md rounded-lg border border-[#22262F] bg-[#111317] p-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded border border-[#E5A445]/40 bg-[#E5A445]/12 text-[#E5A445]">
-              <ShieldCheck className="h-4 w-4" />
-            </div>
-            <div>
-              <h1 className="text-base font-semibold tracking-tight text-[#ECEEF2]">FORGE</h1>
-              <p className="text-xs text-[#6E7686]">Verified Parallel Development</p>
-            </div>
-          </div>
-          <p className="mt-4 text-xs leading-relaxed text-[#A1A8B6]">
-            Open the URL printed by <span className="mono text-[#ECEEF2]">npm start</span> to sign in automatically, or paste the host bearer token below.
-          </p>
-          {authError && (
-            <div className="mt-3 rounded border border-[#E55C65]/30 bg-[#E55C65]/10 px-3 py-2 text-xs text-[#EE838A]">
-              {authError}
-            </div>
-          )}
-          <div className="mt-4 flex gap-2">
-            <div className="relative flex-1">
-              <KeyRound className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#6E7686]" />
-              <input
-                type="password"
-                value={tokenDraft}
-                onChange={(e) => setTokenDraft(e.target.value)}
-                placeholder="Paste host token"
-                className="w-full rounded border border-[#2D333F] bg-[#0B0C0E] py-2 pl-8 pr-3 mono text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              className="rounded bg-[#E5A445] px-4 py-2 text-xs font-semibold text-[#111317] hover:bg-[#EFB359]"
-            >
-              Connect
-            </button>
-          </div>
-        </form>
+    return <TokenGate error={authError} onSubmit={(t) => { setStoredToken(t); setToken(t); }} />;
+  }
+
+  /* ---------- Main body ---------- */
+
+  let body: React.ReactNode;
+  if (!snapshot) {
+    body = <div className="flex h-full items-center justify-center text-[12.5px] text-fg-faint">Connecting to host…</div>;
+  } else if (!activeProject) {
+    body = <Welcome onOpen={() => setShowProjectModal(true)} />;
+  } else if (view === 'context') {
+    body = <ContextPanel projectId={activeProject.id} entries={snapshot.context} notify={notify} />;
+  } else if (!activeMission) {
+    body = (
+      <div className="mx-auto mt-10 max-w-xl">
+        <EmptyState
+          icon={<FolderGit2 className="h-6 w-6" />}
+          title={`${activeProject.name} is ready`}
+          body="Start a mission: describe the outcome you want, and FORGE proposes a plan of parallel tasks with clear file ownership for you to review."
+          action={
+            <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
+              New mission
+            </Button>
+          }
+        />
       </div>
+    );
+  } else if (view === 'mission') {
+    body = (
+      <MissionView
+        mission={activeMission}
+        tasks={missionTasks}
+        providers={snapshot.providers}
+        openConflicts={openConflicts}
+        messages={missionMessages}
+        selectedTaskId={selectedTaskId}
+        approving={approving}
+        onSelectTask={selectTask}
+        onEditTask={(task) => setEditor({ mode: 'edit', task })}
+        onAddTask={() => setEditor({ mode: 'add' })}
+        onApprove={approve}
+        onNavigate={navigate}
+      />
+    );
+  } else if (view === 'graph') {
+    body = (
+      <div className="flex flex-col gap-4">
+        <PageHeader
+          title="Task graph"
+          description="Tasks in the same column run in parallel. Arrows show what each task waits for. Click a task to inspect it."
+          actions={
+            canAddTask && (
+              <Button variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setEditor({ mode: 'add' })}>
+                Add task
+              </Button>
+            )
+          }
+        />
+        <TaskGraph
+          tasks={missionTasks}
+          conflicts={missionConflicts}
+          providers={snapshot.providers}
+          selectedTaskId={selectedTaskId}
+          onSelectTask={setSelectedTaskId}
+        />
+      </div>
+    );
+  } else if (view === 'conflicts') {
+    body = (
+      <ConflictsPanel
+        projectId={activeProject.id}
+        conflicts={missionConflicts}
+        tasks={missionTasks}
+        onSelectTask={setSelectedTaskId}
+        notify={notify}
+      />
+    );
+  } else if (view === 'review') {
+    body = (
+      <ReviewPanel
+        tasks={missionTasks}
+        verifications={snapshot.verifications}
+        selectedTaskId={selectedTaskId}
+        onSelectTask={setSelectedTaskId}
+        notify={notify}
+      />
+    );
+  } else {
+    body = (
+      <FleetPanel
+        providers={snapshot.providers}
+        sessions={missionSessions}
+        tasks={missionTasks}
+        liveOutputs={liveOutputs}
+        focusTaskId={selectedTaskId}
+        onSelectTask={selectTask}
+        notify={notify}
+      />
     );
   }
 
-  const navItems: Array<{ id: NavView; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: 'mission', label: 'Mission Control', icon: <LayoutGrid className="h-4 w-4" />, badge: pendingApprovals.length || undefined },
-    { id: 'graph', label: 'Task Graph', icon: <Network className="h-4 w-4" /> },
-    { id: 'conflicts', label: 'Conflicts', icon: <ShieldAlert className="h-4 w-4" />, badge: openConflicts.length || undefined },
-    { id: 'review', label: 'Verify & Review', icon: <FileDiff className="h-4 w-4" />, badge: reviewReadyCount || undefined },
-    { id: 'fleet', label: 'Agent Fleet', icon: <Cpu className="h-4 w-4" />, badge: activeCount || undefined },
-    { id: 'context', label: 'Project Context', icon: <BookOpen className="h-4 w-4" /> },
-  ];
-
-  const activeProject = snapshot?.projects.find((p) => p.id === activeProjectId) ?? null;
+  const fullHeight = view === 'review' || view === 'fleet';
+  const showInspector = Boolean(selectedTask && INSPECTOR_VIEWS.has(view) && activeMission);
+  const missionMeta = activeMission ? missionStatusMeta(activeMission.status) : null;
 
   return (
-    <div className="flex h-full overflow-hidden bg-[#0B0C0E] text-[#ECEEF2]">
-      {/* Left Navigation Rail */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-[#22262F] bg-[#111317]">
-        <div className="flex h-12 items-center justify-between border-b border-[#22262F] px-3.5">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded border border-[#E5A445]/40 bg-[#E5A445]/12 mono text-xs font-bold text-[#E5A445]">
-              F
-            </span>
-            <span className="text-sm font-semibold tracking-tight">FORGE</span>
-          </div>
-          <span className="rounded border border-[#2D333F] px-1.5 py-0.5 mono text-[10px] text-[#A1A8B6]">LOCAL</span>
+    <div className="flex h-full overflow-hidden bg-canvas text-fg">
+      {/* Sidebar */}
+      <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-surface" aria-label="Navigation">
+        <div className="flex h-12 shrink-0 items-center gap-2.5 px-4">
+          <span className="flex h-5 w-5 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas" aria-hidden="true">
+            F
+          </span>
+          <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
         </div>
 
-        {/* Project Switcher */}
-        <div className="border-b border-[#22262F] p-3">
-          <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#6E7686]">
-            <span>Project</span>
-            <button
-              type="button"
-              onClick={() => setShowProjectModal(true)}
-              className="flex items-center gap-1 text-[#A1A8B6] hover:text-[#ECEEF2]"
-            >
-              <FolderPlus className="h-3 w-3" />
-              Open
-            </button>
-          </div>
+        {/* Project */}
+        <div className="px-3 pb-3">
           {snapshot?.projects.length ? (
-            <select
-              value={activeProjectId ?? ''}
-              onChange={(e) => {
-                setActiveProjectId(e.target.value);
-                setActiveMissionId(null);
-                setSelectedTaskId(null);
-              }}
-              className="w-full rounded border border-[#2D333F] bg-[#0B0C0E] px-2 py-1.5 text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-            >
-              {snapshot.projects.map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1">
+              <label htmlFor="project-select" className="sr-only">
+                Project
+              </label>
+              <select
+                id="project-select"
+                value={activeProjectId ?? ''}
+                onChange={(e) => {
+                  setActiveProjectId(e.target.value);
+                  setActiveMissionId(null);
+                  setSelectedTaskId(null);
+                }}
+                className="field h-8 py-1 text-[12.5px]"
+              >
+                {snapshot.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <IconButton label="Open another repository" onClick={() => setShowProjectModal(true)} className="h-8 w-8 shrink-0">
+                <FolderPlus className="h-4 w-4" />
+              </IconButton>
+            </div>
           ) : (
-            <button
-              type="button"
-              onClick={() => setShowProjectModal(true)}
-              className="w-full rounded border border-dashed border-[#2D333F] px-2.5 py-2 text-xs text-[#A1A8B6] hover:border-[#E5A445] hover:text-[#ECEEF2]"
-            >
-              + Open Local Git Repo
-            </button>
+            <Button variant="secondary" className="w-full" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => setShowProjectModal(true)}>
+              Open repository
+            </Button>
           )}
           {activeProject && (
-            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[#6E7686]">
-              <GitBranch className="h-3 w-3 shrink-0" />
-              <span className="truncate mono">{activeProject.defaultBranch}</span>
-              <span className="ml-auto text-[10px] text-[#3FB980]">{activeProject.isGitRepo ? 'git' : 'no-git'}</span>
-            </div>
+            <p className="mt-1.5 truncate px-0.5 mono text-[10.5px] text-fg-faint" title={activeProject.rootPath}>
+              {activeProject.defaultBranch} · {activeProject.rootPath}
+            </p>
           )}
         </div>
 
-        {/* Navigation Links */}
-        <nav className="flex-1 space-y-0.5 overflow-y-auto p-2">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setView(item.id)}
-              className={`flex w-full items-center justify-between rounded px-2.5 py-2 text-xs font-medium transition-colors ${
-                view === item.id
-                  ? 'bg-[#1E222A] text-[#ECEEF2]'
-                  : 'text-[#A1A8B6] hover:bg-[#171A20] hover:text-[#ECEEF2]'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <span className={view === item.id ? 'text-[#E5A445]' : 'text-[#6E7686]'}>{item.icon}</span>
-                {item.label}
-              </span>
-              {item.badge !== undefined && (
-                <span className={`rounded px-1.5 py-0.5 mono tabular-nums text-[10px] font-semibold ${
-                  item.id === 'conflicts'
-                    ? 'bg-[#E55C65]/15 text-[#EE838A]'
-                    : item.id === 'review'
-                      ? 'bg-[#3FB980]/15 text-[#5FD09B]'
-                      : 'bg-[#E5A445]/15 text-[#F0BC6B]'
-                }`}>
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          ))}
-
-          {/* Missions list */}
-          {snapshot && snapshot.missions.length > 0 && (
-            <div className="pt-4">
-              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[#6E7686]">
-                Missions
+        <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-line">
+          {activeProject && (
+            <>
+              <div className="flex items-center justify-between px-4 pb-1 pt-3">
+                <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Missions</span>
+                <IconButton label="New mission" className="-mr-1.5 h-6 w-6" onClick={() => setShowMissionModal(true)}>
+                  <Plus className="h-3.5 w-3.5" />
+                </IconButton>
               </div>
-              {snapshot.missions.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveMissionId(m.id);
-                    setView('mission');
-                  }}
-                  className={`mb-0.5 flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs ${
-                    activeMission?.id === m.id ? 'bg-[#171A20] text-[#ECEEF2]' : 'text-[#A1A8B6] hover:bg-[#171A20]'
-                  }`}
-                >
-                  <span className="truncate">{m.title}</span>
-                  <span className="shrink-0 mono text-[9px] uppercase text-[#6E7686]">
-                    {m.status === 'awaiting-approval' ? 'plan' : m.status}
-                  </span>
-                </button>
-              ))}
-            </div>
+              <ul className="px-2">
+                {projectMissions.map((m) => {
+                  const meta = missionStatusMeta(m.status);
+                  const sel = activeMission?.id === m.id;
+                  return (
+                    <li key={m.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveMissionId(m.id);
+                          setSelectedTaskId(null);
+                          if (view === 'context') setView('mission');
+                        }}
+                        aria-current={sel ? 'true' : undefined}
+                        title={`${m.title} — ${meta.label}`}
+                        className={cx(
+                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
+                          sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
+                        )}
+                      >
+                        <Dot tone={meta.tone} live={meta.live} />
+                        <span className="truncate">{m.title}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {projectMissions.length === 0 && <li className="px-2 py-1.5 text-[12px] text-fg-faint">No missions yet</li>}
+              </ul>
+
+              <div className="px-4 pb-1 pt-5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Views</div>
+              <ul className="px-2 pb-3">
+                {NAV.map((item, i) => {
+                  const badge = badges[item.id];
+                  const sel = view === item.id;
+                  const disabled = !activeMission && item.id !== 'context';
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => setView(item.id)}
+                        aria-current={sel ? 'page' : undefined}
+                        title={`${item.label} (${i + 1})`}
+                        className={cx(
+                          'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-[12.5px] transition-colors disabled:opacity-40',
+                          sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
+                        )}
+                      >
+                        <span className={sel ? 'text-fg' : 'text-fg-faint'}>{item.icon}</span>
+                        <span className="flex-1 text-left">{item.label}</span>
+                        {badge && <Count value={badge.value} tone={badge.tone} />}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           )}
         </nav>
 
-        <div className="border-t border-[#22262F] p-3 text-[11px] text-[#6E7686]">
-          <div className="flex items-center justify-between">
-            <span>Verified Parallel Mode</span>
-            <span className="h-2 w-2 rounded-full bg-[#3FB980]" />
-          </div>
+        <div className="flex items-center gap-2 border-t border-line px-4 py-2.5 text-[11.5px] text-fg-faint" role="status">
+          <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
+          {conn === 'live' ? 'Connected to local host' : conn === 'connecting' ? 'Connecting…' : 'Host offline — retrying'}
         </div>
       </aside>
 
-      {/* Main Content Area */}
+      {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Command Header */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-[#22262F] bg-[#111317] px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="truncate text-sm font-semibold text-[#ECEEF2]">
-              {activeMission ? activeMission.title : 'Mission Control'}
-            </h1>
-            {activeMission && (
-              <span className={`shrink-0 rounded border px-2 py-0.5 mono text-[10px] uppercase font-medium ${
-                activeMission.status === 'completed'
-                  ? 'border-[#3FB980]/30 bg-[#3FB980]/12 text-[#5FD09B]'
-                  : activeMission.status === 'active'
-                    ? 'border-[#5AA9E6]/30 bg-[#5AA9E6]/12 text-[#7AC0F2]'
-                    : 'border-[#E5A445]/30 bg-[#E5A445]/12 text-[#F0BC6B]'
-              }`}>
-                {activeMission.status}
-              </span>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void refresh()}
-              className="rounded border border-[#22262F] bg-[#171A20] p-1.5 text-[#A1A8B6] hover:text-[#ECEEF2]"
-              aria-label="Refresh state"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
+        <header className="flex h-12 shrink-0 items-center justify-between gap-4 border-b border-line px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
             {activeProject && (
-              <button
-                type="button"
-                onClick={() => setShowMissionModal(true)}
-                className="flex items-center gap-1.5 rounded bg-[#E5A445] px-3 py-1.5 text-xs font-semibold text-[#111317] hover:bg-[#EFB359]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                New Mission
-              </button>
+              <span className="hidden shrink-0 text-[12.5px] text-fg-faint sm:inline">{activeProject.name} /</span>
             )}
+            <h1 className="truncate text-[13.5px] font-semibold text-fg">
+              {view === 'context' ? 'Project context' : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
+            </h1>
+            {missionMeta && view !== 'context' && <StatusBadge meta={missionMeta} />}
           </div>
+          {activeProject && (
+            <div className="flex shrink-0 items-center gap-2">
+              <Button size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
+                New mission
+              </Button>
+            </div>
+          )}
         </header>
 
-        {/* Main Workspace Body */}
         <main className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="min-w-0 flex-1 overflow-y-auto p-5">
-            {!activeProject ? (
-              <div className="mx-auto mt-16 max-w-lg rounded-lg border border-[#22262F] bg-[#111317] p-8 text-center">
-                <ShieldCheck className="mx-auto h-8 w-8 text-[#E5A445]" />
-                <h2 className="mt-3 text-base font-semibold text-[#ECEEF2]">Open a Git repository to start</h2>
-                <p className="mt-2 text-xs leading-relaxed text-[#A1A8B6]">
-                  FORGE isolates every parallel agent task in its own Git worktree, detects overlapping file ownership, and independently verifies diffs before human merge approval.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowProjectModal(true)}
-                  className="mt-5 inline-flex items-center gap-2 rounded bg-[#E5A445] px-4 py-2 text-xs font-semibold text-[#111317] hover:bg-[#EFB359]"
-                >
-                  <FolderPlus className="h-4 w-4" />
-                  Open Local Project
-                </button>
-              </div>
-            ) : view === 'mission' ? (
-              <div className="space-y-5">
-                {/* Summary Strip */}
-                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <div className="rounded-md border border-[#22262F] bg-[#111317] px-3.5 py-3">
-                    <div className="text-[11px] text-[#6E7686]">Total Tasks</div>
-                    <div className="mt-1 mono tabular-nums text-xl font-semibold text-[#ECEEF2]">{missionTasks.length}</div>
-                  </div>
-                  <div className="rounded-md border border-[#22262F] bg-[#111317] px-3.5 py-3">
-                    <div className="text-[11px] text-[#6E7686]">Active Worktrees</div>
-                    <div className="mt-1 mono tabular-nums text-xl font-semibold text-[#5AA9E6]">{activeCount}</div>
-                  </div>
-                  <div className="rounded-md border border-[#22262F] bg-[#111317] px-3.5 py-3">
-                    <div className="text-[11px] text-[#6E7686]">Open Conflicts</div>
-                    <div className={`mt-1 mono tabular-nums text-xl font-semibold ${openConflicts.length ? 'text-[#E55C65]' : 'text-[#ECEEF2]'}`}>
-                      {openConflicts.length}
-                    </div>
-                  </div>
-                  <div className="rounded-md border border-[#22262F] bg-[#111317] px-3.5 py-3">
-                    <div className="text-[11px] text-[#6E7686]">Verified · Review</div>
-                    <div className="mt-1 mono tabular-nums text-xl font-semibold text-[#3FB980]">{reviewReadyCount}</div>
-                  </div>
-                </div>
-
-                {/* Human Plan Approval Gate */}
-                {activeMission?.status === 'awaiting-approval' && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#E5A445]/40 bg-[#E5A445]/8 p-4">
-                    <div>
-                      <h3 className="text-sm font-semibold text-[#F0BC6B]">Plan awaiting your approval</h3>
-                      <p className="mt-0.5 text-xs text-[#C4CAD6]">
-                        Review the proposed task DAG, file ownership scopes, and assigned agents below. Nothing executes until you approve.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        api.approveMission(activeMission.id, 'Approved via Mission Control')
-                          .then(() => notify('ok', 'Mission approved — isolated worktrees and agents launching.'))
-                          .catch((err) => notify('err', err.message))
-                      }
-                      className="flex items-center gap-1.5 rounded bg-[#E5A445] px-4 py-2 text-xs font-semibold text-[#111317] hover:bg-[#EFB359]"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      Approve Plan & Launch Agents
-                    </button>
-                  </div>
-                )}
-
-                {/* Task Board Table */}
-                {!activeMission ? (
-                  <div className="flex h-52 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-[#2D333F] text-sm text-[#A1A8B6]">
-                    <span>No missions created for {activeProject.name} yet.</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowMissionModal(true)}
-                      className="rounded bg-[#E5A445] px-3.5 py-1.5 text-xs font-semibold text-[#111317]"
-                    >
-                      Create First Mission
-                    </button>
-                  </div>
-                ) : (
-                  <div className="overflow-hidden rounded-md border border-[#22262F] bg-[#111317]">
-                    <div className="flex items-center justify-between border-b border-[#22262F] px-4 py-2.5">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-[#A1A8B6]">
-                        Mission Tasks
-                      </span>
-                      <span className="text-[11px] text-[#6E7686]">{activeMission.objective}</span>
-                    </div>
-                    <div className="divide-y divide-[#22262F]">
-                      {missionTasks.map((t) => {
-                        const meta = taskStatusMeta(t.status);
-                        const isSel = selectedTaskId === t.id;
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => setSelectedTaskId(t.id)}
-                            className={`flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors ${
-                              isSel ? 'bg-[#171A20]' : 'hover:bg-[#15181E]'
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span className={`h-2 w-2 shrink-0 rounded-full ${meta.dot}`} />
-                                <span className="truncate text-sm font-medium text-[#ECEEF2]">{t.title}</span>
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[#6E7686]">
-                                <span className="mono">{t.ownedPaths.join(', ') || 'unscoped'}</span>
-                                {t.branchName && <span className="mono text-[#A1A8B6]">· {t.branchName}</span>}
-                                {t.dependsOn.length > 0 && <span>· {t.dependsOn.length} dep(s)</span>}
-                              </div>
-                            </div>
-                            <div className="flex shrink-0 items-center gap-3">
-                              <span className="mono text-[11px] text-[#A1A8B6]">{t.providerId}</span>
-                              <span className={`rounded border px-2 py-0.5 text-[11px] font-medium ${meta.badge}`}>
-                                {meta.label}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Recent Activity Feed */}
-                <div className="rounded-md border border-[#22262F] bg-[#111317]">
-                  <div className="flex items-center gap-2 border-b border-[#22262F] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#A1A8B6]">
-                    <Activity className="h-3.5 w-3.5" />
-                    Agent & Verification Activity
-                  </div>
-                  <div className="max-h-56 divide-y divide-[#22262F] overflow-y-auto">
-                    {(snapshot?.messages ?? []).slice(-12).reverse().map((m) => (
-                      <div key={m.id} className="px-4 py-2.5 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-medium text-[#ECEEF2]">
-                            {m.fromName}{' '}
-                            <span className="mono text-[10px] uppercase text-[#E5A445]">[{m.kind}]</span>
-                          </span>
-                          <span className="text-[10px] text-[#6E7686]">{relativeTime(m.createdAt)}</span>
-                        </div>
-                        <p className="mt-1 text-[#A1A8B6]">{m.body}</p>
-                      </div>
-                    ))}
-                    {!(snapshot?.messages.length) && (
-                      <div className="px-4 py-6 text-center text-xs text-[#6E7686]">
-                        Activity from agents and the independent verifier will stream here live.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ) : view === 'graph' ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[#ECEEF2]">Task Dependency & Ownership Graph</h2>
-                  <span className="text-xs text-[#6E7686]">Click any node to inspect or edit scope</span>
-                </div>
-                <TaskGraph
-                  tasks={missionTasks}
-                  conflicts={snapshot?.conflicts ?? []}
-                  selectedTaskId={selectedTaskId}
-                  onSelectTask={(id) => setSelectedTaskId(id)}
-                />
-              </div>
-            ) : view === 'conflicts' ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-[#ECEEF2]">Conflict-Aware Coordination</h2>
-                  <button
-                    type="button"
-                    onClick={() => api.scanConflicts(activeProject.id).then(() => notify('ok', 'Conflict scan completed.')).catch((e) => notify('err', e.message))}
-                    className="flex items-center gap-1.5 rounded border border-[#2D333F] bg-[#171A20] px-3 py-1.5 text-xs text-[#ECEEF2] hover:bg-[#1E222A]"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    Re-scan Worktrees
-                  </button>
-                </div>
-                {openConflicts.length ? (
-                  <div className="space-y-3">
-                    {openConflicts.map((c) => (
-                      <div key={c.id} className="rounded-md border border-[#E55C65]/40 bg-[#141216] p-4">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-center gap-2">
-                            <AlertTriangle className="h-4 w-4 text-[#E55C65]" />
-                            <span className="mono text-[11px] uppercase font-semibold text-[#EE838A]">
-                              {c.kind} · {c.severity}
-                            </span>
-                          </div>
-                        </div>
-                        <p className="mt-2 text-xs font-medium text-[#ECEEF2]">{c.summary}</p>
-                        <p className="mt-1 text-xs text-[#A1A8B6]">{c.suggestion}</p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          {c.taskIds.length >= 2 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                api.resolveConflict(c.id, { action: 'serialize', primaryTaskId: c.taskIds[0], secondaryTaskId: c.taskIds[1] })
-                                  .then(() => notify('ok', 'Tasks serialized via dependency.'))
-                                  .catch((e) => notify('err', e.message))
-                              }
-                              className="rounded bg-[#E5A445] px-3 py-1.5 text-xs font-semibold text-[#111317]"
-                            >
-                              Serialize Tasks
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              api.resolveConflict(c.id, { action: 'dismiss', note: 'Acknowledged by human' })
-                                .then(() => notify('ok', 'Conflict acknowledged.'))
-                                .catch((e) => notify('err', e.message))
-                            }
-                            className="rounded border border-[#2D333F] px-3 py-1.5 text-xs text-[#A1A8B6] hover:bg-[#171A20]"
-                          >
-                            Dismiss
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-[#2D333F] text-sm text-[#3FB980]">
-                    <CheckCircle2 className="h-5 w-5" />
-                    <span className="text-[#A1A8B6]">No active file ownership or live diff conflicts detected.</span>
-                  </div>
-                )}
-              </div>
-            ) : view === 'review' ? (
-              <ReviewPanel
-                tasks={missionTasks}
-                verifications={snapshot?.verifications ?? []}
-                selectedTaskId={selectedTaskId}
-                onSelectTask={setSelectedTaskId}
-                onMerged={(m) => notify('ok', m)}
-                onError={(m) => notify('err', m)}
-              />
-            ) : view === 'fleet' ? (
-              <FleetPanel
-                providers={snapshot?.providers ?? []}
-                sessions={snapshot?.sessions ?? []}
-                liveOutputs={liveOutputs}
-                onError={(m) => notify('err', m)}
-              />
-            ) : (
-              <ContextPanel
-                projectId={activeProject.id}
-                entries={snapshot?.context ?? []}
-                onNotify={(m) => notify('ok', m)}
-                onError={(m) => notify('err', m)}
-              />
-            )}
-          </div>
-
-          {/* Right Task Inspector */}
-          {selectedTask && (
-            <aside className="flex w-80 shrink-0 flex-col border-l border-[#22262F] bg-[#111317]">
-              <div className="flex h-12 items-center justify-between border-b border-[#22262F] px-4">
-                <span className="mono text-[11px] uppercase tracking-wider text-[#A1A8B6]">
-                  Task {selectedTask.id.slice(0, 8)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedTaskId(null)}
-                  className="rounded p-1 text-[#6E7686] hover:bg-[#1E222A] hover:text-[#ECEEF2]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
-                <div>
-                  <h3 className="text-sm font-semibold text-[#ECEEF2]">{selectedTask.title}</h3>
-                  <p className="mt-1.5 leading-relaxed text-[#A1A8B6]">{selectedTask.description}</p>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 rounded border border-[#22262F] bg-[#0B0C0E] p-2.5">
-                  <div>
-                    <div className="text-[10px] text-[#6E7686]">Status</div>
-                    <div className="mt-0.5 font-medium text-[#ECEEF2]">{taskStatusMeta(selectedTask.status).label}</div>
-                  </div>
-                  <div>
-                    <div className="text-[10px] text-[#6E7686]">Attempts</div>
-                    <div className="mt-0.5 mono tabular-nums text-[#ECEEF2]">
-                      {selectedTask.attempts} / {selectedTask.maxAttempts}
-                    </div>
-                  </div>
-                  <div className="col-span-2">
-                    <div className="text-[10px] text-[#6E7686]">Provider</div>
-                    <select
-                      value={selectedTask.providerId}
-                      disabled={selectedTask.status === 'running' || selectedTask.status === 'done'}
-                      onChange={(e) =>
-                        api.updateTask(selectedTask.id, { providerId: e.target.value })
-                          .then(() => notify('ok', 'Provider updated.'))
-                          .catch((err) => notify('err', err.message))
-                      }
-                      className="mt-1 w-full rounded border border-[#2D333F] bg-[#111317] px-2 py-1 text-xs text-[#ECEEF2]"
-                    >
-                      {(snapshot?.providers ?? []).map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} {!p.installed ? '(not installed)' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[#6E7686]">
-                    Owned File Scope
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedTask.ownedPaths.map((p) => (
-                      <span key={p} className="rounded border border-[#2D333F] bg-[#171A20] px-2 py-0.5 mono text-[11px] text-[#ECEEF2]">
-                        {p}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {selectedTask.error && (
-                  <div className="rounded border border-[#E55C65]/30 bg-[#E55C65]/10 p-2.5 text-[#EE838A]">
-                    {selectedTask.error}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap gap-2">
-                  {selectedTask.worktreeName && (
-                    <button
-                      type="button"
-                      onClick={() => setView('review')}
-                      className="flex flex-1 items-center justify-center gap-1 rounded bg-[#E5A445] px-2.5 py-1.5 font-semibold text-[#111317]"
-                    >
-                      <FileDiff className="h-3.5 w-3.5" />
-                      Diff & Verify
-                    </button>
-                  )}
-                  {(selectedTask.status === 'failed' || selectedTask.status === 'blocked' || selectedTask.status === 'cancelled') && (
-                    <button
-                      type="button"
-                      onClick={() => api.retryTask(selectedTask.id).catch((e) => notify('err', e.message))}
-                      className="flex items-center gap-1 rounded border border-[#2D333F] bg-[#171A20] px-2.5 py-1.5 text-[#ECEEF2]"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Retry
-                    </button>
-                  )}
-                  {selectedTask.status === 'running' && (
-                    <button
-                      type="button"
-                      onClick={() => api.stopTask(selectedTask.id).catch((e) => notify('err', e.message))}
-                      className="flex items-center gap-1 rounded border border-[#E55C65]/40 bg-[#E55C65]/10 px-2.5 py-1.5 text-[#EE838A]"
-                    >
-                      <Square className="h-3 w-3" />
-                      Stop
-                    </button>
-                  )}
-                </div>
-
-                {/* Message composer */}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!msgDraft.trim() || !activeProject) return;
-                    api.sendMessage({
-                      projectId: activeProject.id,
-                      missionId: selectedTask.missionId,
-                      taskId: selectedTask.id,
-                      toTarget: selectedTask.sessionId ?? selectedTask.id,
-                      kind: 'message',
-                      body: msgDraft.trim(),
-                    })
-                      .then(() => {
-                        setMsgDraft('');
-                        notify('ok', 'Message posted to task feed.');
-                      })
-                      .catch((err) => notify('err', err.message));
-                  }}
-                  className="pt-2 border-t border-[#22262F]"
-                >
-                  <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-[#6E7686]">
-                    Send Guidance to Task
-                  </label>
-                  <div className="flex gap-1.5">
-                    <input
-                      value={msgDraft}
-                      onChange={(e) => setMsgDraft(e.target.value)}
-                      placeholder="Message agent..."
-                      className="flex-1 rounded border border-[#2D333F] bg-[#0B0C0E] px-2 py-1.5 text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="rounded bg-[#1E222A] px-2.5 text-[#ECEEF2] hover:bg-[#2D333F]"
-                      aria-label="Send"
-                    >
-                      <Send className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </form>
-              </div>
-            </aside>
+          <div className={cx('min-w-0 flex-1 p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto')}>{body}</div>
+          {showInspector && selectedTask && (
+            <TaskInspector
+              key={selectedTask.id}
+              task={selectedTask}
+              mission={activeMission}
+              allTasks={missionTasks}
+              providers={snapshot?.providers ?? []}
+              messages={missionMessages}
+              report={
+                snapshot?.verifications.find((v) => v.id === selectedTask.latestVerificationId) ??
+                snapshot?.verifications.find((v) => v.taskId === selectedTask.id) ??
+                null
+              }
+              onClose={() => setSelectedTaskId(null)}
+              onEdit={(task) => setEditor({ mode: 'edit', task })}
+              onNavigate={navigate}
+              onSelectTask={setSelectedTaskId}
+              notify={notify}
+            />
           )}
         </main>
       </div>
 
-      {/* Add Project Modal */}
       {showProjectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
-          <form onSubmit={handleAddProject} className="w-full max-w-md rounded-lg border border-[#2D333F] bg-[#111317] p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#ECEEF2]">Open Local Project</h2>
-              <button type="button" onClick={() => setShowProjectModal(false)} className="text-[#6E7686] hover:text-[#ECEEF2]">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[#A1A8B6]">Absolute path to Git repository</label>
-              <input
-                value={newProjPath}
-                onChange={(e) => setNewProjPath(e.target.value)}
-                placeholder="C:\path\to\repo"
-                className="w-full rounded border border-[#2D333F] bg-[#0B0C0E] px-3 py-2 mono text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-                required
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[#A1A8B6]">Display name (optional)</label>
-              <input
-                value={newProjName}
-                onChange={(e) => setNewProjName(e.target.value)}
-                placeholder="forge-demo-app"
-                className="w-full rounded border border-[#2D333F] bg-[#0B0C0E] px-3 py-2 text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowProjectModal(false)} className="rounded border border-[#2D333F] px-3 py-1.5 text-xs text-[#A1A8B6]">
-                Cancel
-              </button>
-              <button type="submit" className="rounded bg-[#E5A445] px-4 py-1.5 text-xs font-semibold text-[#111317]">
-                Open Project
-              </button>
-            </div>
-          </form>
-        </div>
+        <ProjectModal
+          onClose={() => setShowProjectModal(false)}
+          onError={(m) => notify('err', m)}
+          onOpened={(proj) => {
+            setShowProjectModal(false);
+            setActiveProjectId(proj.id);
+            setActiveMissionId(null);
+            setSelectedTaskId(null);
+            setView('mission');
+            notify('ok', `Opened ${proj.name}.`);
+          }}
+        />
       )}
 
-      {/* New Mission Modal */}
-      {showMissionModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
-          <form onSubmit={handleCreateMission} className="w-full max-w-lg rounded-lg border border-[#2D333F] bg-[#111317] p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[#ECEEF2]">Create Mission</h2>
-              <button type="button" onClick={() => setShowMissionModal(false)} className="text-[#6E7686] hover:text-[#ECEEF2]">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[#A1A8B6]">Mission Title</label>
-              <input
-                value={newMissionTitle}
-                onChange={(e) => setNewMissionTitle(e.target.value)}
-                className="w-full rounded border border-[#2D333F] bg-[#0B0C0E] px-3 py-2 text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-                required
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[#A1A8B6]">Objective</label>
-              <textarea
-                value={newMissionObj}
-                onChange={(e) => setNewMissionObj(e.target.value)}
-                rows={3}
-                className="w-full rounded border border-[#2D333F] bg-[#0B0C0E] px-3 py-2 text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-                required
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-[#A1A8B6]">Acceptance Criteria (one per line)</label>
-              <textarea
-                value={newMissionCriteria}
-                onChange={(e) => setNewMissionCriteria(e.target.value)}
-                rows={3}
-                className="w-full rounded border border-[#2D333F] bg-[#0B0C0E] px-3 py-2 text-xs text-[#ECEEF2] focus:border-[#E5A445] focus:outline-none"
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <label className="text-xs text-[#A1A8B6]">Max parallel agents</label>
-              <input
-                type="number"
-                min={1}
-                max={6}
-                value={maxConcurrent}
-                onChange={(e) => setMaxConcurrent(Number(e.target.value))}
-                className="w-20 rounded border border-[#2D333F] bg-[#0B0C0E] px-2.5 py-1.5 mono text-xs text-[#ECEEF2]"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setShowMissionModal(false)} className="rounded border border-[#2D333F] px-3 py-1.5 text-xs text-[#A1A8B6]">
-                Cancel
-              </button>
-              <button type="submit" className="rounded bg-[#E5A445] px-4 py-1.5 text-xs font-semibold text-[#111317]">
-                Propose Task Graph
-              </button>
-            </div>
-          </form>
-        </div>
+      {showMissionModal && activeProject && (
+        <MissionModal
+          project={activeProject}
+          onClose={() => setShowMissionModal(false)}
+          onError={(m) => notify('err', m)}
+          onCreated={(mission, count) => {
+            setShowMissionModal(false);
+            missionRef.current = mission.id;
+            setActiveMissionId(mission.id);
+            setSelectedTaskId(null);
+            setView('mission');
+            notify('ok', `Proposed ${count} task${count === 1 ? '' : 's'}. Review the plan, then approve.`);
+            void refresh();
+          }}
+        />
       )}
 
-      {/* Toast Notification */}
-      {toast && (
-        <div className={`fixed bottom-4 right-4 z-50 rounded-md border px-4 py-2.5 text-xs font-medium shadow-lg ${
-          toast.kind === 'ok'
-            ? 'border-[#3FB980]/40 bg-[#112119] text-[#8EE6B8]'
-            : 'border-[#E55C65]/40 bg-[#231214] text-[#F39EA4]'
-        }`}>
-          {toast.text}
-        </div>
+      {editor && activeMission && (
+        <TaskEditor
+          mission={activeMission}
+          task={editor.mode === 'edit' ? missionTasks.find((t) => t.id === editor.task.id) ?? editor.task : null}
+          missionTasks={missionTasks}
+          providers={snapshot?.providers ?? []}
+          onClose={() => setEditor(null)}
+          onError={(m) => notify('err', m)}
+          onSaved={(task, created) => {
+            setEditor(null);
+            setSelectedTaskId(task.id);
+            notify('ok', created ? `Added "${task.title}".` : 'Task updated.');
+            void refresh();
+          }}
+        />
       )}
+
+      {/* Toasts */}
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[360px] flex-col gap-2" aria-live="polite">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            role={t.kind === 'err' ? 'alert' : 'status'}
+            className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[12.5px] text-fg shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)]"
+          >
+            {t.kind === 'ok' ? (
+              <CheckCircle2 className="mt-px h-4 w-4 shrink-0 text-ok" />
+            ) : (
+              <XCircle className="mt-px h-4 w-4 shrink-0 text-bad" />
+            )}
+            <span className="flex-1 leading-relaxed">{t.text}</span>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => setToasts((cur) => cur.filter((x) => x.id !== t.id))}
+              className="text-fg-faint hover:text-fg"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+/* ---------------------------------------------------------------- */
+
+const TokenGate: React.FC<{ error: string | null; onSubmit: (token: string) => void }> = ({ error, onSubmit }) => {
+  const [draft, setDraft] = useState('');
+  return (
+    <div className="flex h-full items-center justify-center p-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.trim()) onSubmit(draft.trim());
+        }}
+        className="w-full max-w-sm"
+      >
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-6 w-6 items-center justify-center rounded bg-fg mono text-[12px] font-bold text-canvas">F</span>
+          <span className="text-[14px] font-semibold tracking-[0.02em]">FORGE</span>
+        </div>
+        <h1 className="mt-6 text-[17px] font-semibold text-fg">Connect to your local host</h1>
+        <p className="mt-1.5 text-[12.5px] leading-relaxed text-fg-subtle">
+          Open the link printed by <span className="mono text-fg-muted">npm run dev</span> or <span className="mono text-fg-muted">npm start</span> to
+          sign in automatically, or paste the token from that link below.
+        </p>
+        {error && <p className="mt-4 rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[12.5px] text-fg-muted">{error}</p>}
+        <label htmlFor="token" className="mt-5 mb-1.5 block text-[12px] font-medium text-fg-muted">
+          Host token
+        </label>
+        <div className="relative">
+          <KeyRound className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-faint" />
+          <input
+            id="token"
+            type="password"
+            autoComplete="off"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Paste token"
+            className="field pl-8 mono text-[12px]"
+            autoFocus
+          />
+        </div>
+        <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!draft.trim()}>
+          Connect
+        </Button>
+      </form>
+    </div>
+  );
+};
+
+const Welcome: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
+  const steps = [
+    ['Open a repository', 'Point FORGE at any local Git repo. Your working branch is never touched.'],
+    ['Describe a mission', 'FORGE proposes parallel tasks, each owning specific files. Edit the plan, then approve it.'],
+    ['Watch agents work', 'Each task runs in its own worktree. Overlaps are flagged before they collide.'],
+    ['Review and merge', 'An independent verifier checks scope, secrets, tests and build. You read the diff and merge.'],
+  ];
+  return (
+    <div className="mx-auto mt-[8vh] max-w-lg">
+      <h2 className="text-[20px] font-semibold tracking-tight text-fg">Parallel agents, verified before they merge.</h2>
+      <p className="mt-2 text-[13px] leading-relaxed text-fg-subtle">
+        FORGE splits a goal into isolated tasks, runs coding agents side by side, and checks every change independently before it reaches your branch.
+      </p>
+      <ol className="mt-6 space-y-3.5">
+        {steps.map(([title, body], i) => (
+          <li key={title} className="flex gap-3.5">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-line-strong mono text-[10.5px] text-fg-subtle">
+              {i + 1}
+            </span>
+            <div>
+              <p className="text-[13px] font-medium text-fg">{title}</p>
+              <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg-subtle">{body}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-7 flex items-center gap-3">
+        <Button variant="primary" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={onOpen}>
+          Open repository
+        </Button>
+        <span className="text-[12px] text-fg-faint">
+          or run <span className="mono text-fg-subtle">npm run demo:sandbox</span> first
+        </span>
+      </div>
     </div>
   );
 };
