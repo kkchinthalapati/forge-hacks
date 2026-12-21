@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Lightweight zero-dependency secret scanner for pre-publish & CI checks.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.cwd();
+const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.forge', '.demo-sandbox', 'coverage']);
+const FORBIDDEN_FILES = [/^\.env$/, /^\.env\.(?!example$)/, /^owner\.token$/, /\.sqlite$/, /\.db$/];
+
+const PATTERNS = [
+  { name: 'OpenAI/Anthropic-like key', re: /\bsk-[A-Za-z0-9_-]{24,}\b/ },
+  { name: 'GitHub PAT', re: /\bgh[pousr]_[A-Za-z0-9]{30,}\b/ },
+  { name: 'GitHub fine-grained PAT', re: /\bgithub_pat_[A-Za-z0-9_]{30,}\b/ },
+  { name: 'AWS Access Key', re: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: 'Google API Key', re: /\bAIza[0-9A-Za-z_-]{30,}\b/ },
+  { name: 'Slack Token', re: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/ },
+  { name: 'Private Key Block', re: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/ },
+  { name: 'Hardcoded FORGE agent token', re: /\bfa_[A-Za-z0-9_-]{24,}\b/ },
+];
+
+const findings = [];
+
+function walk(dir) {
+  for (const entry of readdirSync(dir)) {
+    if (IGNORE_DIRS.has(entry)) continue;
+    const full = path.join(dir, entry);
+    const rel = path.relative(ROOT, full).replace(/\\/g, '/');
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      walk(full);
+      continue;
+    }
+    if (FORBIDDEN_FILES.some((re) => re.test(entry))) {
+      findings.push(`${rel}: forbidden local/secret file`);
+      continue;
+    }
+    if (st.size > 1_000_000) continue;
+    if (/\.(png|jpg|jpeg|gif|webp|ico|woff2?|pdf|zip)$/i.test(entry)) continue;
+    const text = readFileSync(full, 'utf8');
+    // Skip regex definition files themselves when scanning for pattern strings
+    if (rel === 'scripts/secret-scan.mjs' || rel === 'apps/host/src/runtime/redact.ts') continue;
+    const lines = text.split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      for (const p of PATTERNS) {
+        if (p.re.test(line)) {
+          findings.push(`${rel}:${idx + 1}: potential ${p.name}`);
+        }
+      }
+    });
+  }
+}
+
+walk(ROOT);
+
+if (findings.length) {
+  console.error('[secret-scan] FAILED — potential secret(s) detected:');
+  for (const f of findings) console.error(`  - ${f}`);
+  process.exit(1);
+}
+console.log('[secret-scan] PASSED — zero secret patterns or forbidden files found.');

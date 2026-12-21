@@ -1,0 +1,86 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ForgeDb } from './db/database.ts';
+import { GitService } from './git/gitService.ts';
+import { OrchestrationService } from './orchestration/orchestrationService.ts';
+import { SessionManager } from './runtime/sessionManager.ts';
+import { ensureForgeShims } from './runtime/shims.ts';
+import { createServer } from './server.ts';
+import { VerificationEngine } from './verification/verificationEngine.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.FORGE_PORT ?? 4317);
+const devMode = process.argv.includes('--dev');
+const enableSimulator = process.env.FORGE_ENABLE_SIMULATOR !== '0';
+
+function defaultDataDir(): string {
+  if (process.env.FORGE_DATA_DIR) return path.resolve(process.env.FORGE_DATA_DIR);
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    return path.join(process.env.LOCALAPPDATA, 'forge-hacks');
+  }
+  return path.join(os.homedir(), '.local', 'share', 'forge-hacks');
+}
+
+function loadOrCreateToken(dataDir: string): string {
+  if (process.env.FORGE_TOKEN?.trim()) return process.env.FORGE_TOKEN.trim();
+  const tokenFile = path.join(dataDir, 'owner.token');
+  if (existsSync(tokenFile)) {
+    const existing = readFileSync(tokenFile, 'utf8').trim();
+    if (existing.length >= 24) return existing;
+  }
+  const token = randomBytes(24).toString('base64url');
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(tokenFile, token, { encoding: 'utf8', mode: 0o600 });
+  return token;
+}
+
+async function main() {
+  const dataDir = defaultDataDir();
+  mkdirSync(dataDir, { recursive: true });
+  const ownerToken = loadOrCreateToken(dataDir);
+  const binDir = ensureForgeShims(dataDir);
+  const db = new ForgeDb(path.join(dataDir, 'forge.db'));
+  const git = new GitService();
+  const sessions = new SessionManager();
+  const verifier = new VerificationEngine(git);
+  const apiUrl = `http://127.0.0.1:${port}`;
+  const clientDistDir = path.resolve(__dirname, '../../client/dist');
+
+  const orchestration = new OrchestrationService({
+    db,
+    git,
+    sessions,
+    verifier,
+    binDir,
+    apiUrl,
+    enableSimulator,
+  });
+
+  await orchestration.refreshProviders();
+  const server = await createServer({ orchestration, ownerToken, clientDistDir, devMode });
+  await server.listen({ host: '127.0.0.1', port });
+
+  console.log(`[forge] listening on ${apiUrl}`);
+  console.log(`[forge] open: ${apiUrl}/#token=${ownerToken}`);
+  if (devMode) {
+    const clientPort = Number(process.env.FORGE_CLIENT_PORT ?? 5173);
+    console.log(`[forge] dev client: http://localhost:${clientPort}/#token=${ownerToken}`);
+  }
+
+  const shutdown = async () => {
+    orchestration.close();
+    await server.close();
+    db.close();
+    process.exit(0);
+  };
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
+}
+
+main().catch((err) => {
+  console.error('[forge] fatal startup error:', err);
+  process.exit(1);
+});

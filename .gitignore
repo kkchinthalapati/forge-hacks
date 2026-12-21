@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+.npm/
+
+# Build output
+dist/
+apps/client/dist/
+*.tsbuildinfo
+
+# Local data, SQLite databases, logs, session state
+.forge/
+.forge-data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.log
+npm-debug.log*
+logs/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials.json
+
+# Demo sandboxes generated locally
+.demo-sandbox/
+sandbox-repo/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/
+scratch/
+HANDOFF_*.md
+FORGE_SPRINT_LOG.md
+AGY_START_HERE.md
+
+# Test artifacts
+coverage/
+test-results/
+playwright-report/
