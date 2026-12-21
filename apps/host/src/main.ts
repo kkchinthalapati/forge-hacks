@@ -10,6 +10,7 @@ import { SessionManager } from './runtime/sessionManager.ts';
 import { ensureForgeShims } from './runtime/shims.ts';
 import { createServer } from './server.ts';
 import { VerificationEngine } from './verification/verificationEngine.ts';
+import { OnboardingStore } from './verification/onboarding.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.FORGE_PORT ?? 4317);
@@ -60,7 +61,8 @@ async function main() {
   });
 
   await orchestration.refreshProviders();
-  const server = await createServer({ orchestration, ownerToken, clientDistDir, devMode });
+  const onboarding = new OnboardingStore(path.join(dataDir, 'onboarding.json'));
+  const server = await createServer({ orchestration, ownerToken, clientDistDir, devMode, onboarding });
   await server.listen({ host: '127.0.0.1', port });
 
   console.log(`[forge] listening on ${apiUrl}`);
