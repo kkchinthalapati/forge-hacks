@@ -18,6 +18,7 @@ async function api(method, route, body) {
     method,
     headers: { 'x-forge-agent-token': TOKEN, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) return null;
   const ct = res.headers.get('content-type') ?? '';
@@ -50,6 +51,13 @@ async function main() {
   log(`owned scope: ${(task.ownedPaths || []).join(', ') || '(unrestricted)'}`);
   await sleep(450);
 
+  if (attempt > 1) {
+    const ctx = await api('GET', '/api/agent/context');
+    if (typeof ctx === 'string' && ctx.includes('REPAIR REQUIRED')) {
+      log(`loaded repair feedback from previous verification failure (${ctx.length} chars)`);
+    }
+  }
+
   await api('POST', '/api/agent/send', {
     to: 'all',
     kind: 'discovery',
@@ -62,19 +70,19 @@ async function main() {
   const primaryOwned = (task.ownedPaths && task.ownedPaths[0]) ? task.ownedPaths[0].replace(/\/\*+$/, '') : 'src';
   const targetDir = primaryOwned.includes('.') ? path.posix.dirname(primaryOwned) : primaryOwned;
 
-  // Handle deliberate demo repair scenario when a repo defines demo-bug flag or verification failed previously
+  // Handle deliberate demo repair scenario when running inside forge-demo-app
   const pkgPath = path.join(WORKTREE, 'package.json');
   const hasPkg = existsSync(pkgPath);
   const pkg = hasPkg ? JSON.parse(readFileSync(pkgPath, 'utf8')) : null;
   const isDemoRepo = pkg?.name === 'forge-demo-app';
 
-  if (isDemoRepo && lower.includes('auth') || lower.includes('token') || lower.includes('rate')) {
+  if (isDemoRepo && (lower.includes('auth') || lower.includes('token') || lower.includes('rate') || lower.includes('guard'))) {
     const fileRel = primaryOwned.endsWith('.js') || primaryOwned.endsWith('.ts') ? primaryOwned : `${targetDir}/guard.js`;
     const isRepair = attempt > 1;
-    const simulateBug = isDemoRepo && lower.includes('rate') && attempt === 1;
+    const simulateBug = isDemoRepo && (lower.includes('rate') || lower.includes('guard')) && attempt === 1;
     log(isRepair ? `applying repair after verification failure on attempt ${attempt - 1}` : `implementing ${fileRel}`);
     if (simulateBug) {
-      // Intentional bug on attempt 1 so independent verification catches it and routes back for repair!
+      // Intentional off-by-one bug on attempt 1 so independent verification catches it and routes back for repair!
       ensureFile(fileRel, `export function checkRateLimit(count, limit = 5) {\n  // Attempt 1 bug: off-by-one boundary\n  return count <= limit + 1;\n}\n`);
       await api('POST', '/api/agent/send', {
         to: 'human',
