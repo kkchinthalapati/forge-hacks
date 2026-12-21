@@ -5,31 +5,13 @@ import path from 'node:path';
 import type { CheckStatus, Project, Task, VerificationCheck, VerificationReport } from '@forge/protocol';
 import { resolveInside } from '../fs/pathGuard.ts';
 import { GitService, pathMatchesScope } from '../git/gitService.ts';
-import { buildAgentEnv, findSecretPatterns, redactText } from '../runtime/redact.ts';
+import { buildAgentEnv, detectSecrets, redactText } from '../runtime/redact.ts';
 
 const MAX_OUTPUT = 16_000;
 const CMD_TIMEOUT_MS = 120_000;
 
-// Patterns beyond the shared redactor: a verification failure must name the
-// kind of leak without ever echoing the value itself.
-const EXTRA_SECRET_PATTERNS: Array<{ name: string; re: RegExp }> = [
-  { name: 'JWT', re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/ },
-  { name: 'Bearer token', re: /\bBearer\s+[A-Za-z0-9._~+/-]{20,}={0,2}/ },
-  { name: 'GitHub token', re: /\bgh[pousr]_[A-Za-z0-9]{30,}\b/ },
-  { name: 'Stripe live key', re: /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b/ },
-  { name: 'npm token', re: /\bnpm_[A-Za-z0-9]{30,}\b/ },
-  { name: 'Database URL with password', re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s:/@]+:[^\s/@]+@/ },
-  { name: 'PGP private key block', re: /-----BEGIN PGP PRIVATE KEY BLOCK-----/ },
-];
-
 export function findExtraSecretPatterns(text: string): string[] {
-  return EXTRA_SECRET_PATTERNS.filter((p) => p.re.test(text)).map((p) => p.name);
-}
-
-function redactAll(text: string): string {
-  let out = redactText(text);
-  for (const p of EXTRA_SECRET_PATTERNS) out = out.replace(new RegExp(p.re.source, 'g'), '[redacted]');
-  return out;
+  return detectSecrets(text);
 }
 
 export interface VerifyOptions {
@@ -86,7 +68,7 @@ function runShellCheck(cwd: string, command: string, timeoutMs = CMD_TIMEOUT_MS)
 
     child.on('close', (code) => {
       clearTimeout(timer);
-      const text = redactAll(Buffer.concat(chunks).toString('utf8'));
+      const text = redactText(Buffer.concat(chunks).toString('utf8'));
       resolve({
         exitCode: timedOut ? 124 : (code ?? 1),
         output: timedOut ? `${text}\n[verification check timed out]` : text,
@@ -178,7 +160,7 @@ export class VerificationEngine {
       .split(/\r?\n/)
       .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
       .join('\n');
-    const secretFindings = [...findSecretPatterns(addedLines), ...findExtraSecretPatterns(addedLines)];
+    const secretFindings = detectSecrets(addedLines);
     record({
       name: 'Secret Scan',
       category: 'security',
