@@ -1,128 +1,286 @@
-import React, { useEffect, useRef, useState } from 'react';
-import type { AgentSession, ProviderInfo } from '@forge/protocol';
-import { Square, Terminal, Cpu, CheckCircle2, XCircle } from 'lucide-react';
-import { agentStateMeta, relativeTime } from '../lib/status.ts';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { AgentSession, ProviderInfo, Task } from '@forge/protocol';
+import { ArrowDown, ChevronRight, Copy, Cpu, Square, Terminal } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { stripAnsi } from '../lib/ansi.ts';
+import { agentStateMeta, duration, relativeTime } from '../lib/status.ts';
+import { Badge, Button, Dot, EmptyState, IconButton, StatusBadge, cx } from './ui.tsx';
 
 interface FleetPanelProps {
   providers: ProviderInfo[];
   sessions: AgentSession[];
+  tasks: Task[];
   liveOutputs: Record<string, string>;
-  onError: (msg: string) => void;
+  focusTaskId: string | null;
+  onSelectTask: (id: string) => void;
+  notify: (kind: 'ok' | 'err', text: string) => void;
 }
 
-export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, liveOutputs, onError }) => {
-  const [selectedId, setSelectedId] = useState<string | null>(sessions[0]?.id ?? null);
-  const termRef = useRef<HTMLPreElement>(null);
+const LIVE_STATES = new Set<AgentSession['state']>(['starting', 'running', 'verifying', 'waiting-input', 'waiting-approval']);
 
-  const active = sessions.find((s) => s.id === selectedId) ?? sessions[0] ?? null;
-  const output = active ? (liveOutputs[active.id] ?? active.outputTail ?? '') : '';
-
+function useNow(active: boolean, ms = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  // Re-render immediately when activity starts, not up to a second later.
   useEffect(() => {
-    if (termRef.current) {
-      termRef.current.scrollTop = termRef.current.scrollHeight;
-    }
-  }, [output]);
+    if (!active) return;
+    const id = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(id);
+  }, [active, ms]);
+  return Math.max(now, Date.now());
+}
+
+export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, tasks, liveOutputs, focusTaskId, onSelectTask, notify }) => {
+  const ordered = useMemo(
+    () =>
+      sessions.slice().sort((a, b) => {
+        const la = LIVE_STATES.has(a.state) ? 1 : 0;
+        const lb = LIVE_STATES.has(b.state) ? 1 : 0;
+        return lb - la || b.startedAt - a.startedAt;
+      }),
+    [sessions],
+  );
+  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+
+  const focusSession = focusTaskId ? ordered.find((s) => s.taskId === focusTaskId) : undefined;
+  const [selectedId, setSelectedId] = useState<string | null>(focusSession?.id ?? null);
+  useEffect(() => {
+    if (focusSession) setSelectedId(focusSession.id);
+  }, [focusSession?.id]);
+
+  const active = ordered.find((s) => s.id === selectedId) ?? ordered[0] ?? null;
+  const liveCount = ordered.filter((s) => LIVE_STATES.has(s.state)).length;
+  const now = useNow(liveCount > 0);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
-      {/* Provider discovery grid */}
-      <div>
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[#A1A8B6]">
-          Discovered Coding Agent Providers
-        </h3>
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {providers.map((p) => (
-            <div
-              key={p.id}
-              className="flex flex-col justify-between rounded-md border border-[#22262F] bg-[#111317] p-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Cpu className="h-4 w-4 shrink-0 text-[#E5A445]" />
-                  <span className="truncate text-sm font-medium text-[#ECEEF2]">{p.name}</span>
-                </div>
-                {p.installed ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-[#3FB980]" />
-                ) : (
-                  <XCircle className="h-4 w-4 shrink-0 text-[#6E7686]" />
-                )}
-              </div>
-              <div className="mt-2 flex items-center justify-between text-[11px] text-[#6E7686]">
-                <span className="mono">{p.command}</span>
-                <span className={p.installed ? 'text-[#3FB980]' : 'text-[#6E7686]'}>
-                  {p.kind === 'simulator' ? 'Built-in Demo Runner' : p.installed ? (p.version ?? 'Installed') : 'Not found'}
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      <ProviderStrip providers={providers} />
+
+      {ordered.length === 0 ? (
+        <EmptyState
+          className="flex-1"
+          icon={<Terminal className="h-6 w-6" />}
+          title="No agents have run yet"
+          body="Approve a mission plan and each task launches its own agent in an isolated Git worktree. Live output streams here."
+        />
+      ) : (
+        <div className="flex min-h-0 flex-1 gap-3">
+          <section className="flex w-[280px] shrink-0 flex-col rounded-lg border border-line bg-surface">
+            <header className="flex items-center justify-between border-b border-line px-3.5 py-2">
+              <h3 className="text-[12px] font-medium text-fg-muted">
+                Sessions <span className="text-fg-faint">{ordered.length}</span>
+              </h3>
+              {liveCount > 0 && (
+                <span className="flex items-center gap-1.5 text-[11.5px] text-run">
+                  <Dot tone="run" live /> {liveCount} live
                 </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Session list + live output */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="flex min-h-0 flex-col rounded-md border border-[#22262F] bg-[#111317] lg:col-span-4">
-          <div className="border-b border-[#22262F] px-3 py-2 text-xs font-semibold uppercase tracking-wider text-[#A1A8B6]">
-            Agent Sessions ({sessions.length})
-          </div>
-          <div className="flex-1 overflow-y-auto p-1.5">
-            {sessions.length ? (
-              sessions.map((s) => {
+              )}
+            </header>
+            <ul className="min-h-0 flex-1 overflow-y-auto p-1">
+              {ordered.map((s) => {
                 const st = agentStateMeta(s.state);
-                const selected = active?.id === s.id;
+                const sel = active?.id === s.id;
+                const task = s.taskId ? taskById.get(s.taskId) : undefined;
+                const elapsed = (s.endedAt ?? now) - s.startedAt;
                 return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSelectedId(s.id)}
-                    className={`mb-1 flex w-full flex-col gap-1 rounded border px-2.5 py-2 text-left transition-colors ${
-                      selected ? 'border-[#E5A445]/60 bg-[#171A20]' : 'border-transparent hover:bg-[#171A20]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-medium text-[#ECEEF2]">{s.name}</span>
-                      <span className={`shrink-0 text-[10px] font-semibold uppercase ${st.color}`}>{st.label}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] text-[#6E7686]">
-                      <span className="mono truncate">{s.branchName ?? 'workspace'}</span>
-                      <span>{relativeTime(s.startedAt)}</span>
-                    </div>
-                  </button>
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(s.id)}
+                      aria-current={sel ? 'true' : undefined}
+                      className={cx(
+                        'flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left transition-colors',
+                        sel ? 'bg-hover' : 'hover:bg-raised',
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Dot tone={st.tone} live={st.live} />
+                        <span className={cx('min-w-0 flex-1 truncate text-[12.5px]', sel ? 'text-fg' : 'text-fg-muted')}>
+                          {task?.title ?? s.name}
+                        </span>
+                      </span>
+                      <span className="flex items-center justify-between gap-2 pl-3.5 text-[11px] text-fg-faint">
+                        <span className="truncate">
+                          {providers.find((p) => p.id === s.providerId)?.name ?? s.providerId} · {st.label.toLowerCase()}
+                        </span>
+                        <span className="shrink-0 mono tabular-nums">
+                          {LIVE_STATES.has(s.state) ? duration(elapsed) : relativeTime(s.endedAt ?? s.startedAt, now)}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
                 );
-              })
-            ) : (
-              <div className="p-3 text-xs text-[#6E7686]">No agent sessions have launched yet.</div>
-            )}
-          </div>
-        </div>
+              })}
+            </ul>
+          </section>
 
-        <div className="flex min-h-0 flex-col rounded-md border border-[#22262F] bg-[#0B0C0E] lg:col-span-8">
-          <div className="flex items-center justify-between border-b border-[#22262F] bg-[#111317] px-3 py-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Terminal className="h-3.5 w-3.5 text-[#A1A8B6]" />
-              <span className="truncate mono text-xs text-[#ECEEF2]">
-                {active ? `${active.name} · ${active.branchName ?? 'workspace'}` : 'Live Output Stream'}
-              </span>
-            </div>
-            {active && active.state === 'running' && (
-              <button
-                type="button"
-                onClick={() => api.stopSession(active.id).catch((e) => onError(e.message))}
-                className="flex items-center gap-1 rounded border border-[#E55C65]/40 bg-[#E55C65]/10 px-2 py-1 text-[11px] text-[#EE838A] hover:bg-[#E55C65]/20"
-              >
-                <Square className="h-3 w-3" />
-                Stop
-              </button>
-            )}
-          </div>
-          <pre
-            ref={termRef}
-            className="flex-1 overflow-auto p-3 mono text-[12px] leading-relaxed text-[#C4CAD6] whitespace-pre-wrap"
-          >
-            {output || 'No output captured for this session yet.'}
-          </pre>
+          {active && (
+            <SessionTerminal
+              session={active}
+              task={active.taskId ? taskById.get(active.taskId) : undefined}
+              providerName={providers.find((p) => p.id === active.providerId)?.name ?? active.providerId}
+              liveOutput={liveOutputs[active.id]}
+              now={now}
+              onSelectTask={onSelectTask}
+              notify={notify}
+            />
+          )}
         </div>
-      </div>
+      )}
     </div>
+  );
+};
+
+const SessionTerminal: React.FC<{
+  session: AgentSession;
+  task: Task | undefined;
+  providerName: string;
+  liveOutput: string | undefined;
+  now: number;
+  onSelectTask: (id: string) => void;
+  notify: (kind: 'ok' | 'err', text: string) => void;
+}> = ({ session, task, providerName, liveOutput, now, onSelectTask, notify }) => {
+  const termRef = useRef<HTMLPreElement>(null);
+  const [follow, setFollow] = useState(true);
+  const [stopping, setStopping] = useState(false);
+  const st = agentStateMeta(session.state);
+  const live = LIVE_STATES.has(session.state);
+
+  // The snapshot tail and the streamed buffer overlap; show whichever has more.
+  const raw = (liveOutput?.length ?? 0) >= session.outputTail.length ? (liveOutput ?? '') : session.outputTail;
+  const output = useMemo(() => stripAnsi(raw), [raw]);
+
+  useEffect(() => {
+    setFollow(true);
+  }, [session.id]);
+
+  useEffect(() => {
+    const el = termRef.current;
+    if (el && follow) el.scrollTop = el.scrollHeight;
+  }, [output, follow, session.id]);
+
+  const onScroll = () => {
+    const el = termRef.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    if (atBottom !== follow) setFollow(atBottom);
+  };
+
+  const stop = async () => {
+    setStopping(true);
+    try {
+      await api.stopSession(session.id);
+      notify('ok', 'Stop requested.');
+    } catch (e) {
+      notify('err', (e as Error).message);
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  return (
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-canvas">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3.5 py-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <StatusBadge meta={st} />
+          {task ? (
+            <button type="button" onClick={() => onSelectTask(task.id)} className="truncate text-[13px] font-medium text-fg hover:underline">
+              {task.title}
+            </button>
+          ) : (
+            <span className="truncate text-[13px] font-medium text-fg">{session.name}</span>
+          )}
+        </div>
+        <div className="flex items-center gap-1">
+          <IconButton
+            label="Copy output"
+            onClick={() =>
+              navigator.clipboard
+                .writeText(output)
+                .then(() => notify('ok', 'Output copied.'))
+                .catch(() => notify('err', 'Clipboard unavailable.'))
+            }
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </IconButton>
+          {live && (
+            <Button size="sm" variant="danger" icon={<Square className="h-3 w-3" />} busy={stopping} onClick={stop}>
+              Stop
+            </Button>
+          )}
+        </div>
+      </header>
+      <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-b border-line bg-surface px-3.5 py-1.5 text-[11px] text-fg-faint">
+        <span>{providerName}</span>
+        {session.branchName && <span className="mono">{session.branchName}</span>}
+        {session.pid !== null && <span className="mono">pid {session.pid}</span>}
+        <span className="mono tabular-nums">{duration((session.endedAt ?? now) - session.startedAt)}</span>
+        {session.exitCode !== null && <span className={cx('mono', session.exitCode === 0 ? 'text-ok' : 'text-bad')}>exit {session.exitCode}</span>}
+        <span>brief via {session.briefDelivery}</span>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <pre
+          ref={termRef}
+          onScroll={onScroll}
+          className="absolute inset-0 overflow-auto whitespace-pre-wrap break-words px-4 py-3 mono text-[12px] leading-[1.6] text-fg-muted"
+          aria-live={live ? 'polite' : undefined}
+          aria-label="Agent output"
+        >
+          {output || <span className="text-fg-faint">{live ? 'Waiting for output…' : 'No output was captured for this session.'}</span>}
+          {live && output && <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse-soft bg-fg-subtle" aria-hidden="true" />}
+        </pre>
+        {!follow && (
+          <button
+            type="button"
+            onClick={() => setFollow(true)}
+            className="absolute bottom-3 right-4 flex items-center gap-1.5 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[11.5px] text-fg-muted shadow-lg hover:text-fg"
+          >
+            <ArrowDown className="h-3 w-3" /> Jump to latest
+          </button>
+        )}
+      </div>
+    </section>
+  );
+};
+
+const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) => {
+  const installed = providers.filter((p) => p.installed);
+  return (
+    <details className="group shrink-0 rounded-lg border border-line bg-surface">
+      <summary className="flex items-center gap-3 px-3.5 py-2.5 text-[12.5px]">
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform group-open:rotate-90" />
+        <Cpu className="h-3.5 w-3.5 shrink-0 text-fg-faint" />
+        <span className="text-fg-muted">Agent providers</span>
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+          {providers.map((p) => (
+            <span key={p.id} className={cx('flex items-center gap-1.5 text-[12px]', p.installed ? 'text-fg-muted' : 'text-fg-faint')}>
+              <Dot tone={p.installed ? 'ok' : 'faint'} />
+              {p.name}
+            </span>
+          ))}
+        </span>
+        <span className="shrink-0 text-[11.5px] text-fg-faint">
+          {installed.length}/{providers.length} available
+        </span>
+      </summary>
+      <ul className="grid gap-px border-t border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+        {providers.map((p) => (
+          <li key={p.id} className="bg-surface px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12.5px] font-medium text-fg">{p.name}</span>
+              {p.kind === 'simulator' ? (
+                <Badge tone="neutral">offline demo</Badge>
+              ) : p.installed ? (
+                <Badge tone="ok">{p.version ?? 'installed'}</Badge>
+              ) : (
+                <Badge tone="faint">not found</Badge>
+              )}
+            </div>
+            <p className="mt-1 truncate mono text-[11px] text-fg-faint" title={p.resolvedPath ?? p.installHint}>
+              {p.installed ? (p.resolvedPath ?? p.command) : p.installHint}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 };
