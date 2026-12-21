@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ProviderInfo } from '@forge/protocol';
-import { resolveExecutable } from './resolveExecutable.ts';
+import { planSpawn, resolveExecutable } from './resolveExecutable.ts';
 
 export interface ProviderDef {
   id: string;
@@ -12,6 +12,8 @@ export interface ProviderDef {
   installHint: string;
   supportsBriefArg: boolean;
   briefArgs?: (prompt: string) => string[];
+  /** Provider-scoped env vars allowed through strict env allowlisting. */
+  allowedEnvKeys?: readonly string[];
 }
 
 const SIMULATOR_SCRIPT = fileURLToPath(new URL('../agents/simulator.mjs', import.meta.url));
@@ -29,6 +31,7 @@ export const PROVIDERS: ProviderDef[] = [
     installHint: 'Built-in deterministic agent runner for offline demos and CI verification.',
     supportsBriefArg: true,
     briefArgs: (prompt) => [SIMULATOR_SCRIPT, prompt],
+    allowedEnvKeys: [],
   },
   {
     id: 'claude',
@@ -38,6 +41,7 @@ export const PROVIDERS: ProviderDef[] = [
     installHint: 'npm install -g @anthropic-ai/claude-code',
     supportsBriefArg: true,
     briefArgs: (prompt) => [prompt],
+    allowedEnvKeys: ['ANTHROPIC_API_KEY'],
   },
   {
     id: 'codex',
@@ -47,6 +51,7 @@ export const PROVIDERS: ProviderDef[] = [
     installHint: 'npm install -g @openai/codex',
     supportsBriefArg: true,
     briefArgs: (prompt) => [prompt],
+    allowedEnvKeys: ['OPENAI_API_KEY'],
   },
   {
     id: 'gemini',
@@ -56,6 +61,7 @@ export const PROVIDERS: ProviderDef[] = [
     installHint: 'npm install -g @google/gemini-cli',
     supportsBriefArg: true,
     briefArgs: (prompt) => ['--prompt-interactive', prompt],
+    allowedEnvKeys: ['GEMINI_API_KEY'],
   },
   {
     id: 'agy',
@@ -64,6 +70,7 @@ export const PROVIDERS: ProviderDef[] = [
     kind: 'cli',
     installHint: 'Install the Antigravity CLI and ensure `agy` is on PATH.',
     supportsBriefArg: false,
+    allowedEnvKeys: [],
   },
   {
     id: 'copilot',
@@ -72,6 +79,7 @@ export const PROVIDERS: ProviderDef[] = [
     kind: 'cli',
     installHint: 'npm install -g @github/copilot',
     supportsBriefArg: false,
+    allowedEnvKeys: [],
   },
 ];
 
@@ -85,15 +93,21 @@ export function simulatorScriptPath(): string {
 
 function probeVersion(resolvedPath: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const ext = path.extname(resolvedPath).toLowerCase();
-    const isWinCmd = process.platform === 'win32' && (ext === '.cmd' || ext === '.bat');
-    const file = isWinCmd ? 'cmd.exe' : resolvedPath;
-    const args = isWinCmd ? ['/d', '/s', '/c', `"${resolvedPath}" --version`] : ['--version'];
-    execFile(file, args, { timeout: 3000, windowsHide: true, windowsVerbatimArguments: isWinCmd }, (err, stdout) => {
-      if (err) return resolve(null);
-      const first = String(stdout).split(/\r?\n/).map((s) => s.trim()).find(Boolean) ?? null;
-      resolve(first ? first.slice(0, 64) : null);
-    });
+    const spec = planSpawn(resolvedPath, ['--version'], process.env);
+    const isWinCmd = process.platform === 'win32' && spec.shell;
+    const file = isWinCmd ? 'cmd.exe' : spec.file;
+    const args = isWinCmd ? ['/d', '/s', '/c', `"${resolvedPath}" --version`] : spec.args;
+    execFile(
+      file,
+      args,
+      { timeout: 5000, windowsHide: true, windowsVerbatimArguments: isWinCmd },
+      (err, stdout, stderr) => {
+        if (err) return resolve(null);
+        const raw = String(stdout).trim() || String(stderr).trim();
+        const first = raw.split(/\r?\n/).map((s) => s.trim()).find(Boolean) ?? null;
+        resolve(first ? first.slice(0, 64) : null);
+      },
+    );
   });
 }
 

@@ -48,6 +48,7 @@ export function resolveExecutable(command: string, env: Env = process.env): stri
 }
 
 const NPM_SHIM_TARGET = /"%_prog%"\s+"%dp0%\\([^"%]+\.(?:js|cjs|mjs))"\s+%\*/i;
+const NPM_EXE_SHIM_TARGET = /"%dp0%\\([^"%]+\.exe)"\s+%\*/i;
 
 export function npmShimTarget(shimPath: string, env: Env = process.env): { node: string; script: string } | null {
   try {
@@ -66,6 +67,21 @@ export function npmShimTarget(shimPath: string, env: Env = process.env): { node:
   }
 }
 
+export function npmExeShimTarget(shimPath: string): string | null {
+  try {
+    if (statSync(shimPath).size > 4096) return null;
+    const text = readFileSync(shimPath, 'utf8');
+    const match = NPM_EXE_SHIM_TARGET.exec(text);
+    if (!match?.[1]) return null;
+    const dir = path.dirname(shimPath);
+    const exe = path.resolve(dir, match[1]);
+    if (path.relative(dir, exe).startsWith('..') || !statSync(exe).isFile()) return null;
+    return exe;
+  } catch {
+    return null;
+  }
+}
+
 export interface SpawnSpec {
   file: string;
   args: string[];
@@ -77,8 +93,12 @@ export function planSpawn(resolvedPath: string, args: string[], env: Env = proce
   if (!isWindows) return { file: resolvedPath, args, shell: false, via: 'direct' };
   const ext = path.extname(resolvedPath).toLowerCase();
   if (ext === '.cmd' || ext === '.bat') {
-    const shim = ext === '.cmd' ? npmShimTarget(resolvedPath, env) : null;
-    if (shim) return { file: shim.node, args: [shim.script, ...args], shell: false, via: 'node' };
+    if (ext === '.cmd') {
+      const shim = npmShimTarget(resolvedPath, env);
+      if (shim) return { file: shim.node, args: [shim.script, ...args], shell: false, via: 'node' };
+      const exe = npmExeShimTarget(resolvedPath);
+      if (exe) return { file: exe, args, shell: false, via: 'direct' };
+    }
     return { file: resolvedPath, args, shell: true, via: 'cmd.exe' };
   }
   if (ext === '.ps1') {

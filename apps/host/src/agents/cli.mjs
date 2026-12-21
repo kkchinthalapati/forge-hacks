@@ -34,22 +34,44 @@ function parse(argv) {
       break;
     }
     if (a.startsWith('--')) {
-      const [k, v] = a.slice(2).split('=', 2);
-      if (v !== undefined) flags[k] = v;
-      else if (k === 'peek') flags[k] = true;
-      else flags[k] = argv[++i] ?? '';
-    } else rest.push(a);
+      const eq = a.indexOf('=');
+      if (eq !== -1) {
+        flags[a.slice(2, eq)] = a.slice(eq + 1);
+        continue;
+      }
+      const k = a.slice(2);
+      if (k === 'peek') {
+        flags[k] = true;
+      } else if (k === 'desc') {
+        // Consume all subsequent tokens until the next --flag so unquoted multi-word descriptions work.
+        const parts = [];
+        while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) {
+          parts.push(argv[++i]);
+        }
+        flags[k] = parts.join(' ').trim();
+      } else {
+        flags[k] = argv[++i] ?? '';
+      }
+    } else {
+      rest.push(a);
+    }
   }
   return { flags, rest };
 }
 
 async function call(method, route, body) {
   if (!API || !TOKEN) fail('FORGE_API and FORGE_AGENT_TOKEN are not set.');
-  const res = await fetch(API + route, {
-    method,
-    headers: { 'x-forge-agent-token': TOKEN, ...(body ? { 'content-type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(API + route, {
+      method,
+      headers: { 'x-forge-agent-token': TOKEN, ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (err) {
+    fail(`cannot reach FORGE host at ${API}: ${err?.message ?? err}`);
+  }
   const text = await res.text();
   if (!res.ok) {
     let msg = text;
@@ -73,8 +95,9 @@ async function main() {
       return void process.stdout.write(String(await call('GET', '/api/agent/context')));
     case 'whoami': {
       const me = await call('GET', '/api/agent/me');
-      console.log(`${me.session.name} (${me.session.id.slice(0, 8)})`);
-      console.log(me.task ? `Task: ${me.task.title} [${me.task.status}]` : 'No task assigned.');
+      const session = me?.session;
+      console.log(session ? `${session.name} (${session.id.slice(0, 8)})` : 'Unknown session');
+      console.log(me?.task ? `Task: ${me.task.title} [${me.task.status}]` : 'No task assigned.');
       return;
     }
     case 'agents': {

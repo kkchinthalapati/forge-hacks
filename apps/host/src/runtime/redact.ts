@@ -20,10 +20,15 @@ function looksLikeSecret(value: string): boolean {
   return /[A-Za-z]/.test(value) && /\d/.test(value);
 }
 
-export function redactText(text: string): string {
+export function redactText(text: string, extraLiterals: readonly string[] = []): string {
   let out = text;
   for (const pat of SECRET_PATTERNS) {
     out = out.replace(new RegExp(pat.source, 'g'), REDACTED);
+  }
+  for (const literal of extraLiterals) {
+    if (literal && literal.length >= 8) {
+      out = out.split(literal).join(REDACTED);
+    }
   }
   return out;
 }
@@ -70,18 +75,33 @@ const SAFE_ENV = new Set([
   'NODE_ENV', 'FORCE_COLOR', 'NO_COLOR',
 ]);
 
-/** Builds a clean allow-listed environment for agent subprocesses; strips FORGE_TOKEN and unapproved keys. */
+export interface AgentEnvOptions {
+  /** Provider-scoped env variable names explicitly allowed for this agent. */
+  allowKeys?: readonly string[];
+}
+
+/**
+ * Builds a strict allow-listed environment for agent subprocesses.
+ * Strips all host `FORGE_*` variables and any unapproved keys (including cloud/DB/GitHub tokens),
+ * allowing only safe OS/runtime vars plus optional provider-scoped keys and explicit `extra` vars.
+ */
 export function buildAgentEnv(
   source: NodeJS.ProcessEnv,
   extra: Record<string, string>,
-  fullAccess = false,
+  options: AgentEnvOptions | boolean = {},
 ): Record<string, string> {
+  const allowSet = new Set(
+    typeof options === 'object' && options?.allowKeys
+      ? options.allowKeys.map((k) => k.toUpperCase())
+      : [],
+  );
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined) continue;
     const upper = key.toUpperCase();
-    if (upper === 'FORGE_TOKEN') continue;
-    if (fullAccess || SAFE_ENV.has(upper)) {
+    // Never leak host FORGE_* tokens or config from parent environment
+    if (upper.startsWith('FORGE_')) continue;
+    if (SAFE_ENV.has(upper) || allowSet.has(upper)) {
       env[key] = value;
     }
   }

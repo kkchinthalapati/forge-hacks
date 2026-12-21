@@ -30,6 +30,9 @@ interface RunningHandle {
   session: AgentSession;
   child: ChildProcess;
   seq: number;
+  finalized: boolean;
+  stdinTimer?: ReturnType<typeof setTimeout>;
+  killTimer?: ReturnType<typeof setTimeout>;
 }
 
 export class SessionManager extends EventEmitter<{
@@ -77,6 +80,8 @@ export class SessionManager extends EventEmitter<{
     mkdirSync(agentsDir, { recursive: true });
     const briefPath = path.join(agentsDir, `${sessionId.slice(0, 8)}.md`);
     writeFileSync(briefPath, input.briefMarkdown, 'utf8');
+    // Also mirror to .forge/agents/brief.md so prompts referencing the canonical worktree brief path resolve cleanly.
+    writeFileSync(path.join(agentsDir, 'brief.md'), input.briefMarkdown, 'utf8');
 
     const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
     const currentPath = process.env[pathKey] ?? '';
@@ -90,7 +95,10 @@ export class SessionManager extends EventEmitter<{
     };
 
     const isSim = provider.kind === 'simulator';
-    const env = buildAgentEnv(process.env, extraEnv, !isSim);
+    // Strict allowlisting for every provider: only safe OS vars + provider-scoped API keys + scoped FORGE_* extraEnv.
+    const env = buildAgentEnv(process.env, extraEnv, {
+      allowKeys: provider.allowedEnvKeys ?? [],
+    });
 
     let file: string;
     let args: string[];
@@ -148,13 +156,14 @@ export class SessionManager extends EventEmitter<{
     session.pid = child.pid ?? null;
     session.state = 'running';
 
-    const handle: RunningHandle = { session, child, seq: 0 };
+    const handle: RunningHandle = { session, child, seq: 0, finalized: false };
     this.handles.set(sessionId, handle);
     this.history.set(sessionId, session);
     this.emit('state', { ...session });
 
+    const redactLiterals = [input.agentToken];
     const append = (chunk: Buffer | string) => {
-      const text = redactText(String(chunk));
+      const text = redactText(String(chunk), redactLiterals);
       session.lastOutputAt = Date.now();
       session.logCount += 1;
       session.outputTail = (session.outputTail + text).slice(-MAX_TAIL);
@@ -162,30 +171,54 @@ export class SessionManager extends EventEmitter<{
       this.emit('output', sessionId, text, seq);
     };
 
-    child.stdout?.on('data', append);
-    child.stderr?.on('data', append);
+    const clearTimers = () => {
+      if (handle.stdinTimer) {
+        clearTimeout(handle.stdinTimer);
+        handle.stdinTimer = undefined;
+      }
+      if (handle.killTimer) {
+        clearTimeout(handle.killTimer);
+        handle.killTimer = undefined;
+      }
+    };
 
-    if (briefDelivery === 'stdin' && child.stdin) {
-      setTimeout(() => {
-        if (this.handles.has(sessionId) && child.stdin?.writable) {
-          child.stdin.write(`${input.oneLinePrompt}\n`);
-        }
-      }, 900);
-    }
-
-    child.on('error', (err) => {
-      append(`\n[host error] ${err.message}\n`);
-    });
-
-    child.on('close', (code) => {
+    const finalize = (code: number | null) => {
+      if (handle.finalized) return;
+      handle.finalized = true;
+      clearTimers();
       this.handles.delete(sessionId);
-      session.exitCode = code ?? null;
+      session.exitCode = code;
       session.endedAt = Date.now();
       if (session.state !== 'stopped') {
         session.state = code === 0 ? 'completed' : 'failed';
       }
       this.emit('state', { ...session });
-      this.emit('exit', { ...session }, code ?? null);
+      this.emit('exit', { ...session }, code);
+    };
+
+    child.stdin?.on('error', () => {
+      // Ignore EPIPE / broken pipe when writing to a child that has already exited.
+    });
+    child.stdout?.on('data', append);
+    child.stderr?.on('data', append);
+
+    if (briefDelivery === 'stdin' && child.stdin) {
+      handle.stdinTimer = setTimeout(() => {
+        handle.stdinTimer = undefined;
+        if (this.handles.has(sessionId) && child.stdin?.writable) {
+          child.stdin.write(`${input.oneLinePrompt}\n`);
+        }
+      }, 900);
+      handle.stdinTimer.unref?.();
+    }
+
+    child.on('error', (err) => {
+      append(`\n[host error] ${err.message}\n`);
+      finalize(null);
+    });
+
+    child.on('close', (code) => {
+      finalize(code ?? null);
     });
 
     return { ...session };
@@ -194,22 +227,52 @@ export class SessionManager extends EventEmitter<{
   writeInput(sessionId: string, text: string): boolean {
     const h = this.handles.get(sessionId);
     if (!h?.child.stdin?.writable) return false;
-    h.child.stdin.write(text);
-    return true;
+    try {
+      h.child.stdin.write(text);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   stop(sessionId: string): boolean {
     const h = this.handles.get(sessionId);
     if (!h) return false;
     h.session.state = 'stopped';
+    if (h.stdinTimer) {
+      clearTimeout(h.stdinTimer);
+      h.stdinTimer = undefined;
+    }
     try {
       if (process.platform === 'win32' && h.child.pid) {
-        spawn('taskkill', ['/PID', String(h.child.pid), '/T', '/F'], { windowsHide: true });
+        const killer = spawn('taskkill', ['/PID', String(h.child.pid), '/T', '/F'], { windowsHide: true });
+        killer.on('error', () => {
+          try {
+            h.child.kill();
+          } catch {
+            // Ignore if already exited
+          }
+        });
       } else {
         h.child.kill('SIGTERM');
+        h.killTimer = setTimeout(() => {
+          h.killTimer = undefined;
+          if (this.handles.has(sessionId)) {
+            try {
+              h.child.kill('SIGKILL');
+            } catch {
+              // Ignore if already exited
+            }
+          }
+        }, 2000);
+        h.killTimer.unref?.();
       }
     } catch {
-      h.child.kill();
+      try {
+        h.child.kill();
+      } catch {
+        // Ignore if already exited
+      }
     }
     this.emit('state', { ...h.session });
     return true;
