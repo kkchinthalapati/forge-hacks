@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import type { ConflictRecord, Task } from '@forge/protocol';
-import { ArrowLeftRight, ArrowRight, CheckCircle2, ChevronRight, RefreshCw } from 'lucide-react';
+import type { ConflictRecord, ProviderInfo, Task } from '@forge/protocol';
+import { ArrowLeftRight, ArrowRight, CheckCircle2, ChevronRight, RefreshCw, Repeat2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { conflictKindLabel, relativeTime, taskStatusMeta } from '../lib/status.ts';
 import { Badge, Button, Dot, EmptyState, PageHeader, PathChip, cx } from './ui.tsx';
@@ -9,6 +9,8 @@ interface ConflictsPanelProps {
   projectId: string;
   conflicts: ConflictRecord[];
   tasks: Task[];
+  providers: ProviderInfo[];
+  isViewer?: boolean;
   onSelectTask: (id: string) => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
 }
@@ -18,7 +20,15 @@ const progressRank = (s: Task['status']) =>
 
 const severityTone = { high: 'bad', medium: 'warn', low: 'neutral' } as const;
 
-export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({ projectId, conflicts, tasks, onSelectTask, notify }) => {
+export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({
+  projectId,
+  conflicts,
+  tasks,
+  providers,
+  isViewer = false,
+  onSelectTask,
+  notify,
+}) => {
   const [scanning, setScanning] = useState(false);
   const open = conflicts.filter((c) => c.status === 'open');
   const closed = conflicts.filter((c) => c.status !== 'open');
@@ -41,9 +51,11 @@ export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({ projectId, confl
         title="Conflicts"
         description="FORGE watches for tasks that claim the same files, live diffs that collide across worktrees, and dependencies that can't be satisfied. Resolve them here before they turn into merge conflicts."
         actions={
-          <Button variant="secondary" icon={<RefreshCw className={cx('h-3.5 w-3.5', scanning && 'animate-spin')} />} onClick={scan} disabled={scanning}>
-            Re-scan worktrees
-          </Button>
+          !isViewer && (
+            <Button variant="secondary" icon={<RefreshCw className={cx('h-3.5 w-3.5', scanning && 'animate-spin')} />} onClick={scan} disabled={scanning}>
+              Re-scan worktrees
+            </Button>
+          )
         }
       />
 
@@ -56,7 +68,15 @@ export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({ projectId, confl
       ) : (
         <ul className="flex flex-col gap-3">
           {open.map((c) => (
-            <ConflictCard key={c.id} conflict={c} tasks={tasks} onSelectTask={onSelectTask} notify={notify} />
+            <ConflictCard
+              key={c.id}
+              conflict={c}
+              tasks={tasks}
+              providers={providers}
+              isViewer={isViewer}
+              onSelectTask={onSelectTask}
+              notify={notify}
+            />
           ))}
         </ul>
       )}
@@ -90,24 +110,43 @@ export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({ projectId, confl
 const ConflictCard: React.FC<{
   conflict: ConflictRecord;
   tasks: Task[];
+  providers: ProviderInfo[];
+  isViewer: boolean;
   onSelectTask: (id: string) => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
-}> = ({ conflict: c, tasks, onSelectTask, notify }) => {
-  const [busy, setBusy] = useState<'serialize' | 'dismiss' | null>(null);
+}> = ({ conflict: c, tasks, providers, isViewer, onSelectTask, notify }) => {
+  const [busy, setBusy] = useState<'serialize' | 'dismiss' | 'reassign' | null>(null);
+  const [showReassign, setShowReassign] = useState(false);
   const involved = c.taskIds.map((id) => tasks.find((t) => t.id === id)).filter((t): t is Task => Boolean(t));
-  // Default order: whichever task is further along goes first, so we never ask a running task to wait.
   const [swapped, setSwapped] = useState(() => {
     const [a, b] = involved;
     return Boolean(a && b && progressRank(b.status) > progressRank(a.status));
   });
   const [first, second] = swapped ? [involved[1], involved[0]] : [involved[0], involved[1]];
 
-  const resolve = async (action: 'serialize' | 'dismiss') => {
+  const defaultProvider =
+    providers.find((p) => p.kind === 'cli' && p.installed)?.id ??
+    providers.find((p) => p.installed)?.id ??
+    providers[0]?.id ??
+    '';
+  const [newProviderId, setNewProviderId] = useState(defaultProvider);
+  const [reassignTaskId, setReassignTaskId] = useState(second?.id ?? first?.id ?? '');
+
+  const resolve = async (action: 'serialize' | 'dismiss' | 'reassign') => {
     setBusy(action);
     try {
       if (action === 'serialize' && first && second) {
         await api.resolveConflict(c.id, { action: 'serialize', primaryTaskId: first.id, secondaryTaskId: second.id });
         notify('ok', `"${second.title}" now waits for "${first.title}".`);
+      } else if (action === 'reassign' && newProviderId) {
+        const targetTask = involved.find((t) => t.id === reassignTaskId) ?? second ?? first;
+        await api.resolveConflict(c.id, {
+          action: 'reassign',
+          secondaryTaskId: targetTask?.id,
+          newProviderId,
+          note: `Reassigned ${targetTask?.title ?? 'task'} to ${newProviderId}`,
+        });
+        notify('ok', `Conflict resolved by reassigning to ${newProviderId}.`);
       } else {
         await api.resolveConflict(c.id, { action: 'dismiss', note: 'Acknowledged by human' });
         notify('ok', 'Conflict dismissed.');
@@ -140,7 +179,7 @@ const ConflictCard: React.FC<{
                   <button
                     type="button"
                     onClick={() => onSelectTask(t.id)}
-                    className="flex max-w-[320px] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[12.5px] text-fg hover:border-[#3c3c43]"
+                    className="flex max-w-[320px] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[12.5px] text-fg hover:border-[#40404a]"
                   >
                     <Dot tone={meta.tone} live={meta.live} />
                     <span className="truncate">{t.title}</span>
@@ -161,26 +200,80 @@ const ConflictCard: React.FC<{
         )}
 
         {c.suggestion && <p className="text-[12.5px] leading-relaxed text-fg-subtle">{c.suggestion}</p>}
+
+        {showReassign && !isViewer && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-line-strong bg-canvas p-3">
+            {involved.length > 1 && (
+              <select
+                aria-label="Task to reassign"
+                className="field h-8 w-auto min-w-[180px] py-1 text-[12px]"
+                value={reassignTaskId}
+                onChange={(e) => setReassignTaskId(e.target.value)}
+              >
+                {involved.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title}
+                  </option>
+                ))}
+              </select>
+            )}
+            <select
+              aria-label="New provider"
+              className="field h-8 w-auto min-w-[180px] py-1 text-[12px]"
+              value={newProviderId}
+              onChange={(e) => setNewProviderId(e.target.value)}
+            >
+              {providers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.kind === 'simulator' ? ' (offline demo)' : p.installed ? '' : ' — not installed'}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="primary"
+              busy={busy === 'reassign'}
+              disabled={busy !== null || !newProviderId}
+              onClick={() => resolve('reassign')}
+            >
+              Confirm reassign
+            </Button>
+          </div>
+        )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
-        {first && second && (
-          <Button size="sm" variant="primary" busy={busy === 'serialize'} disabled={busy !== null} onClick={() => resolve('serialize')}>
-            Run in order
-            <span className="flex max-w-[360px] items-center gap-1 truncate font-normal text-canvas/70">
-              · {first.title} <ArrowRight className="h-3 w-3 shrink-0" /> {second.title}
-            </span>
+      {!isViewer && (
+        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
+          {first && second && (
+            <Button size="sm" variant="primary" busy={busy === 'serialize'} disabled={busy !== null} onClick={() => resolve('serialize')}>
+              Run in order
+              <span className="flex max-w-[360px] items-center gap-1 truncate font-normal text-canvas/70">
+                · {first.title} <ArrowRight className="h-3 w-3 shrink-0" /> {second.title}
+              </span>
+            </Button>
+          )}
+          {first && second && (
+            <Button size="sm" variant="ghost" icon={<ArrowLeftRight className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => setSwapped((v) => !v)}>
+              Swap order
+            </Button>
+          )}
+          {involved.length > 0 && providers.length > 0 && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Repeat2 className="h-3.5 w-3.5" />}
+              disabled={busy !== null}
+              onClick={() => setShowReassign((v) => !v)}
+            >
+              Reassign
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" busy={busy === 'dismiss'} disabled={busy !== null} onClick={() => resolve('dismiss')}>
+            Dismiss — overlap is fine
           </Button>
-        )}
-        {first && second && (
-          <Button size="sm" variant="ghost" icon={<ArrowLeftRight className="h-3.5 w-3.5" />} disabled={busy !== null} onClick={() => setSwapped((v) => !v)}>
-            Swap order
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" busy={busy === 'dismiss'} disabled={busy !== null} onClick={() => resolve('dismiss')}>
-          Dismiss — overlap is fine
-        </Button>
-      </div>
+        </div>
+      )}
     </li>
   );
 };

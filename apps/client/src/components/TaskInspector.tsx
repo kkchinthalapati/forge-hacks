@@ -1,20 +1,27 @@
-import React, { useState } from 'react';
-import type { AgentMessage, Mission, ProviderInfo, Task, VerificationReport } from '@forge/protocol';
-import { AlertTriangle, CheckCircle2, CircleDot, FileDiff, Pencil, RotateCcw, Send, Square, Terminal, X, XCircle } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import type { AgentMessage, AgentSession, CheckStatus, Mission, ProviderInfo, RoomParticipant, Task, VerificationReport } from '@forge/protocol';
+import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleDot, FileDiff, Pencil, RotateCcw, Send, Square, Terminal, X, XCircle } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { EDITABLE_TASK_STATUSES, relativeTime, shortId, taskStatusMeta } from '../lib/status.ts';
+import { buildMentionItems } from '../lib/mentions.ts';
+import { checkStatusMeta, EDITABLE_TASK_STATUSES, relativeTime, shortId, taskStatusMeta } from '../lib/status.ts';
 import type { NavView } from '../lib/workflow.ts';
-import { Button, IconButton, PathChip, StatusBadge, cx } from './ui.tsx';
+import { MentionInput } from './MentionInput.tsx';
+import { Button, Dot, IconButton, PathChip, StatusBadge, cx } from './ui.tsx';
 
 interface TaskInspectorProps {
   task: Task;
   mission: Mission | null;
   allTasks: Task[];
   providers: ProviderInfo[];
+  sessions: AgentSession[];
+  participants: RoomParticipant[];
   messages: AgentMessage[];
   report: VerificationReport | null;
+  liveChecks: Array<{ checkName: string; status: CheckStatus | 'running' }>;
+  isViewer: boolean;
   onClose: () => void;
   onEdit: (task: Task) => void;
+  onHandoff: (task: Task) => void;
   onNavigate: (view: NavView, taskId?: string) => void;
   onSelectTask: (id: string) => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
@@ -32,10 +39,15 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
   mission,
   allTasks,
   providers,
+  sessions,
+  participants,
   messages,
   report,
+  liveChecks,
+  isViewer,
   onClose,
   onEdit,
+  onHandoff,
   onNavigate,
   onSelectTask,
   notify,
@@ -44,12 +56,13 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
   const [sending, setSending] = useState(false);
   const meta = taskStatusMeta(task.status);
   const planMode = mission?.status === 'planning' || mission?.status === 'awaiting-approval';
-  const editable = planMode && EDITABLE_TASK_STATUSES.has(task.status);
-  const providerLocked = ['running', 'verifying', 'repair', 'review', 'done'].includes(task.status);
+  const editable = !isViewer && planMode && EDITABLE_TASK_STATUSES.has(task.status);
+  const providerLocked = isViewer || ['running', 'verifying', 'repair', 'review', 'done'].includes(task.status);
   const deps = task.dependsOn.map((id) => allTasks.find((t) => t.id === id)).filter((t): t is Task => Boolean(t));
   const dependents = allTasks.filter((t) => t.dependsOn.includes(task.id));
   const taskMessages = messages.filter((m) => m.taskId === task.id).slice(-6).reverse();
-  const canMessage = !['done', 'cancelled'].includes(task.status) && !planMode;
+  const canMessage = !isViewer && !['done', 'cancelled'].includes(task.status) && !planMode;
+  const mentionItems = useMemo(() => buildMentionItems(sessions, participants, allTasks), [sessions, participants, allTasks]);
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,7 +140,12 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
                 Output
               </Button>
             )}
-            {(task.status === 'failed' || task.status === 'blocked' || task.status === 'cancelled') && (
+            {!isViewer && (
+              <Button size="sm" variant="secondary" icon={<ArrowRightLeft className="h-3.5 w-3.5" />} onClick={() => onHandoff(task)}>
+                Handoff
+              </Button>
+            )}
+            {!isViewer && (task.status === 'failed' || task.status === 'blocked' || task.status === 'cancelled') && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -137,7 +155,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
                 Retry
               </Button>
             )}
-            {task.status === 'running' && (
+            {!isViewer && task.status === 'running' && (
               <Button
                 size="sm"
                 variant="danger"
@@ -230,6 +248,25 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
           </Section>
         )}
 
+        {liveChecks.length > 0 && task.status === 'verifying' && (
+          <Section label="Live verification">
+            <ul className="space-y-1.5 text-[12px]">
+              {liveChecks.map((lc) => {
+                const cm = checkStatusMeta(lc.status);
+                return (
+                  <li key={lc.checkName} className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 truncate text-fg-muted">
+                      <Dot tone={cm.tone} live={lc.status === 'running'} />
+                      <span className="truncate">{lc.checkName}</span>
+                    </span>
+                    <span className="mono text-[10.5px] text-fg-faint">{cm.label}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </Section>
+        )}
+
         {report && (
           <Section label="Latest verification">
             <button
@@ -292,12 +329,13 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
             Send guidance to the agent
           </label>
           <div className="flex gap-1.5">
-            <input
+            <MentionInput
               id="task-guidance"
               value={msg}
-              onChange={(e) => setMsg(e.target.value)}
-              placeholder="Send guidance to the agent…"
-              className="field h-8 py-1"
+              onChange={setMsg}
+              items={mentionItems}
+              placeholder="Send guidance or @mention…"
+              ariaLabel="Send guidance to the agent"
             />
             <Button type="submit" size="md" variant="secondary" busy={sending} disabled={!msg.trim()} aria-label="Send" className="w-8 px-0">
               {!sending && <Send className="h-3.5 w-3.5" />}
