@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RoomManager } from './collab/roomManager.ts';
 import { ForgeDb } from './db/database.ts';
 import { GitService } from './git/gitService.ts';
 import { OrchestrationService } from './orchestration/orchestrationService.ts';
@@ -14,6 +15,7 @@ import { VerificationEngine } from './verification/verificationEngine.ts';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.FORGE_PORT ?? 4317);
 const devMode = process.argv.includes('--dev');
+const lanEnabled = process.argv.includes('--lan') || process.env.FORGE_LAN === '1';
 const enableSimulator = process.env.FORGE_ENABLE_SIMULATOR !== '0';
 
 function defaultDataDir(): string {
@@ -58,19 +60,37 @@ async function main() {
     apiUrl,
     enableSimulator,
   });
+  const roomManager = new RoomManager({ db, port, lanEnabled });
 
   await orchestration.refreshProviders();
-  const server = await createServer({ orchestration, ownerToken, clientDistDir, devMode });
-  await server.listen({ host: '127.0.0.1', port });
+  const server = await createServer({
+    orchestration,
+    ownerToken,
+    clientDistDir,
+    devMode,
+    lanEnabled,
+    port,
+    roomManager,
+  });
+  const bindHost = lanEnabled ? '0.0.0.0' : '127.0.0.1';
+  await server.listen({ host: bindHost, port });
 
-  console.log(`[forge] listening on ${apiUrl}`);
+  console.log(`[forge] listening on ${apiUrl} (bind: ${bindHost})`);
+  console.log(`[forge] room code: ${roomManager.roomCode}`);
   console.log(`[forge] open: ${apiUrl}/#token=${ownerToken}`);
+  if (lanEnabled) {
+    const { lanUrls } = roomManager.buildUrls();
+    for (const url of lanUrls) {
+      console.log(`[forge] LAN: ${url}/join?code=${roomManager.roomCode}`);
+    }
+  }
   if (devMode) {
     const clientPort = Number(process.env.FORGE_CLIENT_PORT ?? 5173);
     console.log(`[forge] dev client: http://localhost:${clientPort}/#token=${ownerToken}`);
   }
 
   const shutdown = async () => {
+    roomManager.close();
     orchestration.close();
     await server.close();
     db.close();

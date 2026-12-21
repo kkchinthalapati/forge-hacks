@@ -3,19 +3,37 @@ import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
-import path from 'node:path';
 import type {
+  CommentTargetType,
+  CreateCommentRequest,
   CreateContextRequest,
+  CreateHandoffRequest,
   CreateMissionRequest,
   CreateProjectRequest,
+  CreateRoomInviteRequest,
   DecideApprovalRequest,
+  JoinRoomRequest,
   MergeTaskRequest,
+  MessageKind,
+  ParticipantStatus,
   ResolveConflictRequest,
+  RoomParticipant,
+  RoomRole,
   SendMessageRequest,
   ServerEvent,
+  UpdateCommentRequest,
+  UpdateHookPolicyRequest,
   UpdateTaskPlanRequest,
   VerifyConfig,
 } from '@forge/protocol';
+import {
+  canEditorMutate,
+  createFallbackHookEngine,
+  isHostRole,
+  normalizeHookRequest,
+  RoomManager,
+  type HookEnginePort,
+} from './collab/index.ts';
 import { ForgeError, OrchestrationService } from './orchestration/orchestrationService.ts';
 import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
@@ -33,11 +51,42 @@ const CSP = [
   "frame-ancestors 'none'",
 ].join('; ');
 
+const VALID_MESSAGE_KINDS = new Set<MessageKind>([
+  'message',
+  'discovery',
+  'blocker',
+  'handoff',
+  'report',
+  'verification',
+  'approval',
+]);
+
+const VALID_COMMENT_TARGETS = new Set<CommentTargetType>([
+  'diff-line',
+  'hook-event',
+  'task',
+  'message',
+]);
+
 function safeCompare(a: string, b: string): boolean {
   const ab = Buffer.from(a);
   const bb = Buffer.from(b);
   if (ab.length !== bb.length) return false;
   return timingSafeEqual(ab, bb);
+}
+
+interface AuthIdentity {
+  role: RoomRole;
+  participant: RoomParticipant;
+  displayName: string;
+}
+
+interface TrackedSocket {
+  send: (data: string) => void;
+  close: (code?: number, reason?: string) => void;
+  readyState: number;
+  participantId: string;
+  role: RoomRole;
 }
 
 export interface ServerOptions {
@@ -46,12 +95,23 @@ export interface ServerOptions {
   clientDistDir: string;
   devMode?: boolean;
   allowedOrigins?: string[];
+  lanEnabled?: boolean;
+  port?: number;
+  roomManager?: RoomManager;
+  hookEngine?: HookEnginePort;
 }
 
 export async function createServer(opts: ServerOptions): Promise<FastifyInstance> {
   const app = Fastify({ logger: false, bodyLimit: 4 * 1024 * 1024 });
-  const { orchestration, ownerToken, clientDistDir, devMode = false } = opts;
-  const sockets = new Set<{ send: (data: string) => void; readyState: number }>();
+  const { orchestration, ownerToken, clientDistDir, devMode = false, lanEnabled = false } = opts;
+  const port = opts.port ?? Number(process.env.FORGE_PORT ?? 4317);
+
+  const ownsRoomManager = !opts.roomManager;
+  const roomManager = opts.roomManager ?? new RoomManager({ db: orchestration.db, port, lanEnabled });
+  const sockets = new Set<TrackedSocket>();
+  const socketsByParticipant = new Map<string, Set<TrackedSocket>>();
+  // Per-session inbox read tracker (so GET /api/agent/inbox?peek=1 never consumes unread messages)
+  const readMessagesBySession = new Map<string, Set<string>>();
 
   const broadcast = (event: ServerEvent) => {
     const payload = JSON.stringify(event);
@@ -62,14 +122,95 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     }
   };
 
-  orchestration.on('changed', (projectId, reason) => {
+  const broadcastPresence = () => {
+    roomManager.syncAgentSessions(orchestration.sessions.list());
+    broadcast({ type: 'presence-updated', participants: roomManager.listParticipants() });
+  };
+
+  const broadcastRoom = () => {
+    roomManager.syncAgentSessions(orchestration.sessions.list());
+    broadcast({ type: 'room-updated', room: roomManager.getRoomState() });
+  };
+
+  // Immediately revoke live WebSocket connections when a participant is kicked or invite revoked
+  const unsubscribeKick = roomManager.onParticipantKicked((participantId) => {
+    const set = socketsByParticipant.get(participantId);
+    if (set) {
+      for (const ws of [...set]) {
+        try { ws.close(4003, 'Removed from room'); } catch {}
+        sockets.delete(ws);
+      }
+      socketsByParticipant.delete(participantId);
+    }
+    broadcastPresence();
+    broadcastRoom();
+  });
+
+  const hookEngine: HookEnginePort = opts.hookEngine ?? createFallbackHookEngine({
+    db: orchestration.db,
+    onHookEvent: (event) => {
+      broadcast({ type: 'hook-event', event });
+    },
+    onPolicyUpdated: (policy) => {
+      broadcast({ type: 'hook-policy-updated', policy });
+    },
+    onApprovalCreated: (approval) => {
+      orchestration.createHookApproval(approval);
+    },
+    waitForApproval: (approvalId, timeoutMs) => roomManager.waitForApproval(approvalId, timeoutMs),
+    onStopVerify: (taskId, actor) => {
+      void orchestration.triggerVerification(taskId, actor).catch(() => {});
+    },
+  });
+
+  const onChanged = (projectId: string | null, reason: string) => {
     broadcast({ type: 'state-changed', projectId, reason });
-  });
-  orchestration.on('output', (sessionId, chunk, seq) => {
+    if (reason === 'session-state' || reason === 'task-started' || reason === 'verification-completed') {
+      broadcastPresence();
+    }
+  };
+  const onOutput = (sessionId: string, chunk: string, seq: number) => {
     broadcast({ type: 'session-output', sessionId, chunk, seq });
-  });
-  orchestration.on('verificationProgress', (taskId, checkName, status) => {
+  };
+  const onVerificationProgress = (taskId: string, checkName: string, status: 'passed' | 'failed' | 'skipped' | 'warning' | 'running') => {
     broadcast({ type: 'verification-progress', taskId, checkName, status });
+  };
+  const onHookEvent = (event: Extract<ServerEvent, { type: 'hook-event' }>['event']) => {
+    broadcast({ type: 'hook-event', event });
+  };
+  const onCommentAdded = (comment: Extract<ServerEvent, { type: 'comment-added' }>['comment']) => {
+    broadcast({ type: 'comment-added', comment });
+  };
+  const onCommentUpdated = (comment: Extract<ServerEvent, { type: 'comment-updated' }>['comment']) => {
+    broadcast({ type: 'comment-updated', comment });
+  };
+  const onHandoffCreated = (handoff: Extract<ServerEvent, { type: 'handoff-created' }>['handoff']) => {
+    broadcast({ type: 'handoff-created', handoff });
+  };
+  const onApprovalResolved = (approvalId: string, decision: 'approved' | 'denied', note: string | null, decidedBy: string) => {
+    roomManager.resolveApprovalWaiter(approvalId, decision, note, decidedBy);
+  };
+
+  orchestration.on('changed', onChanged);
+  orchestration.on('output', onOutput);
+  orchestration.on('verificationProgress', onVerificationProgress);
+  orchestration.on('hookEvent', onHookEvent);
+  orchestration.on('commentAdded', onCommentAdded);
+  orchestration.on('commentUpdated', onCommentUpdated);
+  orchestration.on('handoffCreated', onHandoffCreated);
+  orchestration.on('approvalResolved', onApprovalResolved);
+
+  app.addHook('onClose', async () => {
+    unsubscribeKick();
+    orchestration.off('changed', onChanged);
+    orchestration.off('output', onOutput);
+    orchestration.off('verificationProgress', onVerificationProgress);
+    orchestration.off('hookEvent', onHookEvent);
+    orchestration.off('commentAdded', onCommentAdded);
+    orchestration.off('commentUpdated', onCommentUpdated);
+    orchestration.off('handoffCreated', onHandoffCreated);
+    orchestration.off('approvalResolved', onApprovalResolved);
+    if (ownsRoomManager) roomManager.close();
   });
 
   app.addHook('onSend', async (_req, reply, payload) => {
@@ -91,27 +232,79 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
 
   await app.register(fastifyWebsocket, { options: { maxPayload: 1024 * 1024 } });
 
-  // Strict origin/token guard
-  const isOriginAllowed = (origin?: string): boolean => {
+  // Strict origin/token guard (allows loopback, explicit allowedOrigins, and LAN IPs when --lan is enabled)
+  const isOriginAllowed = (origin?: string, requestHost?: string): boolean => {
     if (!origin) return true;
     try {
       const u = new URL(origin);
       if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return true;
       if (devMode && u.hostname === 'localhost') return true;
-      return (opts.allowedOrigins ?? []).includes(origin);
+      if ((opts.allowedOrigins ?? []).includes(origin)) return true;
+      if (lanEnabled) {
+        const lanIps = new Set(roomManager.getLanAddresses());
+        if (lanIps.has(u.hostname)) return true;
+        if (requestHost) {
+          const hostName = requestHost.split(':')[0];
+          if (hostName && u.hostname === hostName) return true;
+        }
+      }
+      return false;
     } catch {
       return false;
     }
   };
 
-  const requireOwner = async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!isOriginAllowed(req.headers.origin)) {
-      return reply.code(403).send({ error: 'Cross-origin request denied' });
+  const resolveBearerIdentity = (token: string): AuthIdentity | null => {
+    if (!token) return null;
+    if (safeCompare(token, ownerToken)) {
+      const participant = roomManager.getHostParticipant();
+      return { role: 'host', participant, displayName: participant.displayName };
+    }
+    const participant = roomManager.resolveParticipantToken(token);
+    if (participant) {
+      return { role: participant.role, participant, displayName: participant.displayName };
+    }
+    return null;
+  };
+
+  const requireAuth = async (req: FastifyRequest, reply: FastifyReply): Promise<AuthIdentity | null> => {
+    if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
+      void reply.code(403).send({ error: 'Cross-origin request denied' });
+      return null;
     }
     const auth = req.headers.authorization ?? '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-    if (!token || !safeCompare(token, ownerToken)) {
-      return reply.code(401).send({ error: 'Unauthorized — valid FORGE bearer token required' });
+    const identity = resolveBearerIdentity(token);
+    if (!identity) {
+      void reply.code(401).send({ error: 'Unauthorized — valid FORGE bearer token required' });
+      return null;
+    }
+    (req as FastifyRequest & { authIdentity?: AuthIdentity }).authIdentity = identity;
+    return identity;
+  };
+
+  const getIdentity = (req: FastifyRequest): AuthIdentity => {
+    return (req as FastifyRequest & { authIdentity: AuthIdentity }).authIdentity;
+  };
+
+  const requireRead = async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = await requireAuth(req, reply);
+    if (!id) return;
+  };
+
+  const requireEditor = async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = await requireAuth(req, reply);
+    if (!id) return;
+    if (!canEditorMutate(id.role)) {
+      return reply.code(403).send({ error: 'Read-only viewer role cannot perform this action' });
+    }
+  };
+
+  const requireHost = async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = await requireAuth(req, reply);
+    if (!id) return;
+    if (!isHostRole(id.role)) {
+      return reply.code(403).send({ error: 'Host role required for this action' });
     }
   };
 
@@ -133,148 +326,466 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   // Health endpoint (public, no sensitive data)
   app.get('/api/health', async () => ({ status: 'ok', service: 'forge-hacks' }));
 
-  // WebSocket hub — requires first-message auth within 5s
-  app.get('/ws', { websocket: true }, (socket) => {
+  // WebSocket hub — accepts owner token, fp_ participant token, OR valid fj_ join token
+  // via `?token=...&name=...` query string OR first `{ type: 'auth', token, displayName? }` frame.
+  app.get('/ws', { websocket: true }, (socket, req) => {
     let authed = false;
-    const timer = setTimeout(() => {
-      if (!authed) socket.close(4001, 'Authentication timeout');
-    }, 5000);
+    let tracked: TrackedSocket | null = null;
+    let timer: NodeJS.Timeout | null = null;
+
+    const finalizeAuth = (token: string, displayName?: string): boolean => {
+      if (safeCompare(token, ownerToken)) {
+        const participant = roomManager.getHostParticipant(displayName);
+        tracked = { send: (d) => socket.send(d), close: (c, r) => socket.close(c, r), readyState: socket.readyState, participantId: participant.id, role: 'host' };
+      } else {
+        const existing = roomManager.resolveParticipantToken(token);
+        if (existing) {
+          if (displayName && displayName.trim()) {
+            existing.displayName = displayName.trim().slice(0, 48);
+          }
+          tracked = { send: (d) => socket.send(d), close: (c, r) => socket.close(c, r), readyState: socket.readyState, participantId: existing.id, role: existing.role };
+        } else {
+          // Allow direct connection with a valid unrevoked fj_ join token
+          const joined = roomManager.joinWithInvite(token, displayName ?? 'Collaborator');
+          if (!joined) return false;
+          tracked = { send: (d) => socket.send(d), close: (c, r) => socket.close(c, r), readyState: socket.readyState, participantId: joined.participant.id, role: joined.participant.role };
+        }
+      }
+
+      authed = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+
+      // Mirror readyState reads live from the underlying ws socket
+      Object.defineProperty(tracked, 'readyState', { get: () => socket.readyState });
+      sockets.add(tracked);
+      let set = socketsByParticipant.get(tracked.participantId);
+      if (!set) {
+        set = new Set();
+        socketsByParticipant.set(tracked.participantId, set);
+      }
+      set.add(tracked);
+
+      roomManager.syncAgentSessions(orchestration.sessions.list());
+      const participant = roomManager.listParticipants().find((p) => p.id === tracked!.participantId);
+      socket.send(JSON.stringify({
+        type: 'ready',
+        serverTime: Date.now(),
+        participant,
+        room: roomManager.getRoomState(),
+      } satisfies ServerEvent));
+      broadcastPresence();
+      return true;
+    };
+
+    // Check query string auth on upgrade
+    const query = (req.query as { token?: string; name?: string; displayName?: string } | undefined) ?? {};
+    if (typeof query.token === 'string' && query.token.trim()) {
+      const ok = finalizeAuth(query.token.trim(), query.name ?? query.displayName);
+      if (!ok) {
+        socket.close(4003, 'Invalid or revoked token');
+        return;
+      }
+    } else {
+      timer = setTimeout(() => {
+        if (!authed) socket.close(4001, 'Authentication timeout');
+      }, 5000);
+    }
 
     socket.on('message', (raw: Buffer | string) => {
-      let msg: { type?: string; token?: string; sessionId?: string; input?: string };
+      let msg: {
+        type?: string;
+        token?: string;
+        displayName?: string;
+        sessionId?: string;
+        input?: string;
+        activeView?: string | null;
+        activeTaskId?: string | null;
+        status?: ParticipantStatus;
+      };
       try {
         msg = JSON.parse(String(raw));
       } catch {
         return;
       }
-      if (!authed) {
-        if (msg.type === 'auth' && typeof msg.token === 'string' && safeCompare(msg.token, ownerToken)) {
-          authed = true;
-          clearTimeout(timer);
-          sockets.add(socket);
-          socket.send(JSON.stringify({ type: 'ready', serverTime: Date.now() } satisfies ServerEvent));
-        } else {
-          socket.close(4003, 'Invalid token');
+      if (!authed || !tracked) {
+        if (msg.type === 'auth' && typeof msg.token === 'string' && finalizeAuth(msg.token, msg.displayName)) {
+          return;
         }
+        socket.close(4003, 'Invalid token');
+        return;
+      }
+      if (msg.type === 'presence-update') {
+        roomManager.updatePresence(tracked.participantId, {
+          activeView: msg.activeView,
+          activeTaskId: msg.activeTaskId,
+          status: msg.status,
+        });
+        broadcastPresence();
         return;
       }
       if (msg.type === 'stdin' && msg.sessionId && typeof msg.input === 'string') {
+        if (!canEditorMutate(tracked.role)) {
+          socket.send(JSON.stringify({ type: 'error', message: 'Read-only viewer cannot send stdin' } satisfies ServerEvent));
+          return;
+        }
         orchestration.sessions.writeInput(msg.sessionId, msg.input);
       }
     });
 
     socket.on('close', () => {
-      clearTimeout(timer);
-      sockets.delete(socket);
+      if (timer) clearTimeout(timer);
+      if (tracked) {
+        sockets.delete(tracked);
+        const set = socketsByParticipant.get(tracked.participantId);
+        if (set) {
+          set.delete(tracked);
+          if (!set.size) socketsByParticipant.delete(tracked.participantId);
+        }
+      }
     });
   });
 
-  // ---- Authenticated Human API (/api/*) ----
-  app.get('/api/snapshot', { preHandler: requireOwner }, async (req) => {
-    const q = req.query as { projectId?: string };
-    return orchestration.snapshot(q.projectId ?? null);
+  // ---- Public Room Join Endpoint ----
+  app.post('/api/room/join', async (req, reply) => {
+    const body = (req.body as (Partial<JoinRoomRequest> & { roomCode?: string }) | undefined) ?? {};
+    if (!body.joinToken || typeof body.joinToken !== 'string') {
+      return reply.code(400).send({ error: 'joinToken is required' });
+    }
+    const joined = roomManager.joinWithInvite(body.joinToken, body.displayName ?? '', body.roomCode);
+    if (!joined) {
+      return reply.code(403).send({ error: 'Invalid, expired, or revoked room invite' });
+    }
+    broadcastRoom();
+    broadcastPresence();
+    return joined;
   });
 
-  app.post('/api/projects', { preHandler: requireOwner }, async (req) => {
-    return orchestration.addProject(req.body as CreateProjectRequest);
+  // ---- Authenticated Room & Presence API ----
+  app.get('/api/room', { preHandler: requireRead }, async () => {
+    roomManager.syncAgentSessions(orchestration.sessions.list());
+    return roomManager.getRoomState();
   });
 
-  app.patch('/api/projects/:id/verify-config', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/room/invite', { preHandler: requireHost }, async (req) => {
+    const body = (req.body as CreateRoomInviteRequest | undefined) ?? {};
+    const role: Exclude<RoomRole, 'host'> = body.role === 'viewer' ? 'viewer' : 'editor';
+    const invite = roomManager.createInvite(role, body.ttlMinutes);
+    broadcastRoom();
+    return invite;
+  });
+
+  app.post('/api/room/revoke', { preHandler: requireHost }, async (req) => {
+    const body = (req.body as { inviteId?: string } | undefined) ?? {};
+    const revoked = roomManager.revokeInvites(body.inviteId);
+    broadcastRoom();
+    return { ok: true, revoked };
+  });
+
+  app.get('/api/room/participants', { preHandler: requireRead }, async () => {
+    roomManager.syncAgentSessions(orchestration.sessions.list());
+    return roomManager.listParticipants();
+  });
+
+  app.post('/api/room/participants/:id/kick', { preHandler: requireHost }, async (req, reply) => {
     const { id } = req.params as { id: string };
-    return orchestration.updateProjectVerifyConfig(id, req.body as Partial<VerifyConfig>);
+    const kicked = roomManager.kickParticipant(id);
+    if (!kicked) return reply.code(404).send({ error: 'Participant not found or cannot be kicked' });
+    return { ok: true };
   });
 
-  app.post('/api/missions', { preHandler: requireOwner }, async (req) => {
-    return orchestration.createMission(req.body as CreateMissionRequest);
+  app.patch('/api/room/presence', { preHandler: requireRead }, async (req, reply) => {
+    const identity = getIdentity(req);
+    const body = (req.body as { activeView?: string | null; activeTaskId?: string | null; status?: ParticipantStatus } | undefined) ?? {};
+    const updated = roomManager.updatePresence(identity.participant.id, body);
+    if (!updated) return reply.code(404).send({ error: 'Participant not found' });
+    broadcastPresence();
+    return updated;
   });
 
-  app.post('/api/missions/:id/approve', { preHandler: requireOwner }, async (req) => {
+  // ---- Hooks & Policy Guardrails API ----
+  app.post('/api/hooks/:eventType', async (req, reply) => {
+    const { eventType } = req.params as { eventType: string };
+    let sessionId: string | null = null;
+    let projectId: string | null = null;
+    let taskId: string | null = null;
+    let agentName: string | null = null;
+
+    const rawAgentToken = req.headers['x-forge-agent-token'];
+    if (typeof rawAgentToken === 'string' && rawAgentToken.trim()) {
+      const agent = orchestration.db.verifyAgentToken(rawAgentToken.trim());
+      if (!agent) {
+        return reply.code(401).send({ error: 'Invalid or revoked agent token' });
+      }
+      sessionId = agent.sessionId;
+      projectId = agent.projectId;
+      taskId = agent.taskId;
+      agentName = orchestration.sessions.get(agent.sessionId)?.name ?? null;
+    } else {
+      const auth = await requireAuth(req, reply);
+      if (!auth) return;
+      if (!canEditorMutate(auth.role)) {
+        return reply.code(403).send({ error: 'Read-only viewer role cannot submit hook events' });
+      }
+      agentName = auth.displayName;
+    }
+
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    const normalized = normalizeHookRequest(body, eventType);
+    const effectiveTaskId = normalized.taskId ?? taskId;
+    const taskCtx = effectiveTaskId ? orchestration.getTaskContext(effectiveTaskId) : null;
+    const effectiveProjectId = normalized.projectId ?? projectId ?? taskCtx?.task.projectId ?? null;
+
+    return hookEngine.evaluate(
+      {
+        ...normalized,
+        projectId: effectiveProjectId,
+        taskId: effectiveTaskId,
+        sessionId: normalized.sessionId ?? sessionId,
+        agentName: normalized.agentName ?? agentName,
+      },
+      {
+        sessionId: normalized.sessionId ?? sessionId,
+        projectId: effectiveProjectId,
+        taskId: effectiveTaskId,
+        agentName: normalized.agentName ?? agentName,
+        ownedPaths: taskCtx?.ownedPaths ?? [],
+        siblingTasks: taskCtx?.siblingTasks ?? [],
+      },
+    );
+  });
+
+  app.get('/api/hooks/events', { preHandler: requireRead }, async (req) => {
+    const q = req.query as { projectId?: string; limit?: string };
+    const limit = q.limit ? Number(q.limit) : 200;
+    return hookEngine.listEvents(q.projectId || undefined, Number.isFinite(limit) ? limit : 200);
+  });
+
+  app.get('/api/hooks/policies', { preHandler: requireRead }, async (req) => {
+    const q = req.query as { projectId?: string };
+    return hookEngine.listPolicies(q.projectId ?? null);
+  });
+
+  app.patch('/api/hooks/policies/:ruleKey', { preHandler: requireEditor }, async (req, reply) => {
+    const { ruleKey } = req.params as { ruleKey: string };
+    const body = (req.body as (UpdateHookPolicyRequest & { projectId?: string | null }) | undefined) ?? {};
+    const updated = hookEngine.updatePolicy(ruleKey, body, body.projectId ?? null);
+    if (!updated) return reply.code(404).send({ error: `Hook policy not found: ${ruleKey}` });
+    broadcast({ type: 'hook-policy-updated', policy: updated });
+    return updated;
+  });
+
+  app.get('/api/hooks/claude-config', { preHandler: requireRead }, async (req) => {
+    const q = req.query as { baseUrl?: string };
+    const baseUrl = q.baseUrl?.trim() || `http://127.0.0.1:${port}`;
+    return hookEngine.getClaudeConfig(baseUrl);
+  });
+
+  // ---- Anchored Comments API ----
+  app.get('/api/comments', { preHandler: requireRead }, async (req) => {
+    const q = req.query as { projectId?: string; targetType?: string; targetId?: string };
+    const targetType = q.targetType && VALID_COMMENT_TARGETS.has(q.targetType as CommentTargetType)
+      ? (q.targetType as CommentTargetType)
+      : undefined;
+    return orchestration.db.listComments(q.projectId || undefined, targetType, q.targetId || undefined);
+  });
+
+  app.post('/api/comments', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    const body = req.body as CreateCommentRequest;
+    if (!body?.projectId || !body?.targetType || !body?.targetId || !body?.body) {
+      throw new ForgeError(400, 'projectId, targetType, targetId, and body are required');
+    }
+    if (!VALID_COMMENT_TARGETS.has(body.targetType)) {
+      throw new ForgeError(400, `Invalid targetType: ${body.targetType}`);
+    }
+    return orchestration.addComment(body, {
+      id: identity.participant.id,
+      name: identity.displayName,
+      role: identity.role,
+    });
+  });
+
+  app.patch('/api/comments/:id', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    return orchestration.updateComment(id, req.body as UpdateCommentRequest, identity.displayName);
+  });
+
+  // ---- Handoffs API ----
+  app.get('/api/handoffs', { preHandler: requireRead }, async (req) => {
+    const q = req.query as { projectId?: string; limit?: string };
+    const limit = q.limit ? Number(q.limit) : 100;
+    return orchestration.db.listHandoffs(q.projectId || undefined, Number.isFinite(limit) ? limit : 100);
+  });
+
+  app.post('/api/handoffs', async (req, reply) => {
+    const body = req.body as CreateHandoffRequest;
+    if (!body?.toName || !body?.summary) {
+      throw new ForgeError(400, 'toName and summary are required');
+    }
+
+    const rawAgentToken = req.headers['x-forge-agent-token'];
+    if (typeof rawAgentToken === 'string' && rawAgentToken.trim()) {
+      const agent = orchestration.db.verifyAgentToken(rawAgentToken.trim());
+      if (!agent) return reply.code(401).send({ error: 'Invalid or revoked agent token' });
+      const session = orchestration.sessions.get(agent.sessionId);
+      return orchestration.recordHandoff(
+        {
+          ...body,
+          projectId: body.projectId || agent.projectId,
+          missionId: body.missionId ?? session?.missionId ?? null,
+          taskId: body.taskId ?? agent.taskId,
+        },
+        { name: session?.name ?? 'agent', kind: 'agent', sessionId: agent.sessionId },
+      );
+    }
+
+    const auth = await requireAuth(req, reply);
+    if (!auth) return;
+    if (!canEditorMutate(auth.role)) {
+      return reply.code(403).send({ error: 'Read-only viewer role cannot create handoffs' });
+    }
+    if (!body.projectId) throw new ForgeError(400, 'projectId is required');
+    return orchestration.recordHandoff(body, { name: auth.displayName, kind: 'human' });
+  });
+
+  // ---- Authenticated Human Workspace API (/api/*) ----
+  app.get('/api/snapshot', { preHandler: requireRead }, async (req) => {
+    const q = req.query as { projectId?: string };
+    const snap = await orchestration.snapshot(q.projectId ?? null);
+    roomManager.syncAgentSessions(orchestration.sessions.list());
+    return {
+      ...snap,
+      participants: roomManager.listParticipants(),
+      room: roomManager.getRoomState(),
+    };
+  });
+
+  app.post('/api/projects', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
+    return orchestration.addProject(req.body as CreateProjectRequest, identity.displayName);
+  });
+
+  app.patch('/api/projects/:id/verify-config', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    return orchestration.updateProjectVerifyConfig(id, req.body as Partial<VerifyConfig>, identity.displayName);
+  });
+
+  app.post('/api/missions', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
+    return orchestration.createMission(req.body as CreateMissionRequest, identity.displayName);
+  });
+
+  app.post('/api/missions/:id/approve', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
     const body = (req.body as { note?: string } | undefined) ?? {};
-    return orchestration.approveMission(id, 'human', body.note);
+    return orchestration.approveMission(id, identity.displayName, body.note);
   });
 
-  app.post('/api/missions/:id/tasks', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/missions/:id/tasks', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    return orchestration.addManualTask(id, req.body as { title: string; description?: string; providerId?: string; ownedPaths?: string[]; dependsOn?: string[] });
+    return orchestration.addManualTask(
+      id,
+      req.body as { title: string; description?: string; providerId?: string; ownedPaths?: string[]; dependsOn?: string[] },
+      identity.displayName,
+    );
   });
 
-  app.patch('/api/tasks/:id', { preHandler: requireOwner }, async (req) => {
+  app.patch('/api/tasks/:id', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    return orchestration.updateTask(id, req.body as UpdateTaskPlanRequest);
+    return orchestration.updateTask(id, req.body as UpdateTaskPlanRequest, identity.displayName);
   });
 
-  app.post('/api/tasks/:id/verify', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/tasks/:id/verify', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    return orchestration.triggerVerification(id, 'human');
+    return orchestration.triggerVerification(id, identity.displayName);
   });
 
-  app.post('/api/tasks/:id/stop', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/tasks/:id/stop', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    return orchestration.stopTask(id, 'human');
+    return orchestration.stopTask(id, identity.displayName);
   });
 
-  app.post('/api/tasks/:id/retry', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/tasks/:id/retry', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    return orchestration.retryTask(id, 'human');
+    return orchestration.retryTask(id, identity.displayName);
   });
 
-  app.get('/api/tasks/:id/review', { preHandler: requireOwner }, async (req) => {
+  app.get('/api/tasks/:id/review', { preHandler: requireRead }, async (req) => {
     const { id } = req.params as { id: string };
     return orchestration.reviewTask(id);
   });
 
-  app.get('/api/tasks/:id/diff', { preHandler: requireOwner }, async (req) => {
+  app.get('/api/tasks/:id/diff', { preHandler: requireRead }, async (req) => {
     const { id } = req.params as { id: string };
     const q = req.query as { path?: string };
     if (!q.path) throw new ForgeError(400, 'Query parameter "path" is required');
     return orchestration.diffTaskFile(id, q.path);
   });
 
-  app.post('/api/tasks/:id/merge', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/tasks/:id/merge', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
     const body = (req.body as MergeTaskRequest | undefined) ?? { confirm: false as unknown as true };
-    return orchestration.mergeTask(id, body.confirm === true, body.commitMessage, 'human');
+    return orchestration.mergeTask(id, body.confirm === true, body.commitMessage, identity.displayName);
   });
 
-  app.post('/api/conflicts/scan', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/conflicts/scan', { preHandler: requireEditor }, async (req) => {
     const body = (req.body as { projectId?: string } | undefined) ?? {};
     if (body.projectId) await orchestration.scanConflicts(body.projectId);
     return { ok: true };
   });
 
-  app.post('/api/conflicts/:id/resolve', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/conflicts/:id/resolve', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    await orchestration.resolveConflict(id, req.body as ResolveConflictRequest, 'human');
+    await orchestration.resolveConflict(id, req.body as ResolveConflictRequest, identity.displayName);
     return { ok: true };
   });
 
-  app.post('/api/approvals/:id/decide', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/approvals/:id/decide', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    return orchestration.decideApproval(id, req.body as DecideApprovalRequest, 'human');
+    return orchestration.decideApproval(id, req.body as DecideApprovalRequest, identity.displayName);
   });
 
-  app.post('/api/messages', { preHandler: requireOwner }, async (req) => {
-    return orchestration.sendMessage(req.body as SendMessageRequest, { kind: 'human', id: 'owner', name: 'Human Lead' });
+  app.post('/api/messages', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    return orchestration.sendMessage(
+      req.body as SendMessageRequest,
+      { kind: 'human', id: identity.participant.id, name: identity.displayName },
+    );
   });
 
-  app.post('/api/context', { preHandler: requireOwner }, async (req) => {
-    return orchestration.addContext(req.body as CreateContextRequest, 'human');
+  app.post('/api/context', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    return orchestration.addContext(req.body as CreateContextRequest, identity.displayName);
   });
 
-  app.delete('/api/context/:id', { preHandler: requireOwner }, async (req) => {
+  app.delete('/api/context/:id', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    orchestration.deleteContext(id, 'human');
+    orchestration.deleteContext(id, identity.displayName);
     return { ok: true };
   });
 
-  app.post('/api/sessions/:id/stop', { preHandler: requireOwner }, async (req) => {
+  app.post('/api/sessions/:id/stop', { preHandler: requireHost }, async (req) => {
     const { id } = req.params as { id: string };
     return { stopped: orchestration.sessions.stop(id) };
   });
 
   // ---- Scoped Agent API (/api/agent/*) ----
-  // Owner bearer tokens are intentionally rejected here; only per-session fa_ tokens work.
+  // Owner/participant bearer tokens are intentionally rejected here; only per-session fa_ tokens work.
   app.get('/api/agent/context', async (req, reply) => {
     const id = requireAgent(req, reply);
     if (!id) return;
@@ -305,26 +816,71 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   app.get('/api/agent/inbox', async (req, reply) => {
     const id = requireAgent(req, reply);
     if (!id) return;
-    return orchestration.db
+    const q = (req.query as { peek?: string } | undefined) ?? {};
+    const peek = q.peek === '1' || q.peek === 'true';
+    const matching = orchestration.db
       .listMessages(id.projectId)
       .filter((m) => m.toTarget === 'all' || m.toTarget === id.sessionId || (id.taskId && m.taskId === id.taskId));
+
+    let seen = readMessagesBySession.get(id.sessionId);
+    if (!seen) {
+      seen = new Set<string>();
+      readMessagesBySession.set(id.sessionId, seen);
+    }
+    const unread = matching.filter((m) => !seen!.has(m.id));
+    if (!peek) {
+      for (const m of unread) seen.add(m.id);
+    }
+    return unread;
   });
 
   app.post('/api/agent/send', async (req, reply) => {
     const id = requireAgent(req, reply);
     if (!id) return;
-    const body = req.body as { to?: string; kind?: SendMessageRequest['kind']; body?: string };
+    const body = (req.body as { to?: string; toTarget?: string; kind?: string; body?: string } | undefined) ?? {};
+    const toTarget = (body.toTarget ?? body.to ?? '').trim();
+    if (!toTarget) {
+      return reply.code(400).send({ error: 'toTarget (or to) is required' });
+    }
+    const kindRaw = body.kind ?? 'message';
+    if (!VALID_MESSAGE_KINDS.has(kindRaw as MessageKind)) {
+      return reply.code(400).send({ error: `Invalid message kind: ${kindRaw}` });
+    }
     const session = orchestration.sessions.get(id.sessionId);
     return orchestration.sendMessage(
       {
         projectId: id.projectId,
         missionId: session?.missionId ?? null,
         taskId: id.taskId,
-        toTarget: body.to ?? 'all',
-        kind: body.kind ?? 'message',
+        toTarget,
+        kind: kindRaw as MessageKind,
         body: body.body ?? '',
       },
       { kind: 'agent', id: id.sessionId, name: session?.name ?? 'agent' },
+    );
+  });
+
+  app.post('/api/agent/handoff', async (req, reply) => {
+    const id = requireAgent(req, reply);
+    if (!id) return;
+    const body = (req.body as Partial<CreateHandoffRequest> | undefined) ?? {};
+    if (!body.toName || !body.summary) {
+      return reply.code(400).send({ error: 'toName and summary are required' });
+    }
+    const session = orchestration.sessions.get(id.sessionId);
+    return orchestration.recordHandoff(
+      {
+        projectId: id.projectId,
+        missionId: body.missionId ?? session?.missionId ?? null,
+        taskId: body.taskId ?? id.taskId,
+        toName: body.toName,
+        toKind: body.toKind ?? 'human',
+        summary: body.summary,
+        branchName: body.branchName ?? session?.branchName ?? null,
+        worktreePath: body.worktreePath ?? session?.cwd ?? null,
+        decisions: body.decisions ?? [],
+      },
+      { name: session?.name ?? 'agent', kind: 'agent', sessionId: id.sessionId },
     );
   });
 
@@ -364,6 +920,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   // Static client bundle (production)
   if (existsSync(clientDistDir)) {
     await app.register(fastifyStatic, { root: clientDistDir, prefix: '/' });
+    app.get('/join', async (_req, reply) => reply.sendFile('index.html'));
     app.setNotFoundHandler(async (req, reply) => {
       if (req.url.startsWith('/api/')) {
         return reply.code(404).send({ error: `Route not found: ${req.method} ${req.url}` });
