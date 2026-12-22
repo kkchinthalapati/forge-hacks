@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Bot, X } from 'lucide-react';
 import type { ParticipantKind, ParticipantStatus, RoomRole } from '@forge/protocol';
 import { initials } from '../lib/mentions.ts';
@@ -87,6 +87,23 @@ export const Spinner: React.FC<{ className?: string }> = ({ className }) => (
     <path d="M14 8a6 6 0 0 0-6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
   </svg>
 );
+
+/**
+ * Arrow-key support for tablists and radiogroups: the group is one Tab stop,
+ * and Left/Right/Home/End move to and activate a sibling.
+ */
+export function onRovingKeyDown(e: React.KeyboardEvent<HTMLElement>): void {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
+  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"], [role="radio"]'));
+  const cur = items.indexOf(document.activeElement as HTMLElement);
+  if (cur < 0) return;
+  e.preventDefault();
+  const forward = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+  const next =
+    e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (cur + (forward ? 1 : -1) + items.length) % items.length;
+  items[next]!.focus();
+  items[next]!.click();
+}
 
 /* ---------- Status ---------- */
 
@@ -289,9 +306,11 @@ export const PathChip: React.FC<{ path: string; tone?: 'default' | 'bad' | 'need
 export const Field: React.FC<{
   label: string;
   hint?: React.ReactNode;
+  /** Shown in place of the hint. */
+  error?: string | null;
   children: (id: string) => React.ReactNode;
   className?: string;
-}> = ({ label, hint, children, className }) => {
+}> = ({ label, hint, error, children, className }) => {
   const id = useId();
   return (
     <div className={className}>
@@ -299,7 +318,13 @@ export const Field: React.FC<{
         {label}
       </label>
       {children(id)}
-      {hint && <p className="mt-1.5 text-[11.5px] leading-relaxed text-fg-faint">{hint}</p>}
+      {error ? (
+        <p role="alert" className="mt-1.5 text-[12px] leading-relaxed text-bad">
+          {error}
+        </p>
+      ) : (
+        hint && <p className="mt-1.5 text-[11.5px] leading-relaxed text-fg-faint">{hint}</p>
+      )}
     </div>
   );
 };
@@ -316,13 +341,14 @@ export function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-md border border-line-strong bg-canvas p-0.5">
+    <div role="radiogroup" aria-label={label} onKeyDown={onRovingKeyDown} className="inline-flex rounded-md border border-line-strong bg-canvas p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           role="radio"
           aria-checked={value === o.value}
+          tabIndex={value === o.value ? 0 : -1}
           onClick={() => onChange(o.value)}
           className={cx(
             'h-6 rounded px-2.5 text-[12px] transition-colors',
@@ -338,6 +364,14 @@ export function Segmented<T extends string>({
 
 /* ---------- Modal ---------- */
 
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]';
+
+function focusables(root: Element | null): HTMLElement[] {
+  if (!root) return [];
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
+}
+
 export const Modal: React.FC<{
   title: string;
   description?: React.ReactNode;
@@ -349,21 +383,32 @@ export const Modal: React.FC<{
 }> = ({ title, description, onClose, children, footer, width = 'md', onSubmit }) => {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  // Read during the first render: by the time effects run, an autoFocus field has already taken focus.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
     const first = ref.current?.querySelector<HTMLElement>('[autofocus], input, textarea, select, button:not([aria-label="Close"])');
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
+        onCloseRef.current();
+      } else if (e.key === 'Tab') {
+        // Keep focus inside the dialog, plus the Needs You banner, which stays on top of it.
+        const stops = [...focusables(ref.current), ...focusables(document.querySelector('[data-needs-you]'))];
+        if (!stops.length) return;
+        e.preventDefault();
+        const cur = stops.indexOf(document.activeElement as HTMLElement);
+        const next = cur < 0 ? (e.shiftKey ? stops.length - 1 : 0) : (cur + (e.shiftKey ? -1 : 1) + stops.length) % stops.length;
+        stops[next]!.focus();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      prev?.focus?.();
+      opener?.focus?.();
     };
   }, []);
 
@@ -371,7 +416,7 @@ export const Modal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 px-4 py-[6vh]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 px-4 pb-[6vh] pt-[calc(6vh+var(--needs-h,0px))]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

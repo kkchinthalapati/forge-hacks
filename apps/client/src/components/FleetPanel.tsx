@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSession, ProviderInfo, RoomParticipant, Task } from '@forge/protocol';
 import { ArrowDown, ArrowRightLeft, ChevronRight, Copy, Cpu, Send, Square, Terminal } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { copyText } from '../lib/clipboard.ts';
 import { stripAnsi } from '../lib/ansi.ts';
 import { buildMentionItems, mergeSessionOutput } from '../lib/mentions.ts';
 import { agentStateMeta, duration, relativeTime } from '../lib/status.ts';
@@ -263,8 +264,7 @@ const SessionTerminal: React.FC<{
           <IconButton
             label="Copy output"
             onClick={() =>
-              navigator.clipboard
-                .writeText(output)
+              copyText(output)
                 .then(() => notify('ok', 'Output copied.'))
                 .catch(() => notify('err', 'Clipboard unavailable.'))
             }

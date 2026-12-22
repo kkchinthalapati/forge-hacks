@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnchoredComment, CheckStatus, GitDiffResult, GitReview, Task, VerificationCheck, VerificationReport } from '@forge/protocol';
 import {
   AlertTriangle,
@@ -75,7 +75,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
 
   return (
     <div className="flex h-full min-h-0 gap-4">
-      <nav aria-label="Tasks to review" className="flex w-[244px] shrink-0 flex-col gap-4 overflow-y-auto">
+      <nav aria-label="Tasks to review" className="flex w-[200px] shrink-0 2xl:w-[244px] flex-col gap-4 overflow-y-auto">
         {groups.map((g) => (
           <div key={g.key}>
             <h3 className="mb-1 px-2 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">
@@ -226,6 +226,14 @@ const TaskReview: React.FC<{
   const meta = taskStatusMeta(task.status);
   const base = review?.baseBranch ?? 'main';
   const outOfScope = review?.files.filter((f) => f.outsideScope) ?? [];
+  // Closing the confirm row unmounts the focused element; hand focus back to the merge button.
+  const mergeGateRef = useRef<HTMLDivElement>(null);
+  const wasConfirming = useRef(false);
+  useEffect(() => {
+    if (wasConfirming.current && !confirming) mergeGateRef.current?.querySelector('button')?.focus();
+    wasConfirming.current = confirming;
+  }, [confirming]);
+
   const passed = report?.checks.filter((c) => c.status === 'passed').length ?? 0;
   const failedChecks = report?.checks.filter((c) => c.status === 'failed') ?? [];
 
@@ -261,18 +269,31 @@ const TaskReview: React.FC<{
               )}
             </div>
           </div>
-          <MergeGate
-            task={task}
-            base={base}
-            report={report}
-            confirming={confirming}
-            isViewer={isViewer}
-            onStart={() => setConfirming(true)}
-          />
+          <div ref={mergeGateRef}>
+            <MergeGate
+              task={task}
+              base={base}
+              report={report}
+              confirming={confirming}
+              isViewer={isViewer}
+              onStart={() => setConfirming(true)}
+            />
+          </div>
         </div>
 
         {confirming && task.status === 'review' && (
-          <div className="flex flex-wrap items-end gap-3 border-t border-line bg-canvas/40 px-4 py-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void merge();
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || merging) return;
+              e.preventDefault();
+              setConfirming(false);
+            }}
+            className="flex flex-wrap items-end gap-3 border-t border-line bg-canvas/40 px-4 py-3"
+          >
             <div className="min-w-[260px] flex-1">
               <label htmlFor="merge-msg" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
                 Merge commit message
@@ -286,11 +307,11 @@ const TaskReview: React.FC<{
               <Button variant="ghost" onClick={() => setConfirming(false)} disabled={merging}>
                 Cancel
               </Button>
-              <Button variant="success" icon={<GitMerge className="h-3.5 w-3.5" />} busy={merging} onClick={merge}>
+              <Button variant="success" type="submit" icon={<GitMerge className="h-3.5 w-3.5" />} busy={merging}>
                 Confirm merge
               </Button>
             </div>
-          </div>
+          </form>
         )}
 
         {(outOfScope.length > 0 || (report?.secretFindings.length ?? 0) > 0) && (
@@ -317,7 +338,7 @@ const TaskReview: React.FC<{
       </div>
 
       {/* Body */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[272px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col gap-3">
           {/* Verification */}
           <section className="flex max-h-[55%] min-h-0 flex-col rounded-lg border border-line bg-surface">
@@ -456,7 +477,7 @@ const TaskReview: React.FC<{
             {diffLoading && <Spinner className="text-fg-faint" />}
             {diff?.truncated && <Badge tone="warn">truncated</Badge>}
           </header>
-          <div className="min-h-0 flex-1 overflow-auto py-1">
+          <div className="@container min-h-0 flex-1 overflow-auto py-1">
             {diff?.patch ? (
               <DiffView
                 patch={diff.patch}

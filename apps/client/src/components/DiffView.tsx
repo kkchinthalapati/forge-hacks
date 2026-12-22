@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { AnchoredComment } from '@forge/protocol';
-import { Check, MessageSquarePlus, Send } from 'lucide-react';
+import { MessageSquarePlus } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { relativeTime } from '../lib/status.ts';
-import { Badge, Button, cx } from './ui.tsx';
+import { CommentCard, CommentComposer } from './Comments.tsx';
+import { cx } from './ui.tsx';
 
 type Row =
   | { kind: 'hunk'; text: string }
@@ -50,6 +50,13 @@ export function parsePatch(patch: string): Row[] {
   return rows;
 }
 
+/**
+ * Old and new line numbers overlap, so a comment on a removed line carries this
+ * suffix in its targetId. Without it the comment would also show on the added line.
+ */
+const REMOVED_SUFFIX = ':removed';
+const lineKeyOf = (line: number, removed: boolean) => `${removed ? 'old' : 'new'}:${line}`;
+
 interface DiffViewProps {
   patch: string;
   filePath?: string | null;
@@ -76,52 +83,73 @@ export const DiffView: React.FC<DiffViewProps> = ({
   notify,
 }) => {
   const rows = useMemo(() => parsePatch(patch), [patch]);
-  const [composerLine, setComposerLine] = useState<number | null>(null);
-  const [draft, setDraft] = useState('');
-  const [sendToAgent, setSendToAgent] = useState(true);
-  const [posting, setPosting] = useState(false);
+  const [composerKey, setComposerKey] = useState<string | null>(null);
+  /** The one line whose comment button is in the Tab order; Up/Down moves it. */
+  const [cursorKey, setCursorKey] = useState<string | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
 
   const canComment = Boolean(filePath && projectId && !isViewer && onCommentAdded);
 
   const commentsByLine = useMemo(() => {
-    const map = new Map<number, AnchoredComment[]>();
+    const map = new Map<string, AnchoredComment[]>();
     for (const c of comments) {
       if (c.targetType !== 'diff-line') continue;
       if (filePath && c.filePath && c.filePath !== filePath) continue;
       if (c.lineNumber === null) continue;
-      const list = map.get(c.lineNumber) ?? [];
+      const key = lineKeyOf(c.lineNumber, c.targetId.endsWith(REMOVED_SUFFIX));
+      const list = map.get(key) ?? [];
       list.push(c);
-      map.set(c.lineNumber, list);
+      map.set(key, list);
     }
     return map;
   }, [comments, filePath]);
 
-  const submit = async (e: React.FormEvent, lineNumber: number) => {
-    e.preventDefault();
-    if (!draft.trim() || !projectId || !filePath) return;
-    setPosting(true);
+  const post = async (line: number, removed: boolean, body: string, sendToAgent: boolean) => {
+    if (!projectId || !filePath) return;
     try {
       const created = await api.createComment({
         projectId,
         missionId,
         taskId,
         targetType: 'diff-line',
-        targetId: `${taskId ?? 'diff'}:${filePath}:${lineNumber}`,
-        lineNumber,
+        targetId: `${taskId ?? 'diff'}:${filePath}:${line}${removed ? REMOVED_SUFFIX : ''}`,
+        lineNumber: line,
         filePath,
-        body: draft.trim(),
+        body,
         sendToAgent,
       });
       onCommentAdded?.(created);
-      setDraft('');
-      setComposerLine(null);
-      notify?.('ok', sendToAgent ? `Comment sent to @agent (line ${lineNumber}).` : `Comment pinned to line ${lineNumber}.`);
+      closeComposer();
+      notify?.('ok', sendToAgent ? `Comment on line ${line} sent to the agent.` : `Comment added to line ${line}.`);
     } catch (err) {
       notify?.('err', (err as Error).message);
-    } finally {
-      setPosting(false);
+      throw err;
     }
   };
+
+  const focusLine = (key: string) => tableRef.current?.querySelector<HTMLElement>(`[data-line="${key}"]`)?.focus();
+
+  const closeComposer = () => {
+    if (composerKey) focusLine(composerKey);
+    setComposerKey(null);
+  };
+
+  const onLineKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    const lines = Array.from(tableRef.current?.querySelectorAll<HTMLElement>('[data-line]') ?? []);
+    const next = lines[lines.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)];
+    if (!next) return;
+    e.preventDefault();
+    next.focus();
+  };
+
+  const firstKey = useMemo(() => {
+    for (const r of rows) {
+      if (r.kind === 'add' || r.kind === 'ctx') return lineKeyOf(r.newNo!, false);
+      if (r.kind === 'del') return lineKeyOf(r.oldNo!, true);
+    }
+    return null;
+  }, [rows]);
 
   const toggleResolved = async (c: AnchoredComment) => {
     try {
@@ -133,7 +161,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
   };
 
   return (
-    <table className="w-full border-collapse mono text-[12px] leading-[20px]">
+    <table ref={tableRef} className="w-full border-collapse mono text-[12px] leading-[20px]">
       <tbody>
         {rows.map((r, i) => {
           if (r.kind === 'hunk') {
@@ -155,9 +183,12 @@ export const DiffView: React.FC<DiffViewProps> = ({
             );
           }
 
-          const lineKey = r.newNo ?? r.oldNo;
-          const lineComments = lineKey !== null ? commentsByLine.get(lineKey) ?? [] : [];
-          const isOpen = lineKey !== null && composerLine === lineKey;
+          const removed = r.kind === 'del';
+          const line = (removed ? r.oldNo : r.newNo)!;
+          const key = lineKeyOf(line, removed);
+          const lineComments = commentsByLine.get(key) ?? [];
+          const isOpen = composerKey === key;
+          const anchor = removed ? `removed line ${line}` : `line ${line}`;
 
           return (
             <React.Fragment key={i}>
@@ -173,14 +204,20 @@ export const DiffView: React.FC<DiffViewProps> = ({
                   {r.oldNo ?? ''}
                 </td>
                 <td className="w-[1%] select-none whitespace-nowrap border-r border-line px-2 text-right tabular-nums text-fg-faint">
-                  {canComment && lineKey !== null ? (
+                  {canComment ? (
                     <button
                       type="button"
-                      onClick={() => setComposerLine((cur) => (cur === lineKey ? null : lineKey))}
-                      title={`Comment on line ${lineKey}`}
-                      className="inline-flex items-center gap-1 hover:text-run"
+                      data-line={key}
+                      tabIndex={key === (cursorKey ?? firstKey) ? 0 : -1}
+                      onFocus={() => setCursorKey(key)}
+                      onKeyDown={onLineKeyDown}
+                      onClick={() => setComposerKey((cur) => (cur === key ? null : key))}
+                      title={`Comment on ${anchor}`}
+                      aria-label={`Comment on ${anchor}`}
+                      aria-expanded={isOpen}
+                      className="group/line inline-flex items-center gap-1 rounded-sm hover:text-fg focus-visible:text-fg"
                     >
-                      <MessageSquarePlus className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
+                      <MessageSquarePlus className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible/line:opacity-100" />
                       {r.newNo ?? ''}
                     </button>
                   ) : (
@@ -198,81 +235,25 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 </td>
               </tr>
 
-              {(lineComments.length > 0 || isOpen) && lineKey !== null && (
+              {(lineComments.length > 0 || isOpen) && (
                 <tr>
-                  <td colSpan={3} className="border-y border-line bg-surface px-4 py-2 font-sans">
-                    <div className="max-w-2xl space-y-2">
+                  <td colSpan={3} className="border-y border-line bg-surface p-0 font-sans">
+                    {/* Pinned to the visible width: long code lines make the table wider than the pane. */}
+                    <div className="sticky left-0 w-[100cqw] max-w-2xl space-y-2 px-3 py-2">
                       {lineComments.map((c) => (
-                        <div
+                        <CommentCard
                           key={c.id}
-                          className={cx(
-                            'flex items-start justify-between gap-2 rounded-md border px-3 py-2 text-[12px]',
-                            c.resolved ? 'border-line bg-canvas/50 opacity-65' : 'border-line-strong bg-canvas',
-                          )}
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                              <span className="font-medium text-fg">{c.authorName}</span>
-                              <span className="mono text-fg-faint">line {lineKey}</span>
-                              <span className="text-fg-faint">{relativeTime(c.createdAt)}</span>
-                              {c.resolved && (
-                                <Badge tone="ok" className="h-4 text-[9.5px]">
-                                  resolved
-                                </Badge>
-                              )}
-                            </div>
-                            <p className="mt-0.5 whitespace-pre-wrap text-fg-muted">{c.body}</p>
-                          </div>
-                          {!isViewer && onCommentUpdated && (
-                            <button
-                              type="button"
-                              onClick={() => toggleResolved(c)}
-                              title={c.resolved ? 'Reopen thread' : 'Resolve thread'}
-                              className="rounded p-1 text-fg-faint hover:bg-hover hover:text-ok"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
+                          comment={c}
+                          anchor={anchor}
+                          onToggleResolved={!isViewer && onCommentUpdated ? () => toggleResolved(c) : undefined}
+                        />
                       ))}
-
                       {isOpen && (
-                        <form onSubmit={(e) => submit(e, lineKey)} className="space-y-2 rounded-md border border-run/35 bg-canvas p-2.5">
-                          <textarea
-                            rows={2}
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            placeholder={`Comment on line ${lineKey}…`}
-                            className="field min-h-[52px] resize-y text-[12px]"
-                            autoFocus
-                          />
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <label className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
-                              <input
-                                type="checkbox"
-                                checked={sendToAgent}
-                                onChange={(e) => setSendToAgent(e.target.checked)}
-                                className="accent-[#539bf5]"
-                              />
-                              Send to @agent
-                            </label>
-                            <div className="flex items-center gap-1.5">
-                              <Button size="sm" variant="ghost" onClick={() => setComposerLine(null)}>
-                                Cancel
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                type="submit"
-                                icon={<Send className="h-3 w-3" />}
-                                busy={posting}
-                                disabled={!draft.trim()}
-                              >
-                                Post
-                              </Button>
-                            </div>
-                          </div>
-                        </form>
+                        <CommentComposer
+                          label={`Comment on ${anchor}`}
+                          onPost={(body, sendToAgent) => post(line, removed, body, sendToAgent)}
+                          onCancel={closeComposer}
+                        />
                       )}
                     </div>
                   </td>
