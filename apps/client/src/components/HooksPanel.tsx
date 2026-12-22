@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type {
   AnchoredComment,
   HandoffRecord,
@@ -10,10 +10,8 @@ import type {
 } from '@forge/protocol';
 import {
   ArrowRightLeft,
-  Check,
   ChevronRight,
   MessageSquarePlus,
-  Send,
   Shield,
   SlidersHorizontal,
   Terminal,
@@ -26,7 +24,8 @@ import {
   hookEventTone,
   relativeTime,
 } from '../lib/status.ts';
-import { Badge, Button, Dot, EmptyState, PageHeader, PathChip, Switch, cx } from './ui.tsx';
+import { CommentCard, CommentComposer } from './Comments.tsx';
+import { Badge, Button, Dot, EmptyState, PageHeader, PathChip, Switch, cx, onRovingKeyDown } from './ui.tsx';
 
 interface HooksPanelProps {
   projectId: string;
@@ -173,44 +172,37 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
     <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
       <PageHeader
         title="Live hooks & guardrails"
-        description="Real-time stream of PreToolUse, PostToolUse, Approval, Overlap, Verification, Stop, and Handoff events — plus live policy toggles enforced on every agent action."
+        description="Every tool call, approval and handoff in this room, live. Guardrail changes apply to the next agent action."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Shield className={cx('h-3.5 w-3.5', auditState && (auditState.valid ? 'text-ok' : 'text-bad'))} />}
+              busy={verifyingAudit}
               onClick={runAuditVerify}
-              disabled={verifyingAudit}
-              title={auditState ? `Head SHA-256: ${auditState.headHash}` : 'Verify tamper-evident SHA-256 hook audit chain'}
-              className={cx(
-                'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 mono text-[11.5px] font-medium transition-colors disabled:opacity-60',
-                auditState?.valid === false
-                  ? 'border-bad/40 bg-bad/10 text-bad hover:bg-bad/15'
-                  : auditState?.valid
-                    ? 'border-ok/35 bg-ok/10 text-ok hover:bg-ok/15'
-                    : 'border-line bg-surface text-fg-subtle hover:bg-raised hover:text-fg',
-              )}
+              title={auditState ? `Head SHA-256: ${auditState.headHash}` : 'Check the tamper-evident SHA-256 chain of hook events'}
             >
-              <Shield className="h-3.5 w-3.5" />
-              {verifyingAudit
-                ? 'Verifying…'
-                : auditState
-                  ? `${auditState.valid ? '✓' : '✕'} ${auditState.total} · ${auditState.algorithm} ${auditState.headHash.slice(0, 8)}`
-                  : 'Verify audit chain'}
-            </button>
+              {!auditState
+                ? 'Verify audit chain'
+                : auditState.valid
+                  ? `Chain intact, ${auditState.total} events`
+                  : 'Chain broken'}
+            </Button>
             <Button
               size="sm"
               variant={showRecipes ? 'secondary' : 'ghost'}
               icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
               onClick={() => setShowRecipes((v) => !v)}
             >
-              {showRecipes ? 'Hide recipes' : 'Hook recipes'}
+              {showRecipes ? 'Hide guardrails' : 'Show guardrails'}
             </Button>
           </div>
         }
       />
 
       {/* Filter pills */}
-      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter hook events">
+      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter hook events" onKeyDown={onRovingKeyDown}>
         {FILTERS.map((key) => {
           const active = filter === key;
           const count = counts[key] ?? 0;
@@ -220,6 +212,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
               type="button"
               role="tab"
               aria-selected={active}
+              tabIndex={active ? 0 : -1}
               onClick={() => setFilter(key)}
               className={cx(
                 'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] transition-colors',
@@ -229,7 +222,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
               )}
             >
               {key}
-              {count > 0 && <span className="mono text-[10.5px] text-fg-faint tabular-nums">{count}</span>}
+              {count > 0 && <span className="mono text-[10.5px] text-fg-subtle tabular-nums">{count}</span>}
             </button>
           );
         })}
@@ -244,7 +237,6 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
               Event timeline
               <span className="mono text-fg-faint">{timeline.length}</span>
             </h3>
-            <span className="text-[11px] text-fg-faint">Click any event to inspect JSON or comment</span>
           </header>
 
           {timeline.length === 0 ? (
@@ -292,7 +284,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
             <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
               <h3 className="flex items-center gap-2 text-[12px] font-medium text-fg-muted">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-fg-faint" />
-                Guardrail recipes
+                Guardrails
               </h3>
               {isViewer && <Badge tone="faint">read-only</Badge>}
             </header>
@@ -322,11 +314,11 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
                         disabled={isViewer || busy}
                         value={p.action}
                         onChange={(e) => updatePolicy(p.ruleKey, { action: e.target.value as HookDecision })}
-                        className="rounded border border-line-strong bg-canvas px-2 py-0.5 mono text-[11px] text-fg-muted disabled:opacity-50"
+                        className="field h-7 w-auto py-0.5 text-[12px]"
                       >
-                        <option value="deny">action: deny</option>
-                        <option value="ask">action: ask</option>
-                        <option value="allow">action: allow</option>
+                        <option value="deny">Deny</option>
+                        <option value="ask">Ask a human</option>
+                        <option value="allow">Allow</option>
                       </select>
                     </div>
                   </li>
@@ -409,9 +401,6 @@ const HookEventRow: React.FC<{
   notify,
 }) => {
   const [expanded, setExpanded] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [sendToAgent, setSendToAgent] = useState(true);
-  const [posting, setPosting] = useState(false);
 
   const decision = hookDecisionMeta(event.decision);
   const formattedJson = useMemo(() => {
@@ -423,10 +412,13 @@ const HookEventRow: React.FC<{
     }
   }, [event.payloadJson]);
 
-  const submitComment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draft.trim()) return;
-    setPosting(true);
+  const commentButtonRef = useRef<HTMLButtonElement>(null);
+  const closeComposer = () => {
+    commentButtonRef.current?.focus();
+    onToggleComposer();
+  };
+
+  const postComment = async (body: string, sendToAgent: boolean) => {
     try {
       const created = await api.createComment({
         projectId,
@@ -434,17 +426,15 @@ const HookEventRow: React.FC<{
         taskId: event.taskId,
         targetType: 'hook-event',
         targetId: event.id,
-        body: draft.trim(),
+        body,
         sendToAgent,
       });
       onCommentAdded(created);
-      setDraft('');
-      onToggleComposer();
-      notify('ok', sendToAgent ? 'Comment anchored & sent to agent.' : 'Comment anchored.');
+      closeComposer();
+      notify('ok', sendToAgent ? 'Comment sent to the agent.' : 'Comment added.');
     } catch (err) {
       notify('err', (err as Error).message);
-    } finally {
-      setPosting(false);
+      throw err;
     }
   };
 
@@ -464,8 +454,9 @@ const HookEventRow: React.FC<{
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="mt-0.5 text-fg-faint hover:text-fg"
-          aria-label="Toggle payload JSON"
+          disabled={!formattedJson}
+          className="mt-0.5 rounded-sm text-fg-subtle hover:text-fg disabled:invisible"
+          aria-label={`${expanded ? 'Hide' : 'Show'} payload`}
         >
           <ChevronRight className={cx('h-3.5 w-3.5 transition-transform', expanded && 'rotate-90')} />
         </button>
@@ -478,7 +469,7 @@ const HookEventRow: React.FC<{
               {decision.label}
             </Badge>
             {event.toolName && <span className="mono text-[11px] text-fg-muted">{event.toolName}</span>}
-            {event.agentName && <span className="text-[11.5px] text-fg-subtle">{event.agentName}</span>}
+            {event.agentName && !task && <span className="text-[11.5px] text-fg-subtle">{event.agentName}</span>}
             {event.durationMs !== null && (
               <span className="mono text-[10.5px] tabular-nums text-fg-faint">{duration(event.durationMs)}</span>
             )}
@@ -507,8 +498,10 @@ const HookEventRow: React.FC<{
             {!isViewer && (
               <button
                 type="button"
+                ref={commentButtonRef}
                 onClick={onToggleComposer}
-                className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-fg-faint hover:text-fg"
+                aria-expanded={composerOpen}
+                className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-fg-subtle hover:text-fg"
               >
                 <MessageSquarePlus className="h-3 w-3" />
                 Comment{comments.length > 0 ? ` (${comments.length})` : ''}
@@ -524,33 +517,10 @@ const HookEventRow: React.FC<{
 
           {/* Anchored comment thread */}
           {comments.length > 0 && (
-            <ul className="mt-2 space-y-1.5 border-l-2 border-line-strong pl-3">
+            <ul className="mt-2 space-y-1.5">
               {comments.map((c) => (
-                <li
-                  key={c.id}
-                  className={cx(
-                    'flex items-start justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[12px]',
-                    c.resolved ? 'border-line bg-canvas/50 opacity-65' : 'border-line-strong bg-canvas',
-                  )}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-[11px]">
-                      <span className="font-medium text-fg">{c.authorName}</span>
-                      <span className="text-fg-faint">{relativeTime(c.createdAt)}</span>
-                      {c.resolved && <Badge tone="ok" className="h-4 text-[9.5px]">resolved</Badge>}
-                    </div>
-                    <p className="mt-0.5 text-fg-muted">{c.body}</p>
-                  </div>
-                  {!isViewer && (
-                    <button
-                      type="button"
-                      onClick={() => toggleResolved(c)}
-                      title={c.resolved ? 'Reopen thread' : 'Resolve thread'}
-                      className="rounded p-1 text-fg-faint hover:bg-hover hover:text-ok"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                  )}
+                <li key={c.id}>
+                  <CommentCard comment={c} onToggleResolved={isViewer ? undefined : () => toggleResolved(c)} />
                 </li>
               ))}
             </ul>
@@ -558,35 +528,9 @@ const HookEventRow: React.FC<{
 
           {/* Inline comment composer */}
           {composerOpen && !isViewer && (
-            <form onSubmit={submitComment} className="mt-2 space-y-2 rounded-md border border-line-strong bg-canvas p-2.5">
-              <textarea
-                rows={2}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Add feedback anchored to this hook event…"
-                className="field min-h-[52px] resize-y text-[12px]"
-                autoFocus
-              />
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
-                  <input
-                    type="checkbox"
-                    checked={sendToAgent}
-                    onChange={(e) => setSendToAgent(e.target.checked)}
-                    className="accent-[#539bf5]"
-                  />
-                  Send to @agent
-                </label>
-                <div className="flex items-center gap-1.5">
-                  <Button size="sm" variant="ghost" onClick={onToggleComposer}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" variant="primary" type="submit" icon={<Send className="h-3 w-3" />} busy={posting} disabled={!draft.trim()}>
-                    Post
-                  </Button>
-                </div>
-              </div>
-            </form>
+            <div className="mt-2">
+              <CommentComposer label="Comment on this event" onPost={postComment} onCancel={closeComposer} />
+            </div>
           )}
         </div>
       </div>

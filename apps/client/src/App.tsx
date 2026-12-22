@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AgentSession,
   AnchoredComment,
+  ApprovalRequest,
   CheckStatus,
   HandoffRecord,
   HookEvent,
@@ -21,8 +22,8 @@ import {
   FileDiff,
   FolderGit2,
   FolderPlus,
-  KeyRound,
   LayoutList,
+  LogOut,
   Network,
   Plus,
   Share2,
@@ -40,7 +41,9 @@ import {
   getActiveAuth,
   isJoinRoute,
   setStoredToken,
+  type OnboardingStatus,
 } from './lib/api.ts';
+import { focusNeedsYou, useOpenApprovals } from './lib/approvals.ts';
 import { LIVE_TASK_STATUSES, missionStatusMeta } from './lib/status.ts';
 import type { NavView } from './lib/workflow.ts';
 import { TaskGraph } from './components/TaskGraph.tsx';
@@ -56,6 +59,8 @@ import { ShareRoomModal } from './components/ShareRoomModal.tsx';
 import { HandoffModal } from './components/HandoffModal.tsx';
 import { NeedsYouBanner } from './components/NeedsYouBanner.tsx';
 import { JoinView } from './components/JoinView.tsx';
+import { AuthGate } from './components/AuthGate.tsx';
+import { Onboarding } from './components/Onboarding.tsx';
 import { MissionModal, ProjectModal } from './components/Modals.tsx';
 import {
   Button,
@@ -85,6 +90,8 @@ const NAV: Array<{ id: NavView; label: string; icon: React.ReactNode }> = [
   { id: 'context', label: 'Project Context', icon: <BookOpen className="h-4 w-4" /> },
 ];
 
+const NO_APPROVALS: ApprovalRequest[] = [];
+const NO_SESSIONS: AgentSession[] = [];
 const VALID_VIEWS: ReadonlySet<string> = new Set(NAV.map((n) => n.id));
 const INSPECTOR_VIEWS: ReadonlySet<NavView> = new Set(['mission', 'graph', 'conflicts', 'hooks']);
 
@@ -95,6 +102,9 @@ export const App: React.FC = () => {
     return getActiveAuth();
   });
   const [authError, setAuthError] = useState<string | null>(null);
+  const [loginEmail, setLoginEmail] = useState('');
+  // 'loading' until the host answers; null when onboarding does not apply (guests, hosts without it).
+  const [onboarding, setOnboarding] = useState<OnboardingStatus | 'loading' | null>('loading');
   const [selfParticipant, setSelfParticipant] = useState<RoomParticipant | null>(null);
 
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
@@ -231,6 +241,37 @@ export const App: React.FC = () => {
     void refresh(activeProjectId);
     void refreshCollab(activeProjectId);
   }, [joinMode, auth.token, activeProjectId, refresh, refreshCollab]);
+
+  // Owners resume signup/onboarding wherever they left off.
+  useEffect(() => {
+    if (joinMode || !auth.token) return;
+    if (auth.isGuest) {
+      setOnboarding(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    setOnboarding('loading');
+    const load = () => {
+      api
+        .onboardingStatus()
+        .then((status) => !cancelled && setOnboarding(status))
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          // 401 is handled by refresh(); any other answer means this host has no onboarding.
+          if (err instanceof ApiError && err.status < 500) setOnboarding(null);
+          else timer = window.setTimeout(load, 1500);
+        });
+    };
+    load();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [joinMode, auth.token, auth.isGuest]);
+
+  const onboardingActive =
+    onboarding === 'loading' || (onboarding !== null && (onboarding.needsSignup || onboarding.onboarding.nextStep !== null));
 
   // WebSocket with strict `ready` handshake and `4003` stop-on-kick.
   useEffect(() => {
@@ -420,10 +461,14 @@ export const App: React.FC = () => {
       ),
     [snapshot?.sessions, activeProjectId, activeMission, missionTaskIds],
   );
-  const pendingApprovals = useMemo(
-    () => (snapshot?.approvals ?? []).filter((a) => a.status === 'pending'),
-    [snapshot?.approvals],
+  const allApprovals = snapshot?.approvals ?? NO_APPROVALS;
+  const openApprovals = useOpenApprovals(allApprovals, hookEvents, snapshot?.sessions ?? NO_SESSIONS, (a) =>
+    notify('err', `Nobody answered "${a.command ?? a.title}" in time, so the agent moved on without it.`),
   );
+  // Plans are approved from Mission Control's "Next step", so the banner stays reserved for paused agents.
+  const pausedApprovals = useMemo(() => openApprovals.filter((a) => a.kind !== 'plan'), [openApprovals]);
+  const pausedTaskIds = useMemo(() => new Set(pausedApprovals.flatMap((a) => (a.taskId ? [a.taskId] : []))), [pausedApprovals]);
+  const taskTitle = useCallback((id: string) => snapshot?.tasks.find((t) => t.id === id)?.title, [snapshot?.tasks]);
   const projectHookEvents = useMemo(
     () => hookEvents.filter((e) => !activeProjectId || !e.projectId || e.projectId === activeProjectId),
     [hookEvents, activeProjectId],
@@ -456,7 +501,7 @@ export const App: React.FC = () => {
   const selectedTask = missionTasks.find((t) => t.id === selectedTaskId) ?? null;
   const readyCount = missionTasks.filter((t) => t.status === 'review').length;
   const liveCount = missionTasks.filter((t) => LIVE_TASK_STATUSES.has(t.status)).length;
-  const hookAlertCount = projectHookEvents.filter((e) => e.decision === 'ask' || e.decision === 'deny').length;
+  const hookAlertCount = projectHookEvents.filter((e) => e.decision === 'deny').length;
   const planMode = activeMission?.status === 'planning' || activeMission?.status === 'awaiting-approval';
   const canAddTask = !isViewer && Boolean(activeMission && activeMission.status !== 'completed' && activeMission.status !== 'cancelled');
 
@@ -465,8 +510,8 @@ export const App: React.FC = () => {
     ...(openConflicts.length ? { conflicts: { value: openConflicts.length, tone: 'warn' as const } } : {}),
     ...(readyCount ? { review: { value: readyCount, tone: 'ok' as const } } : {}),
     ...(liveCount ? { fleet: { value: liveCount, tone: 'run' as const } } : {}),
-    ...(pendingApprovals.length
-      ? { hooks: { value: pendingApprovals.length, tone: 'needs' as const } }
+    ...(pausedApprovals.length
+      ? { hooks: { value: pausedApprovals.length, tone: 'needs' as const } }
       : hookAlertCount
         ? { hooks: { value: hookAlertCount, tone: 'warn' as const } }
         : {}),
@@ -516,6 +561,23 @@ export const App: React.FC = () => {
     }
   };
 
+  const openMission = (mission: Mission, count: number) => {
+    missionRef.current = mission.id;
+    setActiveMissionId(mission.id);
+    setSelectedTaskId(null);
+    setView('mission');
+    notify('ok', `Proposed ${count} task${count === 1 ? '' : 's'}. Review the plan, then approve.`);
+    void refresh();
+  };
+
+  const signOut = (notice: string | null) => {
+    clearStoredToken();
+    setSnapshot(null);
+    setSelfParticipant(null);
+    setAuthError(notice);
+    setAuth(getActiveAuth());
+  };
+
   const handleCommentAdded = useCallback((comment: AnchoredComment) => {
     setComments((prev) => (prev.some((c) => c.id === comment.id) ? prev : [...prev, comment]));
   }, []);
@@ -534,10 +596,13 @@ export const App: React.FC = () => {
 
   // Keyboard: 1–7 switch views, Esc closes the inspector.
   useEffect(() => {
-    if (joinMode) return;
+    if (joinMode || onboardingActive) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
+      // Inside the inspector's own empty message box, Esc still closes it.
+      const emptyInspectorField = t instanceof HTMLInputElement && !t.value && t.closest('[data-inspector]');
+      if (e.defaultPrevented) return;
+      if (t && !(e.key === 'Escape' && emptyInspectorField) && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
       if (showProjectModal || showMissionModal || showShareModal || handoffState || editor) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const idx = Number(e.key) - 1;
@@ -550,7 +615,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [joinMode, showProjectModal, showMissionModal, showShareModal, handoffState, editor, activeProject]);
+  }, [joinMode, onboardingActive, showProjectModal, showMissionModal, showShareModal, handoffState, editor, activeProject]);
 
   /* ---------- /join Mobile Companion Route ---------- */
 
@@ -570,9 +635,10 @@ export const App: React.FC = () => {
 
   if (!auth.token) {
     return (
-      <TokenGate
-        error={authError}
-        onSubmit={(t) => {
+      <AuthGate
+        notice={authError}
+        initialEmail={loginEmail}
+        onToken={(t) => {
           setStoredToken(t);
           setAuth(getActiveAuth());
           setAuthError(null);
@@ -580,6 +646,33 @@ export const App: React.FC = () => {
         onGoJoin={() => {
           window.history.pushState(null, '', '/join');
           setJoinMode(true);
+        }}
+      />
+    );
+  }
+
+  /* ---------- Signup & onboarding ---------- */
+
+  if (onboarding === 'loading') {
+    return <div className="flex h-full items-center justify-center text-[12.5px] text-fg-subtle">Connecting to host…</div>;
+  }
+
+  if (onboarding && onboardingActive) {
+    return (
+      <Onboarding
+        status={onboarding}
+        providers={snapshot?.providers ?? []}
+        projects={snapshot?.projects ?? []}
+        activeProject={activeProject}
+        onStatus={setOnboarding}
+        onProject={(project) => {
+          setActiveProjectId(project.id);
+          setActiveMissionId(null);
+        }}
+        onMission={openMission}
+        onAccountExists={(email) => {
+          setLoginEmail(email);
+          signOut('This host already has an account. Log in to continue.');
         }}
       />
     );
@@ -635,6 +728,7 @@ export const App: React.FC = () => {
         tasks={missionTasks}
         providers={snapshot.providers}
         openConflicts={openConflicts}
+        pausedTaskIds={pausedTaskIds}
         messages={missionMessages}
         handoffs={projectHandoffs}
         selectedTaskId={selectedTaskId}
@@ -646,6 +740,7 @@ export const App: React.FC = () => {
         onHandoffTask={(task) => setHandoffState({ task })}
         onApprove={approve}
         onNavigate={navigate}
+        onFocusNeedsYou={focusNeedsYou}
       />
     );
   } else if (view === 'graph') {
@@ -724,247 +819,263 @@ export const App: React.FC = () => {
   const overflowCount = Math.max(0, participants.length - visibleParticipants.length);
 
   return (
-    <div className="flex h-full overflow-hidden bg-canvas text-fg">
-      {/* Sidebar */}
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-surface" aria-label="Navigation">
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-5 w-5 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas" aria-hidden="true">
-              F
-            </span>
-            <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
-          </div>
-          {isViewer && <RoleBadge role="viewer" />}
-        </div>
+    <div className="flex h-full flex-col overflow-hidden bg-canvas text-fg">
+      {/* Spans the whole window and stays above modals, so a paused agent can't be missed. */}
+      <NeedsYouBanner
+        open={pausedApprovals}
+        all={allApprovals}
+        isViewer={isViewer}
+        taskTitle={taskTitle}
+        onSelectTask={selectTask}
+        notify={notify}
+      />
 
-        {/* Project */}
-        <div className="px-3 pb-3">
-          {snapshot?.projects.length ? (
-            <div className="flex items-center gap-1">
-              <label htmlFor="project-select" className="sr-only">
-                Project
-              </label>
-              <select
-                id="project-select"
-                value={activeProjectId ?? ''}
-                onChange={(e) => {
-                  setActiveProjectId(e.target.value);
-                  setActiveMissionId(null);
-                  setSelectedTaskId(null);
-                }}
-                className="field h-8 py-1 text-[12.5px]"
-              >
-                {snapshot.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              {!isViewer && (
-                <IconButton label="Open another repository" onClick={() => setShowProjectModal(true)} className="h-8 w-8 shrink-0">
-                  <FolderPlus className="h-4 w-4" />
-                </IconButton>
-              )}
+      <div className="flex min-h-0 flex-1">
+        {/* Sidebar */}
+        <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-surface" aria-label="Navigation">
+          <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-5 w-5 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas" aria-hidden="true">
+                F
+              </span>
+              <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
             </div>
-          ) : (
-            !isViewer && (
-              <Button variant="secondary" className="w-full" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => setShowProjectModal(true)}>
-                Open repository
-              </Button>
-            )
-          )}
-          {activeProject && (
-            <p className="mt-1.5 truncate px-0.5 mono text-[10.5px] text-fg-faint" title={activeProject.rootPath}>
-              {activeProject.defaultBranch} · {activeProject.rootPath}
-            </p>
-          )}
-        </div>
+            {isViewer && <RoleBadge role="viewer" />}
+          </div>
 
-        <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-line">
-          {activeProject && (
-            <>
-              <div className="flex items-center justify-between px-4 pb-1 pt-3">
-                <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Missions</span>
+          {/* Project */}
+          <div className="px-3 pb-3">
+            {snapshot?.projects.length ? (
+              <div className="flex items-center gap-1">
+                <label htmlFor="project-select" className="sr-only">
+                  Project
+                </label>
+                <select
+                  id="project-select"
+                  value={activeProjectId ?? ''}
+                  onChange={(e) => {
+                    setActiveProjectId(e.target.value);
+                    setActiveMissionId(null);
+                    setSelectedTaskId(null);
+                  }}
+                  className="field h-8 py-1 text-[12.5px]"
+                >
+                  {snapshot.projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
                 {!isViewer && (
-                  <IconButton label="New mission" className="-mr-1.5 h-6 w-6" onClick={() => setShowMissionModal(true)}>
-                    <Plus className="h-3.5 w-3.5" />
+                  <IconButton label="Open another repository" onClick={() => setShowProjectModal(true)} className="h-8 w-8 shrink-0">
+                    <FolderPlus className="h-4 w-4" />
                   </IconButton>
                 )}
               </div>
-              <ul className="px-2">
-                {projectMissions.map((m) => {
-                  const meta = missionStatusMeta(m.status);
-                  const sel = activeMission?.id === m.id;
-                  return (
-                    <li key={m.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveMissionId(m.id);
-                          setSelectedTaskId(null);
-                          if (view === 'context' || view === 'hooks') setView('mission');
-                        }}
-                        aria-current={sel ? 'true' : undefined}
-                        title={`${m.title} — ${meta.label}`}
-                        className={cx(
-                          'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                          sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
-                        )}
-                      >
-                        <Dot tone={meta.tone} live={meta.live} />
-                        <span className="truncate">{m.title}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-                {projectMissions.length === 0 && <li className="px-2 py-1.5 text-[12px] text-fg-faint">No missions yet</li>}
-              </ul>
-
-              <div className="px-4 pb-1 pt-5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Views</div>
-              <ul className="px-2 pb-3">
-                {NAV.map((item, i) => {
-                  const badge = badges[item.id];
-                  const sel = view === item.id;
-                  const disabled = !activeMission && item.id !== 'context' && item.id !== 'hooks';
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => {
-                          setFollowingId(null);
-                          setView(item.id);
-                        }}
-                        aria-current={sel ? 'page' : undefined}
-                        title={`${item.label} (${i + 1})`}
-                        className={cx(
-                          'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-[12.5px] transition-colors disabled:opacity-40',
-                          sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
-                        )}
-                      >
-                        <span className={sel ? 'text-fg' : 'text-fg-faint'}>{item.icon}</span>
-                        <span className="flex-1 text-left">{item.label}</span>
-                        {badge && <Count value={badge.value} tone={badge.tone} />}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-        </nav>
-
-        <div className="flex items-center gap-2 border-t border-line px-4 py-2.5 text-[11.5px] text-fg-faint" role="status">
-          <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
-          <span className="truncate">
-            {conn === 'live'
-              ? room?.roomCode
-                ? `Live · ${room.roomCode}`
-                : 'Connected to host'
-              : conn === 'connecting'
-                ? 'Connecting…'
-                : conn === 'kicked'
-                  ? 'Disconnected (4003)'
-                  : 'Host offline — retrying'}
-          </span>
-        </div>
-      </aside>
-
-      {/* Main */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/60 px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
+            ) : (
+              !isViewer && (
+                <Button variant="secondary" className="w-full" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => setShowProjectModal(true)}>
+                  Open repository
+                </Button>
+              )
+            )}
             {activeProject && (
-              <span className="hidden shrink-0 text-[12.5px] text-fg-faint sm:inline">{activeProject.name} /</span>
+              <p className="mt-1.5 truncate px-0.5 mono text-[10.5px] text-fg-faint" title={activeProject.rootPath}>
+                {activeProject.defaultBranch} · {activeProject.rootPath}
+              </p>
             )}
-            <h1 className="truncate text-[13.5px] font-semibold text-fg">
-              {view === 'context'
-                ? 'Project context'
-                : view === 'hooks'
-                  ? 'Hooks & guardrails'
-                  : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
-            </h1>
-            {missionMeta && view !== 'context' && view !== 'hooks' && <StatusBadge meta={missionMeta} />}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
-            {/* Header Presence Dock + Follow Mode */}
-            {visibleParticipants.length > 0 && (
-              <div className="hidden items-center gap-1 md:flex" role="group" aria-label="Room presence">
-                {visibleParticipants.map((p) => {
-                  const isFollowing = followingId === p.id;
-                  const isSelf = p.id === selfParticipant?.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => followParticipant(p)}
-                      disabled={isSelf}
-                      title={`${p.displayName} (${p.kind === 'agent' ? 'agent' : p.role})${p.activeView ? ` · ${p.activeView}` : ''}${isSelf ? ' · you' : ' · click to follow'}`}
-                      className={cx(
-                        'flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-1.5 transition-colors disabled:cursor-default',
-                        isFollowing ? 'ring-1 ring-run bg-run/15' : 'hover:bg-hover',
-                      )}
-                    >
-                      <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
-                      {isFollowing && <span className="text-[10.5px] font-medium text-run">Following</span>}
-                    </button>
-                  );
-                })}
-                {overflowCount > 0 && (
-                  <span className="rounded-full bg-raised px-1.5 py-0.5 mono text-[10px] text-fg-subtle">+{overflowCount}</span>
-                )}
-              </div>
+          <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-line">
+            {activeProject && (
+              <>
+                <div className="flex items-center justify-between px-4 pb-1 pt-3">
+                  <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Missions</span>
+                  {!isViewer && (
+                    <IconButton label="New mission" className="-mr-1.5 h-6 w-6" onClick={() => setShowMissionModal(true)}>
+                      <Plus className="h-3.5 w-3.5" />
+                    </IconButton>
+                  )}
+                </div>
+                <ul className="px-2">
+                  {projectMissions.map((m) => {
+                    const meta = missionStatusMeta(m.status);
+                    const sel = activeMission?.id === m.id;
+                    return (
+                      <li key={m.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveMissionId(m.id);
+                            setSelectedTaskId(null);
+                            if (view === 'context' || view === 'hooks') setView('mission');
+                          }}
+                          aria-current={sel ? 'true' : undefined}
+                          title={`${m.title} — ${meta.label}`}
+                          className={cx(
+                            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
+                            sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
+                          )}
+                        >
+                          <Dot tone={meta.tone} live={meta.live} />
+                          <span className="truncate">{m.title}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {projectMissions.length === 0 && <li className="px-2 py-1.5 text-[12px] text-fg-faint">No missions yet</li>}
+                </ul>
+
+                <div className="px-4 pb-1 pt-5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Views</div>
+                <ul className="px-2 pb-3">
+                  {NAV.map((item, i) => {
+                    const badge = badges[item.id];
+                    const sel = view === item.id;
+                    const disabled = !activeMission && item.id !== 'context' && item.id !== 'hooks';
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            setFollowingId(null);
+                            setView(item.id);
+                          }}
+                          aria-current={sel ? 'page' : undefined}
+                          title={`${item.label} (${i + 1})`}
+                          className={cx(
+                            'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-[12.5px] transition-colors disabled:opacity-40',
+                            sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
+                          )}
+                        >
+                          <span className={sel ? 'text-fg' : 'text-fg-faint'}>{item.icon}</span>
+                          <span className="flex-1 text-left">{item.label}</span>
+                          {badge && <Count value={badge.value} tone={badge.tone} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             )}
+          </nav>
 
-            <Button size="sm" variant="secondary" icon={<Share2 className="h-3.5 w-3.5" />} onClick={() => setShowShareModal(true)}>
-              Share room
-            </Button>
+          <div className="flex items-center gap-2 border-t border-line px-4 py-2.5 text-[11.5px] text-fg-faint" role="status">
+            <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
+            <span className="truncate">
+              {conn === 'live'
+                ? room?.roomCode
+                  ? `Live · ${room.roomCode}`
+                  : 'Connected to host'
+                : conn === 'connecting'
+                  ? 'Connecting…'
+                  : conn === 'kicked'
+                    ? 'Disconnected (4003)'
+                    : 'Host offline — retrying'}
+            </span>
+            {onboarding?.account && (
+              <IconButton
+                label={`Log out ${onboarding.account.name}`}
+                className="-my-1 -mr-2 ml-auto shrink-0"
+                onClick={() => {
+                  setLoginEmail(onboarding.account!.email);
+                  signOut(null);
+                }}
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </IconButton>
+            )}
+          </div>
+        </aside>
 
-            {activeProject && !isViewer && (
-              <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
-                New mission
+        {/* Main */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/60 px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {activeProject && (
+                <span className="hidden shrink-0 text-[12.5px] text-fg-faint sm:inline">{activeProject.name} /</span>
+              )}
+              <h1 className="truncate text-[13.5px] font-semibold text-fg">
+                {view === 'context'
+                  ? 'Project context'
+                  : view === 'hooks'
+                    ? 'Hooks & guardrails'
+                    : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
+              </h1>
+              {missionMeta && view !== 'context' && view !== 'hooks' && <StatusBadge meta={missionMeta} />}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2.5">
+              {/* Header Presence Dock + Follow Mode */}
+              {visibleParticipants.length > 0 && (
+                <div className="hidden items-center gap-1 md:flex" role="group" aria-label="Room presence">
+                  {visibleParticipants.map((p) => {
+                    const isFollowing = followingId === p.id;
+                    const isSelf = p.id === selfParticipant?.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => followParticipant(p)}
+                        disabled={isSelf}
+                        title={`${p.displayName} (${p.kind === 'agent' ? 'agent' : p.role})${p.activeView ? ` · ${p.activeView}` : ''}${isSelf ? ' · you' : ' · click to follow'}`}
+                        className={cx(
+                          'flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-1.5 transition-colors disabled:cursor-default',
+                          isFollowing ? 'ring-1 ring-run bg-run/15' : 'hover:bg-hover',
+                        )}
+                      >
+                        <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
+                        {isFollowing && <span className="text-[10.5px] font-medium text-run">Following</span>}
+                      </button>
+                    );
+                  })}
+                  {overflowCount > 0 && (
+                    <span className="rounded-full bg-raised px-1.5 py-0.5 mono text-[10px] text-fg-subtle">+{overflowCount}</span>
+                  )}
+                </div>
+              )}
+
+              <Button size="sm" variant="secondary" icon={<Share2 className="h-3.5 w-3.5" />} onClick={() => setShowShareModal(true)}>
+                Share room
               </Button>
+
+              {activeProject && !isViewer && (
+                <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
+                  New mission
+                </Button>
+              )}
+            </div>
+          </header>
+
+          <main className="flex min-h-0 flex-1 overflow-hidden">
+            <div className={cx('min-w-0 flex-1 p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto')}>{body}</div>
+            {showInspector && selectedTask && (
+              <TaskInspector
+                key={selectedTask.id}
+                task={selectedTask}
+                mission={activeMission}
+                allTasks={missionTasks}
+                providers={snapshot?.providers ?? []}
+                sessions={missionSessions}
+                participants={participants}
+                messages={missionMessages}
+                liveChecks={liveVerification[selectedTask.id] ?? []}
+                isViewer={isViewer}
+                report={
+                  snapshot?.verifications.find((v) => v.id === selectedTask.latestVerificationId) ??
+                  snapshot?.verifications.find((v) => v.taskId === selectedTask.id) ??
+                  null
+                }
+                onClose={() => setSelectedTaskId(null)}
+                onEdit={(task) => setEditor({ mode: 'edit', task })}
+                onHandoff={(task) => setHandoffState({ task })}
+                onNavigate={navigate}
+                onSelectTask={setSelectedTaskId}
+                notify={notify}
+              />
             )}
-          </div>
-        </header>
-
-        {/* Pinned Needs You Hook Approval Rail */}
-        <NeedsYouBanner
-          approvals={pendingApprovals}
-          isViewer={isViewer}
-          onSelectTask={selectTask}
-          notify={notify}
-        />
-
-        <main className="flex min-h-0 flex-1 overflow-hidden">
-          <div className={cx('min-w-0 flex-1 p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto')}>{body}</div>
-          {showInspector && selectedTask && (
-            <TaskInspector
-              key={selectedTask.id}
-              task={selectedTask}
-              mission={activeMission}
-              allTasks={missionTasks}
-              providers={snapshot?.providers ?? []}
-              sessions={missionSessions}
-              participants={participants}
-              messages={missionMessages}
-              liveChecks={liveVerification[selectedTask.id] ?? []}
-              isViewer={isViewer}
-              report={
-                snapshot?.verifications.find((v) => v.id === selectedTask.latestVerificationId) ??
-                snapshot?.verifications.find((v) => v.taskId === selectedTask.id) ??
-                null
-              }
-              onClose={() => setSelectedTaskId(null)}
-              onEdit={(task) => setEditor({ mode: 'edit', task })}
-              onHandoff={(task) => setHandoffState({ task })}
-              onNavigate={navigate}
-              onSelectTask={setSelectedTaskId}
-              notify={notify}
-            />
-          )}
-        </main>
+          </main>
+        </div>
       </div>
 
       {showProjectModal && (
@@ -989,12 +1100,7 @@ export const App: React.FC = () => {
           onError={(m) => notify('err', m)}
           onCreated={(mission, count) => {
             setShowMissionModal(false);
-            missionRef.current = mission.id;
-            setActiveMissionId(mission.id);
-            setSelectedTaskId(null);
-            setView('mission');
-            notify('ok', `Proposed ${count} task${count === 1 ? '' : 's'}. Review the plan, then approve.`);
-            void refresh();
+            openMission(mission, count);
           }}
         />
       )}
@@ -1020,6 +1126,7 @@ export const App: React.FC = () => {
           session={handoffState.session}
           participants={participants}
           sessions={missionSessions}
+          selfId={selfParticipant?.id ?? null}
           onClose={() => setHandoffState(null)}
           onCreated={() => {
             setHandoffState(null);
@@ -1076,58 +1183,6 @@ export const App: React.FC = () => {
 };
 
 /* ---------------------------------------------------------------- */
-
-const TokenGate: React.FC<{
-  error: string | null;
-  onSubmit: (token: string) => void;
-  onGoJoin: () => void;
-}> = ({ error, onSubmit, onGoJoin }) => {
-  const [draft, setDraft] = useState('');
-  return (
-    <div className="flex h-full items-center justify-center p-6">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (draft.trim()) onSubmit(draft.trim());
-        }}
-        className="w-full max-w-sm"
-      >
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-6 w-6 items-center justify-center rounded bg-fg mono text-[12px] font-bold text-canvas">F</span>
-          <span className="text-[14px] font-semibold tracking-[0.02em]">FORGE</span>
-        </div>
-        <h1 className="mt-6 text-[17px] font-semibold text-fg">Connect to your local host</h1>
-        <p className="mt-1.5 text-[12.5px] leading-relaxed text-fg-subtle">
-          Open the link printed by <span className="mono text-fg-muted">npm run dev</span> or <span className="mono text-fg-muted">npm start</span> to
-          sign in automatically, or paste the token from that link below.
-        </p>
-        {error && <p className="mt-4 rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[12.5px] text-bad">{error}</p>}
-        <label htmlFor="token" className="mt-5 mb-1.5 block text-[12px] font-medium text-fg-muted">
-          Host token
-        </label>
-        <div className="relative">
-          <KeyRound className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-faint" />
-          <input
-            id="token"
-            type="password"
-            autoComplete="off"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Paste token"
-            className="field pl-8 mono text-[12px]"
-            autoFocus
-          />
-        </div>
-        <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!draft.trim()}>
-          Connect as host
-        </Button>
-        <Button type="button" variant="ghost" className="mt-2 w-full text-fg-subtle" onClick={onGoJoin}>
-          Join a teammate&apos;s room with a code
-        </Button>
-      </form>
-    </div>
-  );
-};
 
 const Welcome: React.FC<{ isViewer: boolean; onOpen: () => void }> = ({ isViewer, onOpen }) => {
   const steps = [

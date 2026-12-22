@@ -55,7 +55,9 @@ Create a disposable local Git repository with real tests:
 npm run demo:sandbox
 ```
 
-Then click **Open Local Project** in FORGE, paste the printed `.demo-sandbox/forge-demo-app` path, create a mission, approve the plan, inspect the live agent output, review the verification report & diff, and explicitly merge.
+Then create your account in FORGE, paste the printed `.demo-sandbox/forge-demo-app` path when it asks for a project, create a mission, approve the plan, inspect the live agent output, review the verification report & diff, and explicitly merge.
+
+For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 
 ## Development & Verification Commands
 

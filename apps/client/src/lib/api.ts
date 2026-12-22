@@ -196,7 +196,53 @@ export interface CloudBrainStatusResponse {
   lastError?: string;
 }
 
+/* ---- Signup & onboarding (contract: docs/ONBOARDING.md) ---- */
+
+export type OnboardingStep = 'account' | 'preferences' | 'connect-project' | 'first-mission';
+export type OnboardingRole = 'solo-builder' | 'team-lead' | 'reviewer' | 'evaluator';
+
+export interface OnboardingAccount {
+  id: string;
+  name: string;
+  email: string;
+  createdAt: number;
+}
+
+export interface OnboardingPreferences {
+  role: OnboardingRole | null;
+  providers: string[];
+}
+
+export interface OnboardingState {
+  completedSteps: OnboardingStep[];
+  skippedSteps: OnboardingStep[];
+  preferences: OnboardingPreferences;
+  completedAt: number | null;
+  nextStep: OnboardingStep | null;
+}
+
+export interface OnboardingStatus {
+  needsSignup: boolean;
+  account: OnboardingAccount | null;
+  onboarding: OnboardingState;
+}
+
+export interface SignupRequest {
+  name: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+}
+
 export const api = {
+  // Signup & onboarding
+  onboardingStatus: () => req<OnboardingStatus>('GET', '/api/onboarding/status'),
+  signup: (body: SignupRequest) => req<OnboardingStatus>('POST', '/api/onboarding/signup', body),
+  login: (body: { email: string; password: string }) =>
+    req<{ token: string; account: OnboardingAccount; onboarding: OnboardingState }>('POST', '/api/onboarding/login', body, { skipAuth: true }),
+  updateOnboarding: (body: { completeStep?: OnboardingStep; skipStep?: OnboardingStep; preferences?: Partial<OnboardingPreferences> }) =>
+    req<OnboardingStatus>('PATCH', '/api/onboarding', body),
+
   // Core workspace
   snapshot: (projectId?: string | null) =>
     req<WorkspaceSnapshot>('GET', `/api/snapshot${queryString({ projectId })}`),
