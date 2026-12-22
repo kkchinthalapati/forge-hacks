@@ -32,6 +32,8 @@ interface OnboardingProps {
   onMission: (mission: Mission, taskCount: number) => void;
   /** An account already exists (409): send the user to login instead. */
   onAccountExists: (email: string) => void;
+  /** Optional bypass so owner-token users can jump straight into Mission Control without creating a password. */
+  onSkip?: () => void;
 }
 
 export const Onboarding: React.FC<OnboardingProps> = (props) => {
@@ -78,7 +80,13 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
         </p>
 
         <div className="mt-7">
-          {step === 'account' && <SignupStep onStatus={onStatus} onAccountExists={props.onAccountExists} />}
+          {step === 'account' && (
+            <SignupStep
+              onStatus={onStatus}
+              onAccountExists={props.onAccountExists}
+              onSkip={props.onSkip}
+            />
+          )}
           {step === 'preferences' && <PreferencesStep status={status} providers={props.providers} update={update} />}
           {step === 'connect-project' && <ProjectStep projects={props.projects} onProject={props.onProject} update={update} />}
           {step === 'first-mission' && (
@@ -158,7 +166,7 @@ const StepForm: React.FC<{
 
 /* ---------------------------------------------------------------- */
 
-const SignupStep: React.FC<Pick<OnboardingProps, 'onStatus' | 'onAccountExists'>> = ({ onStatus, onAccountExists }) => {
+const SignupStep: React.FC<Pick<OnboardingProps, 'onStatus' | 'onAccountExists' | 'onSkip'>> = ({ onStatus, onAccountExists, onSkip }) => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -174,6 +182,7 @@ const SignupStep: React.FC<Pick<OnboardingProps, 'onStatus' | 'onAccountExists'>
       body="It lives on this machine only. Next time you can log in with your email instead of the token link."
       submitLabel="Create account"
       canSubmit={Boolean(name.trim() && email.trim()) && !tooShort && !mismatch}
+      onSkip={onSkip ? async () => { onSkip(); } : undefined}
       onSubmit={async () => {
         try {
           onStatus(await api.signup({ name: name.trim(), email: email.trim(), password, confirmPassword }));

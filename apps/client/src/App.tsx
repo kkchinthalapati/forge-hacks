@@ -109,6 +109,13 @@ export const App: React.FC = () => {
   const [loginEmail, setLoginEmail] = useState('');
   // 'loading' until the host answers; null when onboarding does not apply (guests, hosts without it).
   const [onboarding, setOnboarding] = useState<OnboardingStatus | 'loading' | null>('loading');
+  const [onboardingSkipped, setOnboardingSkipped] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('forge.onboarding.skipped') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [selfParticipant, setSelfParticipant] = useState<RoomParticipant | null>(null);
 
   const [snapshot, setSnapshot] = useState<WorkspaceSnapshot | null>(null);
@@ -280,8 +287,27 @@ export const App: React.FC = () => {
     };
   }, [joinMode, auth.token, auth.isGuest]);
 
+  const skipOnboarding = useCallback(() => {
+    try {
+      window.localStorage.setItem('forge.onboarding.skipped', '1');
+    } catch {
+      /* ignore storage errors */
+    }
+    setOnboardingSkipped(true);
+  }, []);
+
+  const resumeOnboarding = useCallback(() => {
+    try {
+      window.localStorage.removeItem('forge.onboarding.skipped');
+    } catch {
+      /* ignore storage errors */
+    }
+    setOnboardingSkipped(false);
+  }, []);
+
   const onboardingActive =
-    onboarding === 'loading' || (onboarding !== null && (onboarding.needsSignup || onboarding.onboarding.nextStep !== null));
+    !onboardingSkipped &&
+    (onboarding === 'loading' || (onboarding !== null && (onboarding.needsSignup || onboarding.onboarding.nextStep !== null)));
 
   // WebSocket with strict `ready` handshake and `4003` stop-on-kick.
   useEffect(() => {
@@ -756,6 +782,7 @@ export const App: React.FC = () => {
           setLoginEmail(email);
           signOut('This host already has an account. Log in to continue.');
         }}
+        onSkip={skipOnboarding}
       />
     );
   }
@@ -1084,7 +1111,7 @@ export const App: React.FC = () => {
                     ? 'Disconnected (4003)'
                     : 'Host offline — retrying'}
             </span>
-            {onboarding?.account && (
+            {onboarding?.account ? (
               <IconButton
                 label={`Log out ${onboarding.account.name}`}
                 className="-my-1 -mr-2 ml-auto shrink-0"
@@ -1095,6 +1122,18 @@ export const App: React.FC = () => {
               >
                 <LogOut className="h-3.5 w-3.5" />
               </IconButton>
+            ) : (
+              onboarding?.needsSignup &&
+              onboardingSkipped &&
+              !isViewer && (
+                <button
+                  type="button"
+                  onClick={resumeOnboarding}
+                  className="ml-auto shrink-0 text-[11px] font-medium text-fg-subtle underline decoration-line-strong underline-offset-2 hover:text-fg"
+                >
+                  Account
+                </button>
+              )
             )}
           </div>
         </aside>

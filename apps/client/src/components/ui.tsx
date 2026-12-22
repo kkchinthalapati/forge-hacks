@@ -193,7 +193,7 @@ export const ParticipantAvatar: React.FC<{
         <span
           aria-hidden="true"
           className={cx(
-            'absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-surface',
+            'absolute -bottom-0.5 -right-0.5 h-2 w-2 translate-x-[2px] translate-y-[2px] rounded-full ring-[1.5px] ring-surface',
             toneClass[dotTone].dot,
             isLive && 'animate-pulse-soft',
           )}
