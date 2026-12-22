@@ -131,6 +131,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef(true);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const listboxId = useId();
@@ -138,13 +139,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   useLayoutEffect(() => {
     if (!open) return;
+    restoreFocusRef.current = true;
     const prev = document.activeElement as HTMLElement | null;
     setQuery('');
     setActiveIndex(0);
     // Focus synchronously on open so immediate typing never drops keystrokes.
     inputRef.current?.focus();
     return () => {
-      prev?.focus?.();
+      // Skip restoring focus to the palette trigger after running a command so an
+      // in-flight Enter keyup cannot immediately re-click the trigger and reopen it.
+      if (restoreFocusRef.current) {
+        prev?.focus?.();
+      }
     };
   }, [open]);
 
@@ -414,8 +420,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const executeItem = (item: CommandItem | undefined) => {
     if (!item || item.disabled) return;
-    onCloseRef.current();
+    restoreFocusRef.current = false;
+    setQuery('');
     item.run();
+    onCloseRef.current();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -427,6 +435,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       moveSelection(-1);
     } else if (e.key === 'Enter') {
       e.preventDefault();
+      e.stopPropagation();
       executeItem(filtered[activeIndex]);
     } else if (e.key === 'Escape') {
       e.preventDefault();
