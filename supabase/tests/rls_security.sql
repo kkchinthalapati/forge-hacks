@@ -224,7 +224,43 @@ begin
     raise exception 'SECURITY FAIL: plaintext body allowed with is_e2ee=true';
   end if;
 
-  raise notice 'PASS: Append-only chain & E2EE envelope constraints verified.';
+  -- (f) E2EE prefix check on handoffs MUST reject plaintext when is_e2ee=true
+  v_failed := false;
+  begin
+    insert into public.handoffs (
+      room_id, from_name, from_kind, to_name, to_kind, summary, is_e2ee
+    ) values (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Builder', 'agent', 'Host', 'human', 'plaintext leak', true
+    );
+  exception when check_violation then
+    v_failed := true;
+  end;
+  if not v_failed then
+    raise exception 'SECURITY FAIL: plaintext handoff summary allowed with is_e2ee=true';
+  end if;
+
+  -- (g) host_devices MUST enforce 64-char lowercase SHA-256 hex digest on device_key_hash
+  v_failed := false;
+  begin
+    insert into public.host_devices (
+      room_id, owner_user_id, device_name, device_key_hash
+    ) values (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '11111111-1111-4111-8111-111111111111', 'Bad Key Device', 'not-a-sha256-hash'
+    );
+  exception when check_violation then
+    v_failed := true;
+  end;
+  if not v_failed then
+    raise exception 'SECURITY FAIL: malformed device_key_hash accepted in host_devices';
+  end if;
+
+  -- (h) host_devices revocation & heartbeat columns used by `forge-sync` must exist and work
+  update public.host_devices
+  set last_heartbeat_at = now(), revoked_at = now()
+  where room_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    and device_key_hash = repeat('d', 64);
+
+  raise notice 'PASS: Append-only chain, E2EE envelope, and host_devices constraints verified.';
 end
 $$;
 

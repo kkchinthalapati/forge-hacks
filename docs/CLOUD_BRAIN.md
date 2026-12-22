@@ -14,6 +14,7 @@ flowchart LR
   end
 
   subgraph Cloud["Supabase Cloud Brain (Zero Code Retention)"]
+    EdgeSync["Edge: `forge-sync` (`x-forge-device-key` SHA-256)"]
     RLS["Postgres 17 + Default-Deny RLS (`private.is_room_member`)"]
     Audit["`hook_events` Append-Only Hash Chain"]
     RT["Realtime Private Channels (`room:<uuid>`)"]
@@ -31,9 +32,10 @@ flowchart LR
     GH["GitHub / Slack `@forge <prompt>`"]
   end
 
-  Agents --> Hooks --> Redact -->|"Outbound TLS only (zero inbound ports)"| RLS
+  Agents --> Hooks --> Redact -->|"Outbound TLS + `x-forge-device-key`"| EdgeSync
   Redact --> Audit
-  E2EE -->|"Ciphertext only"| RLS
+  E2EE -->|"Ciphertext only"| EdgeSync
+  EdgeSync -->|"Allow-listed writes + heartbeat"| RLS
   RLS <--> RT
   RT <-->|"JWT + Private channel policy"| UI
   UI -->|"Short-lived code"| EdgeInv
@@ -52,6 +54,15 @@ flowchart LR
 | **3. Cloud User/Guest Session JWT** | Collaborator browser memory | RLS-scoped `host` / `editor` / `viewer` room access | Local owner endpoints, other rooms |
 | **4. Server / Webhook Secrets** (`SUPABASE_SERVICE_ROLE_KEY`, `FORGE_WEBHOOK_SECRET`, hashed `device_key_hash`) | Supabase Edge env / SHA-256 hash in DB | Edge atomic invite redeem, HMAC webhook verification | Any client bundle, repo, or REST response |
 
+## Edge Functions
+
+| Function | `verify_jwt` | Auth Mechanism | Purpose |
+|---|---|---|---|
+| `forge-sync` | `false` | Per-laptop `x-forge-device-key` (SHA-256 hash lookup in `public.host_devices`, `revoked_at IS NULL`) | Offline-first batch sync (`<= 512 KiB`, `<= 100` items), strict column allow-list, secondary secret check, `enc:v1:` & canonical SHA-256 verification, fail-closed approvals |
+| `invite-exchange` | `true` | Supabase user/anonymous JWT | Atomic CAS redemption of SHA-256 hashed invite codes into `public.room_members` |
+| `audit-verify` | `true` | Supabase user JWT (RLS-scoped) | Independently recomputes the room's `hook_events` SHA-256 hash chain |
+| `webhook-trigger` | `false` | Constant-time HMAC-SHA256 (`FORGE_WEBHOOK_SECRET`) | Accepts GitHub/Slack/generic `@forge <prompt>` commands and appends `WebhookTrigger` events |
+
 ## Zero-Code-Retention & Fail-Closed Guarantees
 
 1. **No source code columns:** `supabase/migrations/20261222000001_cloud_brain_schema.sql` enforces `zero_code_retention = true` on `rooms` and stores only bounded coordination metadata (`summary <= 2000`, `command <= 1024`, `path_glob <= 512`). There are no `diff`, `patch`, `stdout`, or `file_content` columns.
@@ -67,7 +78,7 @@ flowchart LR
 
 ## Tamper-Evident Audit Chain Specification
 
-Both the local host (`apps/host/src/cloud/auditChain.ts`) and the Supabase Edge Functions (`audit-verify`, `webhook-trigger`) compute the exact same lowercase hex SHA-256 hash chain:
+Both the local host (`apps/host/src/cloud/auditChain.ts`) and the Supabase Edge Functions (`forge-sync`, `audit-verify`, `webhook-trigger`) compute the exact same lowercase hex SHA-256 hash chain:
 
 - **Genesis `prevHash`:** `'0'.repeat(64)` (64 zero hex characters)
 - **Canonical JSON input** (compact `JSON.stringify`, **no whitespace**, fixed key order):
@@ -118,8 +129,9 @@ npx supabase secrets set \
   FORGE_ALLOWED_ORIGINS="https://your-app.example.com" \
   FORGE_WEBHOOK_SECRET="$(openssl rand -hex 32)"
 
-# 4. Deploy all 3 Edge Functions
-npx supabase functions deploy invite-exchange \
+# 4. Deploy all 4 Edge Functions
+npx supabase functions deploy forge-sync --no-verify-jwt \
+  && npx supabase functions deploy invite-exchange \
   && npx supabase functions deploy audit-verify \
   && npx supabase functions deploy webhook-trigger --no-verify-jwt
 
