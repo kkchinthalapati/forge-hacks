@@ -11,6 +11,7 @@ import { SessionManager } from './runtime/sessionManager.ts';
 import { ensureForgeShims } from './runtime/shims.ts';
 import { createServer } from './server.ts';
 import { VerificationEngine } from './verification/verificationEngine.ts';
+import { OnboardingStore } from './verification/onboarding.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.FORGE_PORT ?? 4317);
@@ -63,6 +64,7 @@ async function main() {
   const roomManager = new RoomManager({ db, port, lanEnabled });
 
   await orchestration.refreshProviders();
+  const onboarding = new OnboardingStore(path.join(dataDir, 'onboarding.json'));
   const server = await createServer({
     orchestration,
     ownerToken,
@@ -71,6 +73,7 @@ async function main() {
     lanEnabled,
     port,
     roomManager,
+    onboarding,
   });
   const bindHost = lanEnabled ? '0.0.0.0' : '127.0.0.1';
   await server.listen({ host: bindHost, port });

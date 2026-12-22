@@ -40,6 +40,7 @@ import {
 import { ForgeError, OrchestrationService } from './orchestration/orchestrationService.ts';
 import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
+import { OnboardingError, type OnboardingStore } from './verification/onboarding.ts';
 
 const CSP = [
   "default-src 'self'",
@@ -102,6 +103,8 @@ export interface ServerOptions {
   port?: number;
   roomManager?: RoomManager;
   hookEngine?: HookEnginePort;
+  /** Signup/onboarding store (Dev 4). Optional so existing tests/callers keep working. */
+  onboarding?: OnboardingStore;
 }
 
 export async function createServer(opts: ServerOptions): Promise<FastifyInstance> {
@@ -342,7 +345,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   app.setErrorHandler((err: unknown, _req, reply) => {
-    if (err instanceof ForgeError || err instanceof GitError || err instanceof PathError) {
+    if (err instanceof ForgeError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError) {
       return reply.code(err.statusCode).send({ error: err.message });
     }
     const message = err instanceof Error ? err.message : 'Internal server error';
@@ -445,6 +448,40 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
 
   // Health endpoint (public, no sensitive data)
   app.get('/api/health', async () => ({ status: 'ok', service: 'forge-hacks' }));
+
+  // ---- Signup & onboarding (Dev 4) ----
+  // Status/signup/update require the owner token strictly (never editor/viewer);
+  // login exchanges email+password for the owner token and is loopback-only when LAN is enabled,
+  // origin-checked, and rate-limited.
+  const isLoopbackIp = (ip: string | undefined): boolean => {
+    if (!ip) return false;
+    return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+  };
+  const onboarding = opts.onboarding;
+  if (onboarding) {
+    app.get('/api/onboarding/status', { preHandler: requireHost }, async () => onboarding.status());
+
+    app.post('/api/onboarding/signup', { preHandler: requireHost }, async (req, reply) => {
+      const status = onboarding.signup((req.body as Record<string, unknown> | undefined) ?? {});
+      return reply.code(201).send(status);
+    });
+
+    app.post('/api/onboarding/login', async (req, reply) => {
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) {
+        return reply.code(403).send({ error: 'Cross-origin request denied' });
+      }
+      if (lanEnabled && !isLoopbackIp(req.ip)) {
+        return reply.code(403).send({ error: 'Owner login is restricted to loopback when LAN mode is enabled' });
+      }
+      const body = (req.body as { email?: unknown; password?: unknown } | undefined) ?? {};
+      const account = onboarding.login(body.email, body.password, req.ip);
+      return { token: ownerToken, account, onboarding: onboarding.status().onboarding };
+    });
+
+    app.patch('/api/onboarding', { preHandler: requireHost }, async (req) => {
+      return onboarding.update((req.body as Record<string, unknown> | undefined) ?? {});
+    });
+  }
 
   // WebSocket hub — accepts owner token, fp_ participant token, OR valid fj_ join token
   // via `?token=...&name=...` query string OR first `{ type: 'auth', token, displayName? }` frame.
