@@ -52,7 +52,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ approvals, isVie
       )}
     >
       <div className={cx('flex flex-col gap-2', compact ? 'p-3' : 'px-5 py-2.5')}>
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="inline-flex h-2 w-2 rounded-full bg-needs animate-needs-ring" aria-hidden="true" />
             <ShieldAlert className="h-3.5 w-3.5 text-needs" />
@@ -153,6 +153,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ approvals, isVie
                   <div className="flex items-center gap-2 border-t border-line pt-2">
                     <input
                       type="text"
+                      aria-label={`Approval note for ${a.title}`}
                       value={notes[a.id] ?? ''}
                       onChange={(e) => setNotes((prev) => ({ ...prev, [a.id]: e.target.value }))}
                       placeholder="Optional note explaining approval or denial (sent back to the agent)…"

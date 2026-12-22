@@ -23,8 +23,10 @@ import {
   FolderPlus,
   KeyRound,
   LayoutList,
+  Menu,
   Network,
   Plus,
+  Search,
   Share2,
   Shield,
   ShieldAlert,
@@ -40,6 +42,7 @@ import {
   getActiveAuth,
   isJoinRoute,
   setStoredToken,
+  type AuditVerifyResponse,
 } from './lib/api.ts';
 import { LIVE_TASK_STATUSES, missionStatusMeta } from './lib/status.ts';
 import type { NavView } from './lib/workflow.ts';
@@ -54,6 +57,7 @@ import { HooksPanel } from './components/HooksPanel.tsx';
 import { TaskEditor } from './components/TaskEditor.tsx';
 import { ShareRoomModal } from './components/ShareRoomModal.tsx';
 import { HandoffModal } from './components/HandoffModal.tsx';
+import { CommandPalette } from './components/CommandPalette.tsx';
 import { NeedsYouBanner } from './components/NeedsYouBanner.tsx';
 import { JoinView } from './components/JoinView.tsx';
 import { MissionModal, ProjectModal } from './components/Modals.tsx';
@@ -121,9 +125,14 @@ export const App: React.FC = () => {
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [showMissionModal, setShowMissionModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [handoffState, setHandoffState] = useState<HandoffState>(null);
   const [editor, setEditor] = useState<EditorState>(null);
   const [approving, setApproving] = useState(false);
+  const [auditState, setAuditState] = useState<AuditVerifyResponse | null>(null);
+  const [verifyingAudit, setVerifyingAudit] = useState(false);
+  const [probingGate, setProbingGate] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const projectRef = useRef<string | null>(null);
@@ -217,11 +226,12 @@ export const App: React.FC = () => {
     }, 120);
   }, [refresh]);
 
-  // Prune liveOutputs & liveVerification when switching projects so buffers never leak.
+  // Prune liveOutputs, liveVerification, and auditState when switching projects so data never leaks.
   useEffect(() => {
     if (prevProjectRef.current && prevProjectRef.current !== activeProjectId) {
       setLiveOutputs({});
       setLiveVerification({});
+      setAuditState(null);
     }
     prevProjectRef.current = activeProjectId;
   }, [activeProjectId]);
@@ -532,25 +542,101 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  // Keyboard: 1–7 switch views, Esc closes the inspector.
+  const verifyAudit = useCallback(
+    async (pid?: string | null) => {
+      const targetId = pid ?? projectRef.current;
+      if (!targetId) return;
+      setVerifyingAudit(true);
+      try {
+        const res = await api.verifyAuditChain(targetId);
+        setAuditState(res);
+        notify(
+          res.valid ? 'ok' : 'err',
+          res.valid
+            ? `Audit chain verified (${res.total} event${res.total === 1 ? '' : 's'}, SHA-256 ${res.headHash.slice(0, 10)}…).`
+            : `Audit chain invalid${res.reason ? `: ${res.reason}` : '.'}`,
+        );
+      } catch (err) {
+        notify('err', (err as Error).message);
+      } finally {
+        setVerifyingAudit(false);
+      }
+    },
+    [notify],
+  );
+
+  const triggerApprovalProbe = useCallback(async () => {
+    if (isViewer || !projectRef.current) return;
+    setProbingGate(true);
+    try {
+      const res = await api.postHookEvent('PreToolUse', {
+        eventType: 'PreToolUse',
+        projectId: projectRef.current,
+        toolName: 'Bash',
+        command: 'npm install @forge/demo-probe',
+        summary: 'Live approval gate check from Mission Control',
+        waitForApprovalMs: 0,
+      });
+      if (res.event) {
+        setHookEvents((prev) => [res.event, ...prev.filter((e) => e.id !== res.event.id)].slice(0, 200));
+      }
+      scheduleRefresh();
+      if (res.decision === 'ask') {
+        notify('ok', 'Approval gate fired — check Needs You banner across connected screens.');
+      } else if (res.decision === 'deny') {
+        notify('err', `Probe blocked by policy (${res.reason}).`);
+      } else {
+        notify('ok', 'Probe logged as allow. Enable "Require approval for shell commands" (action: ask) to pause in Needs You.');
+      }
+    } catch (err) {
+      notify('err', (err as Error).message);
+    } finally {
+      setProbingGate(false);
+    }
+  }, [isViewer, notify, scheduleRefresh]);
+
+  const togglePolicyByKey = useCallback(
+    async (ruleKey: string, nextEnabled: boolean) => {
+      if (isViewer || !projectRef.current) return;
+      try {
+        const updated = await api.updateHookPolicy(ruleKey, { enabled: nextEnabled, projectId: projectRef.current });
+        handlePolicyUpdated(updated);
+        notify('ok', `${updated.enabled ? 'Enabled' : 'Disabled'} guardrail "${updated.name}".`);
+      } catch (err) {
+        notify('err', (err as Error).message);
+      }
+    },
+    [isViewer, handlePolicyUpdated, notify],
+  );
+
+  // Keyboard: Cmd/Ctrl+K opens command palette; 1–7 switch views; Esc closes mobile drawer or inspector.
   useEffect(() => {
-    if (joinMode) return;
+    if (joinMode || !auth.token) return;
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowPalette((open) => !open);
+        return;
+      }
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-      if (showProjectModal || showMissionModal || showShareModal || handoffState || editor) return;
+      if (showPalette || showProjectModal || showMissionModal || showShareModal || handoffState || editor) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < NAV.length && activeProject) {
         setFollowingId(null);
         setView(NAV[idx]!.id);
       } else if (e.key === 'Escape') {
-        setSelectedTaskId(null);
+        if (mobileNavOpen) {
+          setMobileNavOpen(false);
+        } else {
+          setSelectedTaskId(null);
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [joinMode, showProjectModal, showMissionModal, showShareModal, handoffState, editor, activeProject]);
+  }, [joinMode, auth.token, showPalette, showProjectModal, showMissionModal, showShareModal, handoffState, editor, mobileNavOpen, activeProject]);
 
   /* ---------- /join Mobile Companion Route ---------- */
 
@@ -604,6 +690,11 @@ export const App: React.FC = () => {
         comments={projectComments}
         tasks={missionTasks}
         isViewer={isViewer}
+        auditState={auditState}
+        verifyingAudit={verifyingAudit}
+        probingGate={probingGate}
+        onVerifyAudit={() => void verifyAudit(activeProject.id)}
+        onTestApprovalGate={triggerApprovalProbe}
         onSelectTask={selectTask}
         onCommentAdded={handleCommentAdded}
         onCommentUpdated={handleCommentUpdated}
@@ -720,13 +811,30 @@ export const App: React.FC = () => {
   const fullHeight = view === 'review' || view === 'fleet';
   const showInspector = Boolean(selectedTask && INSPECTOR_VIEWS.has(view) && activeMission);
   const missionMeta = activeMission ? missionStatusMeta(activeMission.status) : null;
-  const visibleParticipants = participants.slice(0, 6);
+  const visibleParticipants = participants.slice(0, 5);
   const overflowCount = Math.max(0, participants.length - visibleParticipants.length);
+  const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
+  const kbdHint = isMac ? '⌘K' : 'Ctrl K';
 
   return (
-    <div className="flex h-full overflow-hidden bg-canvas text-fg">
+    <div className="relative flex h-full overflow-hidden bg-canvas text-fg">
+      {/* Mobile sidebar backdrop */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className="flex w-[232px] shrink-0 flex-col border-r border-line bg-surface" aria-label="Navigation">
+      <aside
+        className={cx(
+          'fixed inset-y-0 left-0 z-40 flex w-[232px] shrink-0 flex-col border-r border-line bg-surface transition-transform duration-150 md:static md:translate-x-0',
+          mobileNavOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full',
+        )}
+        aria-label="Navigation"
+      >
         <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
           <div className="flex items-center gap-2.5">
             <span className="flex h-5 w-5 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas" aria-hidden="true">
@@ -734,7 +842,12 @@ export const App: React.FC = () => {
             </span>
             <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
           </div>
-          {isViewer && <RoleBadge role="viewer" />}
+          <div className="flex items-center gap-1.5">
+            {isViewer && <RoleBadge role="viewer" />}
+            <IconButton label="Close navigation" className="md:hidden" onClick={() => setMobileNavOpen(false)}>
+              <X className="h-4 w-4" />
+            </IconButton>
+          </div>
         </div>
 
         {/* Project */}
@@ -802,6 +915,7 @@ export const App: React.FC = () => {
                         onClick={() => {
                           setActiveMissionId(m.id);
                           setSelectedTaskId(null);
+                          setMobileNavOpen(false);
                           if (view === 'context' || view === 'hooks') setView('mission');
                         }}
                         aria-current={sel ? 'true' : undefined}
@@ -833,6 +947,7 @@ export const App: React.FC = () => {
                         disabled={disabled}
                         onClick={() => {
                           setFollowingId(null);
+                          setMobileNavOpen(false);
                           setView(item.id);
                         }}
                         aria-current={sel ? 'page' : undefined}
@@ -872,25 +987,45 @@ export const App: React.FC = () => {
 
       {/* Main */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface/60 px-5">
-          <div className="flex min-w-0 items-center gap-2.5">
+        <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/60 px-3 sm:gap-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <IconButton label="Open navigation" className="-ml-1 shrink-0 md:hidden" onClick={() => setMobileNavOpen(true)}>
+              <Menu className="h-4 w-4" />
+            </IconButton>
             {activeProject && (
-              <span className="hidden shrink-0 text-[12.5px] text-fg-faint sm:inline">{activeProject.name} /</span>
+              <span className="hidden shrink-0 text-[12.5px] text-fg-faint lg:inline">{activeProject.name} /</span>
             )}
-            <h1 className="truncate text-[13.5px] font-semibold text-fg">
+            <h1 className="truncate text-[13px] font-semibold text-fg sm:text-[13.5px]">
               {view === 'context'
                 ? 'Project context'
                 : view === 'hooks'
                   ? 'Hooks & guardrails'
                   : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
             </h1>
-            {missionMeta && view !== 'context' && view !== 'hooks' && <StatusBadge meta={missionMeta} />}
+            {missionMeta && view !== 'context' && view !== 'hooks' && (
+              <StatusBadge meta={missionMeta} className="hidden sm:inline-flex" />
+            )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Command Palette trigger */}
+            <button
+              type="button"
+              onClick={() => setShowPalette(true)}
+              aria-label="Open command palette"
+              title={`Command palette (${kbdHint})`}
+              className="inline-flex h-7 shrink-0 items-center gap-2 rounded-md border border-line-strong bg-canvas px-2 text-[12px] text-fg-subtle transition-colors hover:border-[#40404a] hover:bg-raised hover:text-fg"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">Search…</span>
+              <kbd className="hidden rounded border border-line bg-surface px-1 mono text-[10px] text-fg-faint sm:inline">
+                {kbdHint}
+              </kbd>
+            </button>
+
             {/* Header Presence Dock + Follow Mode */}
             {visibleParticipants.length > 0 && (
-              <div className="hidden items-center gap-1 md:flex" role="group" aria-label="Room presence">
+              <div className="hidden items-center gap-1 lg:flex" role="group" aria-label="Room presence">
                 {visibleParticipants.map((p) => {
                   const isFollowing = followingId === p.id;
                   const isSelf = p.id === selfParticipant?.id;
@@ -917,13 +1052,25 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            <Button size="sm" variant="secondary" icon={<Share2 className="h-3.5 w-3.5" />} onClick={() => setShowShareModal(true)}>
-              Share room
+            <Button
+              size="sm"
+              variant="secondary"
+              aria-label="Share room"
+              icon={<Share2 className="h-3.5 w-3.5" />}
+              onClick={() => setShowShareModal(true)}
+            >
+              <span className="hidden sm:inline">Share room</span>
             </Button>
 
             {activeProject && !isViewer && (
-              <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
-                New mission
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label="New mission"
+                icon={<Plus className="h-3.5 w-3.5" />}
+                onClick={() => setShowMissionModal(true)}
+              >
+                <span className="hidden sm:inline">New mission</span>
               </Button>
             )}
           </div>
@@ -938,7 +1085,7 @@ export const App: React.FC = () => {
         />
 
         <main className="flex min-h-0 flex-1 overflow-hidden">
-          <div className={cx('min-w-0 flex-1 p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto')}>{body}</div>
+          <div className={cx('min-w-0 flex-1 p-3 sm:p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto')}>{body}</div>
           {showInspector && selectedTask && (
             <TaskInspector
               key={selectedTask.id}
@@ -1046,8 +1193,42 @@ export const App: React.FC = () => {
         />
       )}
 
+      <CommandPalette
+        open={showPalette}
+        onClose={() => setShowPalette(false)}
+        hasProject={Boolean(activeProject)}
+        hasMission={Boolean(activeMission)}
+        canAddTask={canAddTask}
+        isViewer={isViewer}
+        activeView={view}
+        tasks={missionTasks}
+        participants={participants}
+        selfParticipantId={selfParticipant?.id ?? null}
+        followingId={followingId}
+        hookPolicies={hookPolicies}
+        onNavigate={navigate}
+        onSelectTask={selectTask}
+        onFollowParticipant={followParticipant}
+        onOpenShare={() => setShowShareModal(true)}
+        onOpenNewMission={() => setShowMissionModal(true)}
+        onOpenNewTask={() => setEditor({ mode: 'add' })}
+        onOpenNewProject={() => setShowProjectModal(true)}
+        onOpenHandoff={() => setHandoffState({ task: selectedTask ?? missionTasks[0] ?? null })}
+        onVerifyAudit={() => {
+          setView('hooks');
+          void verifyAudit(activeProjectId);
+        }}
+        onTestApprovalGate={() => {
+          setView('hooks');
+          void triggerApprovalProbe();
+        }}
+        onTogglePolicy={(ruleKey, nextEnabled) => {
+          void togglePolicyByKey(ruleKey, nextEnabled);
+        }}
+      />
+
       {/* Toasts */}
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[360px] flex-col gap-2" aria-live="polite">
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}
