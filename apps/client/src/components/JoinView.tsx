@@ -302,24 +302,24 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
   return (
     <div className="mx-auto flex min-h-full max-w-2xl flex-col bg-canvas text-fg">
       {/* Sticky mobile header */}
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))]">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] backdrop-blur sm:px-4 sm:pb-3 sm:pt-[calc(0.75rem+env(safe-area-inset-top))]">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas">F</span>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate mono text-[12.5px] font-semibold text-fg">{room?.roomCode ?? 'FORGE'}</span>
+            <div className="flex items-center gap-1.5">
+              <span className="truncate mono text-[12px] font-semibold text-fg sm:text-[12.5px]">{room?.roomCode ?? 'FORGE'}</span>
               <RoleBadge role={session.role} />
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-fg-faint">
+            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-faint">
               <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
-              {conn === 'live' ? 'Live' : conn === 'connecting' ? 'Connecting…' : 'Offline'}
-              <span>· {session.displayName}</span>
+              <span className="shrink-0">{conn === 'live' ? 'Live' : conn === 'connecting' ? 'Connecting…' : 'Offline'}</span>
+              <span className="truncate">· {session.displayName}</span>
             </div>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button variant="secondary" className="h-9" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
-            Full app
+          <Button variant="secondary" className="h-9" aria-label="Open desktop view" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
+            <span className="hidden sm:inline">Full app</span>
           </Button>
           <IconButton label="Leave room" className="h-9 w-9" onClick={leave}>
             <LogOut className="h-4 w-4" />
@@ -417,7 +417,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
 
       {/* Bottom quick mention bar */}
       {!isViewer && (
-        <div className="fixed bottom-0 left-0 right-0 border-t border-line bg-surface p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+        <div className="fixed bottom-0 left-0 right-0 border-t border-line bg-surface/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
           <div className="mx-auto flex max-w-2xl items-center gap-2">
             <MentionInput
               value={draft}

@@ -97,7 +97,12 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
   };
 
   return (
-    <aside ref={asideRef} data-inspector className="flex w-[340px] shrink-0 flex-col border-l border-line bg-surface" aria-label="Task details">
+    <aside
+      ref={asideRef}
+      data-inspector
+      className="fixed inset-y-0 right-0 z-30 flex w-full max-w-[360px] shrink-0 flex-col border-l border-line bg-surface shadow-2xl lg:static lg:z-auto lg:w-[340px] lg:max-w-none lg:shadow-none"
+      aria-label="Task details"
+    >
       <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
         <span className="mono text-[11px] text-fg-faint">task {shortId(task.id)}</span>
         <div className="flex items-center gap-0.5">

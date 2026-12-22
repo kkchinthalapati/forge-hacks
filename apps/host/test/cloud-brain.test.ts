@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CloudSyncClient,
@@ -530,5 +532,215 @@ describe('CloudSyncClient', () => {
     expect(isApprovalExpired(now + 1, now)).toBe(false);
     expect(isApprovalExpired(new Date(now + 5000), now)).toBe(false);
     expect(isApprovalExpired(new Date(now + 5000).toISOString(), now)).toBe(false);
+  });
+
+  it('matches forge-sync Edge Function wire contract, headers, E2EE envelope, and zero disallowed fields', async () => {
+    const repoRoot = resolve(import.meta.dirname, '..', '..', '..');
+    const edgeFnSrc = readFileSync(
+      resolve(repoRoot, 'supabase', 'functions', 'forge-sync', 'index.ts'),
+      'utf8',
+    );
+    const configToml = readFileSync(resolve(repoRoot, 'supabase', 'config.toml'), 'utf8');
+
+    // Verify Edge Function & config.toml declare expected auth/caps/schema columns
+    expect(configToml).toMatch(/\[functions\.forge-sync\][\s\S]*?verify_jwt\s*=\s*false/);
+    expect(edgeFnSrc).toContain("jsr:@supabase/supabase-js@2.49.1");
+    expect(edgeFnSrc).toContain("req.headers.get('x-forge-device-key')");
+    expect(edgeFnSrc).toContain("MAX_BODY_BYTES = 512 * 1024");
+    expect(edgeFnSrc).toContain('MAX_BATCH_ITEMS = 100');
+    expect(edgeFnSrc).toContain(".select('id, room_id, revoked_at')");
+    expect(edgeFnSrc).toContain('last_heartbeat_at');
+    expect(edgeFnSrc).toContain('E2EE_ENVELOPE_RE');
+
+    const envelopeMatch = edgeFnSrc.match(/const E2EE_ENVELOPE_RE = (\/.*\/);/);
+    expect(envelopeMatch).not.toBeNull();
+    const edgeEnvelopeRe = new RegExp(envelopeMatch![1]!.slice(1, -1));
+
+    const roomKey = generateRoomKey();
+    let capturedUrl = '';
+    let capturedMethod = '';
+    let capturedHeaders: Record<string, string> = {};
+    let capturedBody: { room_id: string; zero_code_retention: boolean; items: CloudSyncItem[] } | null = null;
+
+    const fetchSpy = vi.fn<typeof fetch>(async (url, init) => {
+      capturedUrl = String(url);
+      capturedMethod = init?.method ?? '';
+      capturedHeaders = Object.fromEntries(
+        Object.entries((init?.headers ?? {}) as Record<string, string>).map(([k, v]) => [
+          k.toLowerCase(),
+          v,
+        ]),
+      );
+      capturedBody = JSON.parse(String(init?.body ?? '{}'));
+      return makeJsonResponse(200, {
+        ok: true,
+        synced: {
+          hook_events: 1,
+          anchored_comments: 1,
+          handoffs: 1,
+          approvals: 1,
+        },
+        rejected: [],
+      });
+    });
+
+    const deviceKey = 'dk_forge_sync_parity_key_0123456789';
+    const roomId = '11111111-2222-4333-8444-555555555555';
+    const client = track(
+      new CloudSyncClient({
+        cloudUrl: 'https://cloud.forge.example',
+        deviceKey,
+        roomId,
+        roomKey,
+        fetchImpl: fetchSpy,
+      }),
+    );
+
+    // Omitting `summary` must still normalize to non-null string (`''`) matching DB NOT NULL & audit hash.
+    const chained = client.enqueueHookEvent({
+      id: 'ev-1',
+      eventType: 'PreToolUse',
+      decision: 'allow',
+      createdAt: 1700000099000,
+      payloadJson: 'DROP',
+      content: 'RAW_CODE',
+      diff: 'RAW_DIFF',
+    });
+    await client.enqueueComment({
+      id: 'c-1',
+      targetType: 'task',
+      targetId: 't-1',
+      authorId: 'u-1',
+      authorName: 'A'.repeat(120),
+      authorRole: 'editor',
+      body: 'Encrypted comment note',
+      resolved: false,
+    });
+    await client.enqueueHandoff({
+      id: 'h-1',
+      fromName: 'B'.repeat(120),
+      fromKind: 'agent',
+      toName: 'C'.repeat(120),
+      toKind: 'human',
+      summary: 'Encrypted handoff note',
+      decisions: ['Keep API small'],
+    });
+    client.enqueueApproval({
+      id: 'a-1',
+      kind: 'agent-action',
+      title: 'T'.repeat(300),
+      description: 'D'.repeat(2500),
+      status: 'pending',
+      requestedBy: 'R'.repeat(150),
+      createdAt: 1700000099000,
+      expiresAt: 1700000199000,
+    });
+
+    const flushRes = await client.flush();
+    expect(flushRes).toEqual({ flushed: 4, remaining: 0, skipped: false });
+
+    expect(capturedUrl).toBe('https://cloud.forge.example/functions/v1/forge-sync');
+    expect(capturedMethod).toBe('POST');
+    expect(capturedHeaders).toEqual({
+      'content-type': 'application/json',
+      'x-forge-device-key': deviceKey,
+      'x-forge-room-id': roomId,
+      'x-forge-zero-code-retention': '1',
+    });
+
+    expect(capturedBody).not.toBeNull();
+    expect(capturedBody!.room_id).toBe(roomId);
+    expect(capturedBody!.zero_code_retention).toBe(true);
+    expect(capturedBody!.items).toHaveLength(4);
+
+    // Zero disallowed source-code keys on any item
+    const disallowed = new Set([
+      'payload_json', 'payloadjson', 'content', 'diff', 'patch', 'stdout', 'stderr',
+      'file_content', 'filecontent', 'source', 'source_code', 'sourcecode', 'code',
+      'raw_body', 'rawbody', 'body_raw',
+    ]);
+    for (const item of capturedBody!.items) {
+      for (const key of Object.keys(item.data)) {
+        expect(disallowed.has(key.toLowerCase())).toBe(false);
+      }
+    }
+
+    const hookItem = capturedBody!.items.find((i) => i.table === 'hook_events')!;
+    expect(hookItem.data.summary).toBe('');
+    expect(hookItem.data.entry_hash).toBe(chained.entryHash);
+    expect(
+      computeAuditEntryHash(
+        hookItem.data.seq_num as number,
+        {
+          eventType: hookItem.data.event_type as string,
+          taskId: hookItem.data.task_id as string | null,
+          agentName: hookItem.data.agent_name as string | null,
+          toolName: hookItem.data.tool_name as string | null,
+          targetPath: hookItem.data.target_path as string | null,
+          command: hookItem.data.command as string | null,
+          summary: hookItem.data.summary as string,
+          decision: hookItem.data.decision as string,
+          approvalId: hookItem.data.approval_id as string | null,
+          createdAt: hookItem.data.event_created_at_ms as number,
+        },
+        hookItem.data.prev_hash as string,
+      ),
+    ).toBe(chained.entryHash);
+
+    // E2EE envelopes produced by client MUST pass the exact regex inside `forge-sync`.
+    const commentItem = capturedBody!.items.find((i) => i.table === 'anchored_comments')!;
+    expect(commentItem.data.is_e2ee).toBe(true);
+    expect(edgeEnvelopeRe.test(String(commentItem.data.body))).toBe(true);
+    expect(String(commentItem.data.author_name).length).toBe(80);
+
+    const handoffItem = capturedBody!.items.find((i) => i.table === 'handoffs')!;
+    expect(handoffItem.data.is_e2ee).toBe(true);
+    expect(edgeEnvelopeRe.test(String(handoffItem.data.summary))).toBe(true);
+    expect(String(handoffItem.data.from_name).length).toBe(80);
+    expect(String(handoffItem.data.to_name).length).toBe(80);
+
+    // Approval bounds match Postgres CHECK constraints
+    const approvalItem = capturedBody!.items.find((i) => i.table === 'approvals')!;
+    expect(String(approvalItem.data.title).length).toBe(240);
+    expect(String(approvalItem.data.description).length).toBe(2000);
+    expect(String(approvalItem.data.requested_by).length).toBe(100);
+  });
+
+  it('tracks accepted synced counts accurately when forge-sync reports partial rejections', async () => {
+    const fetchSpy = vi.fn<typeof fetch>(async () =>
+      makeJsonResponse(200, {
+        ok: true,
+        synced: {
+          hook_events: 1,
+          anchored_comments: 0,
+          handoffs: 0,
+          approvals: 0,
+        },
+        rejected: [{ index: 1, table: 'approvals', reason: 'invalid_expires_at' }],
+      }),
+    );
+
+    const client = track(
+      new CloudSyncClient({
+        cloudUrl: 'https://cloud.forge.example',
+        deviceKey: 'dk_partial_reject_test_01234',
+        fetchImpl: fetchSpy,
+      }),
+    );
+
+    client.enqueueHookEvent({ eventType: 'Stop', decision: 'allow', summary: 'ok' });
+    client.enqueueApproval({
+      id: 'a-bad',
+      kind: 'agent-action',
+      title: 'Missing expiry',
+      description: 'desc',
+      status: 'pending',
+      requestedBy: 'Sim',
+    });
+
+    const res = await client.flush();
+    expect(res).toEqual({ flushed: 1, remaining: 0, skipped: false });
+    expect(client.getStatus().syncedCount).toBe(1);
+    expect(client.getStatus().queuedCount).toBe(0);
   });
 });

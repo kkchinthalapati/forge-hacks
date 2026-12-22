@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { RoomInvite, RoomRole, RoomState } from '@forge/protocol';
-import { Check, Copy, Link2, Shield, Terminal, Trash2, UserMinus, Users } from 'lucide-react';
+import { Check, Cloud, Copy, Laptop, Link2, Lock, RefreshCw, Shield, Terminal, Trash2, UserMinus, Users, Wifi } from 'lucide-react';
 import { api, svgToDataUrl, type CloudBrainStatusResponse } from '../lib/api.ts';
+import { appendE2eeFragment, generateE2eeKey } from '../lib/crypto.ts';
 import { copyText } from '../lib/clipboard.ts';
 import { timeUntil } from '../lib/status.ts';
-import { Badge, Button, Modal, ParticipantAvatar, RoleBadge, Segmented, cx, onRovingKeyDown } from './ui.tsx';
+import { Badge, Button, Modal, ParticipantAvatar, RoleBadge, Segmented, Switch, cx, onRovingKeyDown } from './ui.tsx';
 
 interface ShareRoomModalProps {
   projectId: string | null;
@@ -33,6 +34,9 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [kickingId, setKickingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [includeE2eeKey, setIncludeE2eeKey] = useState(false);
+  const [e2eeKey, setE2eeKey] = useState<string>(() => generateE2eeKey());
+  const [showAllLan, setShowAllLan] = useState(false);
 
   const [claudeSnippet, setClaudeSnippet] = useState<string>('');
   const [claudeLoading, setClaudeLoading] = useState(false);
@@ -141,9 +145,20 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
       .finally(() => setClaudeLoading(false));
   }, [tab, projectId, claudeSnippet, claudeLoading, claudeError]);
 
+  const formatInviteUrl = (baseUrl: string) =>
+    includeE2eeKey ? appendE2eeFragment(baseUrl, e2eeKey) : baseUrl;
+
+  const regenerateE2eeKey = () => {
+    setE2eeKey(generateE2eeKey());
+    notify('ok', 'Generated a new 256-bit client-side E2EE key.');
+  };
+
   const qrUrl = useMemo(() => (invite?.qrSvg ? svgToDataUrl(invite.qrSvg) : ''), [invite?.qrSvg]);
   const participants = room?.participants ?? [];
   const activeInvites = (room?.invitesSummary ?? []).filter((i) => !i.revoked);
+
+  const transportMode: 'cloud' | 'lan' | 'local' =
+    cloudStatus?.mode === 'cloud' ? 'cloud' : room?.lanEnabled ? 'lan' : 'local';
 
   return (
     <Modal
@@ -158,7 +173,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
       }
     >
       {/* Tabs */}
-      <div role="tablist" aria-label="Share room sections" onKeyDown={onRovingKeyDown} className="flex flex-wrap gap-1 border-b border-line pb-2.5">
+      <div role="tablist" aria-label="Share room sections" onKeyDown={onRovingKeyDown} className="flex flex-wrap gap-1 overflow-x-auto border-b border-line pb-2.5">
         {(
           [
             { id: 'invite', label: 'Invite & QR', icon: <Link2 className="h-3.5 w-3.5" /> },
@@ -244,6 +259,42 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
             <p className="text-[12px] text-fg-subtle">Only the room host can create or revoke invite links.</p>
           )}
 
+          {/* Transport Mode Guidance: Local / LAN / Cloud Relay */}
+          <div className="grid gap-2 sm:grid-cols-3" aria-label="Connection modes">
+            <TransportCard
+              active={transportMode === 'local'}
+              icon={<Laptop className="h-3.5 w-3.5" />}
+              title="Local"
+              detail={
+                transportMode === 'local'
+                  ? 'Active on loopback only. Restart with --lan for phone QR joins.'
+                  : 'Same-machine access via localhost.'
+              }
+            />
+            <TransportCard
+              active={transportMode === 'lan'}
+              icon={<Wifi className="h-3.5 w-3.5" />}
+              title="LAN"
+              detail={
+                room?.lanEnabled
+                  ? 'Active on your Wi-Fi network. Phones can scan the QR below.'
+                  : 'Not enabled. Pass --lan to expose to teammates on Wi-Fi.'
+              }
+            />
+            <TransportCard
+              active={transportMode === 'cloud'}
+              icon={<Cloud className="h-3.5 w-3.5" />}
+              title="Cloud Relay"
+              detail={
+                cloudStatus?.mode === 'cloud'
+                  ? cloudStatus.connected
+                    ? 'Connected (zero-code metadata sync active).'
+                    : 'Configured · syncing when reachable.'
+                  : 'Not configured. Room stays 100% local-first.'
+              }
+            />
+          </div>
+
           {invite && (
             <div className="grid gap-4 rounded-lg border border-line-strong bg-canvas p-4 sm:grid-cols-[208px_minmax(0,1fr)]">
               <div className="flex flex-col items-center justify-center gap-2">
@@ -262,26 +313,94 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
               </div>
 
               <div className="flex min-w-0 flex-col justify-center gap-2.5">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <RoleBadge role={invite.role} />
                   <span className="text-[11.5px] text-fg-faint">Expires {timeUntil(invite.expiresAt)}</span>
+                  {includeE2eeKey && (
+                    <Badge tone="ok" className="h-[18px] mono text-[10px]">
+                      <Lock className="h-2.5 w-2.5" />
+                      #k={e2eeKey.slice(0, 6)}…
+                    </Badge>
+                  )}
                 </div>
 
-                {invite.lanUrls.map((url, idx) => (
-                  <CopyUrlRow
-                    key={url}
-                    label={idx === 0 ? 'Link for teammates' : `Link for teammates (${idx + 1})`}
-                    url={url}
-                    copied={copiedKey === `lan-${idx}`}
-                    onCopy={() => copy(`lan-${idx}`, url)}
-                  />
-                ))}
+                {/* E2EE Client-Side Fragment Toggle */}
+                <div className="flex items-start justify-between gap-3 rounded-md border border-line bg-surface px-3 py-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[12px] font-medium text-fg">
+                      <Lock className="h-3.5 w-3.5 text-ok" aria-hidden="true" />
+                      Copy E2EE Invite Link
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-fg-faint">
+                      Appends a 256-bit <span className="mono text-fg-subtle">#k=&lt;key&gt;</span> fragment generated via Web Crypto. URL fragments stay client-side and are never sent to the server.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+                    {includeE2eeKey && (
+                      <button
+                        type="button"
+                        onClick={regenerateE2eeKey}
+                        title="Generate a new 256-bit key"
+                        aria-label="Regenerate E2EE key"
+                        className="rounded p-1 text-fg-faint transition-colors hover:bg-hover hover:text-fg"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    <Switch
+                      label="Include E2EE #k= fragment in copied invite links"
+                      checked={includeE2eeKey}
+                      onChange={setIncludeE2eeKey}
+                    />
+                  </div>
+                </div>
+
+                {invite.lanUrls.length > 0 && (() => {
+                  const primaryUrl = invite.lanUrls[0]!;
+                  const extraUrls = invite.lanUrls.slice(1);
+                  const primaryFinal = formatInviteUrl(primaryUrl);
+                  return (
+                    <>
+                      <CopyUrlRow
+                        key={primaryUrl}
+                        label="LAN URL (phone / teammate)"
+                        url={primaryFinal}
+                        copied={copiedKey === 'lan-0'}
+                        onCopy={() => copy('lan-0', primaryFinal)}
+                      />
+                      {extraUrls.length > 0 && (
+                        <>
+                          {showAllLan &&
+                            extraUrls.map((url, idx) => {
+                              const finalUrl = formatInviteUrl(url);
+                              return (
+                                <CopyUrlRow
+                                  key={url}
+                                  label={`LAN URL ${idx + 2}`}
+                                  url={finalUrl}
+                                  copied={copiedKey === `lan-${idx + 1}`}
+                                  onCopy={() => copy(`lan-${idx + 1}`, finalUrl)}
+                                />
+                              );
+                            })}
+                          <button
+                            type="button"
+                            onClick={() => setShowAllLan((v) => !v)}
+                            className="self-start text-[11px] font-medium text-fg-faint underline decoration-line-strong underline-offset-2 hover:text-fg-muted"
+                          >
+                            {showAllLan ? 'Hide extra network addresses' : `Show ${extraUrls.length} more LAN address${extraUrls.length === 1 ? '' : 'es'}`}
+                          </button>
+                        </>
+                      )}
+                    </>
+                  );
+                })()}
 
                 <CopyUrlRow
-                  label="Link for this machine"
-                  url={invite.localUrl}
+                  label="Local URL (this machine)"
+                  url={formatInviteUrl(invite.localUrl)}
                   copied={copiedKey === 'local'}
-                  onCopy={() => copy('local', invite.localUrl)}
+                  onCopy={() => copy('local', formatInviteUrl(invite.localUrl))}
                 />
               </div>
             </div>
@@ -395,6 +514,27 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
     </Modal>
   );
 };
+
+const TransportCard: React.FC<{ active: boolean; icon: React.ReactNode; title: string; detail: string }> = ({
+  active,
+  icon,
+  title,
+  detail,
+}) => (
+  <div
+    className={cx(
+      'rounded-lg border px-3 py-2.5',
+      active ? 'border-ok/35 bg-ok/[0.06]' : 'border-line bg-canvas/70',
+    )}
+  >
+    <div className="flex items-center gap-1.5 text-[11.5px] font-medium">
+      <span className={active ? 'text-ok' : 'text-fg-faint'}>{icon}</span>
+      <span className={active ? 'text-fg' : 'text-fg-subtle'}>{title}</span>
+      {active && <span className="ml-auto mono text-[9.5px] uppercase tracking-[0.04em] text-ok">Active</span>}
+    </div>
+    <p className="mt-1 text-[11px] leading-snug text-fg-faint">{detail}</p>
+  </div>
+);
 
 const CopyUrlRow: React.FC<{ label: string; url: string; copied: boolean; onCopy: () => void }> = ({ label, url, copied, onCopy }) => (
   <div>

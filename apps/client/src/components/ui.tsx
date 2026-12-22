@@ -193,7 +193,7 @@ export const ParticipantAvatar: React.FC<{
         <span
           aria-hidden="true"
           className={cx(
-            'absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-2 ring-surface',
+            'absolute -bottom-0.5 -right-0.5 h-2 w-2 translate-x-[2px] translate-y-[2px] rounded-full ring-[1.5px] ring-surface',
             toneClass[dotTone].dot,
             isLive && 'animate-pulse-soft',
           )}
@@ -262,7 +262,7 @@ export const PageHeader: React.FC<{ title: string; description?: React.ReactNode
       <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
       {description && <p className="mt-0.5 max-w-2xl text-[12.5px] leading-relaxed text-fg-subtle">{description}</p>}
     </div>
-    {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
   </div>
 );
 
@@ -382,11 +382,11 @@ export const Modal: React.FC<{
   onSubmit?: (e: React.FormEvent) => void;
 }> = ({ title, description, onClose, children, footer, width = 'md', onSubmit }) => {
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const titleId = useId();
   // Read during the first render: by the time effects run, an autoFocus field has already taken focus.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
 
   useEffect(() => {
     const first = ref.current?.querySelector<HTMLElement>('[autofocus], input, textarea, select, button:not([aria-label="Close"])');
@@ -394,6 +394,8 @@ export const Modal: React.FC<{
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
         onCloseRef.current();
       } else if (e.key === 'Tab') {
         // Keep focus inside the dialog, plus the Needs You banner, which stays on top of it.
@@ -444,7 +446,7 @@ export const Modal: React.FC<{
             </IconButton>
           </div>
           <div className="space-y-4 px-5 py-4">{children}</div>
-          {footer && <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
+          {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
         </Body>
       </div>
     </div>
