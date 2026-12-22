@@ -60,7 +60,6 @@ describe('Security & path boundaries', () => {
     const env = buildAgentEnv(
       { PATH: '/bin', FORGE_TOKEN: 'secret-owner-token', OPENAI_API_KEY: fakeKey },
       { FORGE_AGENT_TOKEN: 'fa_scoped' },
-      false,
     );
     expect(env.FORGE_TOKEN).toBeUndefined();
     expect(env.OPENAI_API_KEY).toBeUndefined();

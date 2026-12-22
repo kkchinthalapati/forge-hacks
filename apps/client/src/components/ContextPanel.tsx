@@ -8,6 +8,7 @@ import { Badge, Button, EmptyState, Field, IconButton, PageHeader, Segmented } f
 interface ContextPanelProps {
   projectId: string;
   entries: ContextEntry[];
+  isViewer?: boolean;
   notify: (kind: 'ok' | 'err', text: string) => void;
 }
 
@@ -18,7 +19,7 @@ const KINDS: Array<{ value: ContextEntry['kind']; label: string }> = [
   { value: 'task-note', label: 'Note' },
 ];
 
-export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, notify }) => {
+export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, isViewer = false, notify }) => {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [kind, setKind] = useState<ContextEntry['kind']>('decision');
@@ -47,7 +48,8 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
         title="Project context"
         description="Shared memory for humans and agents: conventions, architecture decisions and discoveries. Entries marked for briefs are injected into every new agent's instructions."
       />
-      <div className="grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]">
+      <div className={isViewer ? 'grid gap-4' : 'grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]'}>
+        {!isViewer && (
         <form onSubmit={submit} className="flex h-fit flex-col gap-4 rounded-lg border border-line bg-surface p-4">
           <div>
             <span className="mb-1.5 block text-[12px] font-medium text-fg-muted">Type</span>
@@ -76,6 +78,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
             Save context
           </Button>
         </form>
+        )}
 
         <div className="flex flex-col gap-2.5">
           {entries.length ? (
@@ -91,6 +94,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
                       {entry.authorName} · {relativeTime(entry.createdAt)} · {entry.includeInBrief ? 'in agent briefs' : 'reference only'}
                     </p>
                   </div>
+                  {!isViewer && (
                   <IconButton
                     label="Delete entry"
                     className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-bad"
@@ -102,6 +106,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </IconButton>
+                  )}
                 </div>
                 <p className="mt-2 whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg-muted">{entry.body}</p>
               </article>

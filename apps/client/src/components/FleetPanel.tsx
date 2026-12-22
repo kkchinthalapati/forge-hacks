@@ -1,18 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentSession, ProviderInfo, Task } from '@forge/protocol';
-import { ArrowDown, ChevronRight, Copy, Cpu, Square, Terminal } from 'lucide-react';
+import type { AgentSession, ProviderInfo, RoomParticipant, Task } from '@forge/protocol';
+import { ArrowDown, ArrowRightLeft, ChevronRight, Copy, Cpu, Send, Square, Terminal } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { stripAnsi } from '../lib/ansi.ts';
+import { buildMentionItems, mergeSessionOutput } from '../lib/mentions.ts';
 import { agentStateMeta, duration, relativeTime } from '../lib/status.ts';
-import { Badge, Button, Dot, EmptyState, IconButton, StatusBadge, cx } from './ui.tsx';
+import { MentionInput } from './MentionInput.tsx';
+import { Badge, Button, Dot, EmptyState, IconButton, ParticipantAvatar, StatusBadge, cx } from './ui.tsx';
 
 interface FleetPanelProps {
   providers: ProviderInfo[];
   sessions: AgentSession[];
   tasks: Task[];
+  participants: RoomParticipant[];
   liveOutputs: Record<string, string>;
   focusTaskId: string | null;
+  isViewer: boolean;
   onSelectTask: (id: string) => void;
+  onSendStdin: (sessionId: string, input: string) => boolean;
+  onHandoff: (task: Task | null, session: AgentSession) => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
 }
 
@@ -20,7 +26,6 @@ const LIVE_STATES = new Set<AgentSession['state']>(['starting', 'running', 'veri
 
 function useNow(active: boolean, ms = 1000): number {
   const [now, setNow] = useState(() => Date.now());
-  // Re-render immediately when activity starts, not up to a second later.
   useEffect(() => {
     if (!active) return;
     const id = window.setInterval(() => setNow(Date.now()), ms);
@@ -29,7 +34,19 @@ function useNow(active: boolean, ms = 1000): number {
   return Math.max(now, Date.now());
 }
 
-export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, tasks, liveOutputs, focusTaskId, onSelectTask, notify }) => {
+export const FleetPanel: React.FC<FleetPanelProps> = ({
+  providers,
+  sessions,
+  tasks,
+  participants,
+  liveOutputs,
+  focusTaskId,
+  isViewer,
+  onSelectTask,
+  onSendStdin,
+  onHandoff,
+  notify,
+}) => {
   const ordered = useMemo(
     () =>
       sessions.slice().sort((a, b) => {
@@ -40,6 +57,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, tas
     [sessions],
   );
   const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  const mentionItems = useMemo(() => buildMentionItems(sessions, participants, tasks), [sessions, participants, tasks]);
 
   const focusSession = focusTaskId ? ordered.find((s) => s.taskId === focusTaskId) : undefined;
   const [selectedId, setSelectedId] = useState<string | null>(focusSession?.id ?? null);
@@ -64,7 +82,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, tas
         />
       ) : (
         <div className="flex min-h-0 flex-1 gap-3">
-          <section className="flex w-[280px] shrink-0 flex-col rounded-lg border border-line bg-surface">
+          <section className="flex w-[290px] shrink-0 flex-col rounded-lg border border-line bg-surface">
             <header className="flex items-center justify-between border-b border-line px-3.5 py-2">
               <h3 className="text-[12px] font-medium text-fg-muted">
                 Sessions <span className="text-fg-faint">{ordered.length}</span>
@@ -81,6 +99,12 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, tas
                 const sel = active?.id === s.id;
                 const task = s.taskId ? taskById.get(s.taskId) : undefined;
                 const elapsed = (s.endedAt ?? now) - s.startedAt;
+                const pStatus =
+                  s.state === 'waiting-approval' || s.state === 'waiting-input'
+                    ? 'waiting'
+                    : LIVE_STATES.has(s.state)
+                      ? 'working'
+                      : 'offline';
                 return (
                   <li key={s.id}>
                     <button
@@ -88,22 +112,30 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, tas
                       onClick={() => setSelectedId(s.id)}
                       aria-current={sel ? 'true' : undefined}
                       className={cx(
-                        'flex w-full flex-col gap-1 rounded-md px-2.5 py-2 text-left transition-colors',
+                        'flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors',
                         sel ? 'bg-hover' : 'hover:bg-raised',
                       )}
                     >
-                      <span className="flex items-center gap-2">
-                        <Dot tone={st.tone} live={st.live} />
-                        <span className={cx('min-w-0 flex-1 truncate text-[12.5px]', sel ? 'text-fg' : 'text-fg-muted')}>
-                          {task?.title ?? s.name}
+                      <ParticipantAvatar
+                        name={s.name}
+                        kind="agent"
+                        color={s.state === 'waiting-approval' ? '#eb8544' : '#539bf5'}
+                        status={pStatus}
+                        size="sm"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className={cx('min-w-0 flex-1 truncate text-[12.5px]', sel ? 'text-fg font-medium' : 'text-fg-muted')}>
+                            {task?.title ?? s.name}
+                          </span>
                         </span>
-                      </span>
-                      <span className="flex items-center justify-between gap-2 pl-3.5 text-[11px] text-fg-faint">
-                        <span className="truncate">
-                          {providers.find((p) => p.id === s.providerId)?.name ?? s.providerId} · {st.label.toLowerCase()}
-                        </span>
-                        <span className="shrink-0 mono tabular-nums">
-                          {LIVE_STATES.has(s.state) ? duration(elapsed) : relativeTime(s.endedAt ?? s.startedAt, now)}
+                        <span className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
+                          <span className="truncate">
+                            {providers.find((p) => p.id === s.providerId)?.name ?? s.providerId} · {st.label.toLowerCase()}
+                          </span>
+                          <span className="shrink-0 mono tabular-nums">
+                            {LIVE_STATES.has(s.state) ? duration(elapsed) : relativeTime(s.endedAt ?? s.startedAt, now)}
+                          </span>
                         </span>
                       </span>
                     </button>
@@ -119,8 +151,12 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({ providers, sessions, tas
               task={active.taskId ? taskById.get(active.taskId) : undefined}
               providerName={providers.find((p) => p.id === active.providerId)?.name ?? active.providerId}
               liveOutput={liveOutputs[active.id]}
+              mentionItems={mentionItems}
+              isViewer={isViewer}
               now={now}
               onSelectTask={onSelectTask}
+              onSendStdin={onSendStdin}
+              onHandoff={() => onHandoff(active.taskId ? taskById.get(active.taskId) ?? null : null, active)}
               notify={notify}
             />
           )}
@@ -135,18 +171,35 @@ const SessionTerminal: React.FC<{
   task: Task | undefined;
   providerName: string;
   liveOutput: string | undefined;
+  mentionItems: ReturnType<typeof buildMentionItems>;
+  isViewer: boolean;
   now: number;
   onSelectTask: (id: string) => void;
+  onSendStdin: (sessionId: string, input: string) => boolean;
+  onHandoff: () => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
-}> = ({ session, task, providerName, liveOutput, now, onSelectTask, notify }) => {
+}> = ({
+  session,
+  task,
+  providerName,
+  liveOutput,
+  mentionItems,
+  isViewer,
+  now,
+  onSelectTask,
+  onSendStdin,
+  onHandoff,
+  notify,
+}) => {
   const termRef = useRef<HTMLPreElement>(null);
   const [follow, setFollow] = useState(true);
   const [stopping, setStopping] = useState(false);
+  const [stdinDraft, setStdinDraft] = useState('');
   const st = agentStateMeta(session.state);
   const live = LIVE_STATES.has(session.state);
 
-  // The snapshot tail and the streamed buffer overlap; show whichever has more.
-  const raw = (liveOutput?.length ?? 0) >= session.outputTail.length ? (liveOutput ?? '') : session.outputTail;
+  // Overlap-aware merge of capped snapshot outputTail and streamed liveOutput.
+  const raw = useMemo(() => mergeSessionOutput(session.outputTail, liveOutput), [session.outputTail, liveOutput]);
   const output = useMemo(() => stripAnsi(raw), [raw]);
 
   useEffect(() => {
@@ -177,6 +230,17 @@ const SessionTerminal: React.FC<{
     }
   };
 
+  const submitStdin = () => {
+    if (!stdinDraft.trim()) return;
+    const ok = onSendStdin(session.id, `${stdinDraft.trim()}\n`);
+    if (ok) {
+      setStdinDraft('');
+      notify('ok', 'Input sent to agent stdin.');
+    } else {
+      notify('err', 'WebSocket not connected — could not send stdin.');
+    }
+  };
+
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-canvas">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3.5 py-2">
@@ -190,7 +254,12 @@ const SessionTerminal: React.FC<{
             <span className="truncate text-[13px] font-medium text-fg">{session.name}</span>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {!isViewer && (
+            <Button size="sm" variant="ghost" icon={<ArrowRightLeft className="h-3.5 w-3.5" />} onClick={onHandoff}>
+              Handoff
+            </Button>
+          )}
           <IconButton
             label="Copy output"
             onClick={() =>
@@ -202,7 +271,7 @@ const SessionTerminal: React.FC<{
           >
             <Copy className="h-3.5 w-3.5" />
           </IconButton>
-          {live && (
+          {live && !isViewer && (
             <Button size="sm" variant="danger" icon={<Square className="h-3 w-3" />} busy={stopping} onClick={stop}>
               Stop
             </Button>
@@ -238,6 +307,34 @@ const SessionTerminal: React.FC<{
           </button>
         )}
       </div>
+
+      {/* WS stdin input bar with @agent / @human / @task autocomplete */}
+      {!isViewer && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-2">
+          <span className="select-none mono text-[11px] text-fg-faint" aria-hidden="true">
+            stdin&gt;
+          </span>
+          <MentionInput
+            value={stdinDraft}
+            onChange={setStdinDraft}
+            items={mentionItems}
+            disabled={!live}
+            ariaLabel="Send stdin to agent session"
+            placeholder={live ? 'Send input or type @agent / @human / @task…' : 'Session exited — stdin closed'}
+            onSubmitShortcut={submitStdin}
+            className="mono text-[12px]"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!live || !stdinDraft.trim()}
+            icon={<Send className="h-3.5 w-3.5" />}
+            onClick={submitStdin}
+          >
+            Send
+          </Button>
+        </div>
+      )}
     </section>
   );
 };

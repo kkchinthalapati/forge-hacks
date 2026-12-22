@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { GitDiffResult, GitReview, Task, VerificationCheck, VerificationReport } from '@forge/protocol';
+import type { AnchoredComment, CheckStatus, GitDiffResult, GitReview, Task, VerificationCheck, VerificationReport } from '@forge/protocol';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -20,10 +20,16 @@ import { DiffView } from './DiffView.tsx';
 import { Badge, Button, Dot, EmptyState, Spinner, StatusBadge, cx } from './ui.tsx';
 
 interface ReviewPanelProps {
+  projectId: string;
   tasks: Task[];
   verifications: VerificationReport[];
+  comments: AnchoredComment[];
+  liveVerification: Record<string, Array<{ checkName: string; status: CheckStatus | 'running' }>>;
   selectedTaskId: string | null;
+  isViewer: boolean;
   onSelectTask: (id: string) => void;
+  onCommentAdded: (comment: AnchoredComment) => void;
+  onCommentUpdated: (comment: AnchoredComment) => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
 }
 
@@ -35,7 +41,19 @@ const GROUPS: Array<{ key: string; label: string; match: (t: Task) => boolean }>
   { key: 'other', label: 'Other', match: (t) => t.status === 'cancelled' },
 ];
 
-export const ReviewPanel: React.FC<ReviewPanelProps> = ({ tasks, verifications, selectedTaskId, onSelectTask, notify }) => {
+export const ReviewPanel: React.FC<ReviewPanelProps> = ({
+  projectId,
+  tasks,
+  verifications,
+  comments,
+  liveVerification,
+  selectedTaskId,
+  isViewer,
+  onSelectTask,
+  onCommentAdded,
+  onCommentUpdated,
+  notify,
+}) => {
   const reviewable = useMemo(() => tasks.filter((t) => Boolean(t.worktreeName)), [tasks]);
   const groups = useMemo(
     () => GROUPS.map((g) => ({ ...g, tasks: reviewable.filter(g.match) })).filter((g) => g.tasks.length),
@@ -92,12 +110,18 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({ tasks, verifications, 
       {activeTask && (
         <TaskReview
           key={activeTask.id}
+          projectId={projectId}
           task={activeTask}
+          comments={comments.filter((c) => c.targetType === 'diff-line' && (!c.taskId || c.taskId === activeTask.id))}
+          liveChecks={liveVerification[activeTask.id] ?? []}
+          isViewer={isViewer}
           report={
             verifications.find((v) => v.id === activeTask.latestVerificationId) ??
             verifications.find((v) => v.taskId === activeTask.id) ??
             null
           }
+          onCommentAdded={onCommentAdded}
+          onCommentUpdated={onCommentUpdated}
           notify={notify}
           onMerged={() => {
             const next = reviewable.find((t) => t.status === 'review' && t.id !== activeTask.id);
@@ -112,11 +136,17 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({ tasks, verifications, 
 /* ---------------------------------------------------------------- */
 
 const TaskReview: React.FC<{
+  projectId: string;
   task: Task;
+  comments: AnchoredComment[];
+  liveChecks: Array<{ checkName: string; status: CheckStatus | 'running' }>;
+  isViewer: boolean;
   report: VerificationReport | null;
+  onCommentAdded: (comment: AnchoredComment) => void;
+  onCommentUpdated: (comment: AnchoredComment) => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
   onMerged: () => void;
-}> = ({ task, report, notify, onMerged }) => {
+}> = ({ projectId, task, comments, liveChecks, isViewer, report, onCommentAdded, onCommentUpdated, notify, onMerged }) => {
   const [review, setReview] = useState<GitReview | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -236,6 +266,7 @@ const TaskReview: React.FC<{
             base={base}
             report={report}
             confirming={confirming}
+            isViewer={isViewer}
             onStart={() => setConfirming(true)}
           />
         </div>
@@ -292,16 +323,52 @@ const TaskReview: React.FC<{
           <section className="flex max-h-[55%] min-h-0 flex-col rounded-lg border border-line bg-surface">
             <header className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-2">
               <h3 className="text-[12px] font-medium text-fg-muted">Independent verification</h3>
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<RefreshCw className={cx('h-3 w-3', verifying && 'animate-spin')} />}
-                onClick={verify}
-                disabled={verifying || task.status === 'done' || task.status === 'running'}
-              >
-                {verifying ? 'Running…' : 'Re-run'}
-              </Button>
+              {!isViewer && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<RefreshCw className={cx('h-3 w-3', verifying && 'animate-spin')} />}
+                  onClick={verify}
+                  disabled={verifying || task.status === 'done' || task.status === 'running'}
+                >
+                  {verifying ? 'Running…' : 'Re-run'}
+                </Button>
+              )}
             </header>
+            {liveChecks.length > 0 && (verifying || task.status === 'verifying') && (
+              <div className="space-y-1.5 border-b border-line bg-run/[0.04] px-3.5 py-2.5">
+                <div className="flex items-center justify-between text-[11px] text-run">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Dot tone="run" live /> Streaming checks…
+                  </span>
+                  <span className="mono tabular-nums">
+                    {liveChecks.filter((c) => c.status !== 'running').length}/{liveChecks.length}
+                  </span>
+                </div>
+                <div className="h-1 overflow-hidden rounded-full bg-hover">
+                  <div
+                    className="h-full rounded-full bg-run transition-[width] duration-300"
+                    style={{
+                      width: `${Math.round((liveChecks.filter((c) => c.status !== 'running').length / Math.max(1, liveChecks.length)) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <ul className="space-y-1 pt-0.5 text-[11.5px]">
+                  {liveChecks.map((lc) => {
+                    const cm = checkStatusMeta(lc.status);
+                    return (
+                      <li key={lc.checkName} className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 truncate text-fg-muted">
+                          <Dot tone={cm.tone} live={lc.status === 'running'} />
+                          <span className="truncate">{lc.checkName}</span>
+                        </span>
+                        <span className="mono text-[10.5px] text-fg-faint">{cm.label}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             {report ? (
               <>
                 <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
@@ -391,7 +458,18 @@ const TaskReview: React.FC<{
           </header>
           <div className="min-h-0 flex-1 overflow-auto py-1">
             {diff?.patch ? (
-              <DiffView patch={diff.patch} />
+              <DiffView
+                patch={diff.patch}
+                filePath={selectedFile}
+                projectId={projectId}
+                missionId={task.missionId}
+                taskId={task.id}
+                comments={comments}
+                isViewer={isViewer}
+                onCommentAdded={onCommentAdded}
+                onCommentUpdated={onCommentUpdated}
+                notify={notify}
+              />
             ) : (
               <p className="px-4 py-10 text-center text-[12.5px] text-fg-faint">
                 {selectedFile ? (diffLoading ? 'Loading diff…' : 'No textual changes to show.') : 'Pick a file on the left to read its diff.'}
@@ -422,8 +500,9 @@ const MergeGate: React.FC<{
   base: string;
   report: VerificationReport | null;
   confirming: boolean;
+  isViewer: boolean;
   onStart: () => void;
-}> = ({ task, base, report, confirming, onStart }) => {
+}> = ({ task, base, report, confirming, isViewer, onStart }) => {
   if (task.status === 'done') {
     return (
       <div className="flex items-center gap-2 text-[12.5px] text-ok">
@@ -434,6 +513,13 @@ const MergeGate: React.FC<{
     );
   }
   if (task.status === 'review') {
+    if (isViewer) {
+      return (
+        <div className="flex items-center gap-2 rounded-md border border-ok/30 bg-ok/10 px-3 py-1.5 text-[12px] text-ok">
+          Verified · viewer mode
+        </div>
+      );
+    }
     return confirming ? null : (
       <Button variant="success" icon={<GitMerge className="h-3.5 w-3.5" />} onClick={onStart}>
         Merge into {base}
@@ -461,7 +547,7 @@ const MergeGate: React.FC<{
 const CheckRow: React.FC<{ check: VerificationCheck }> = ({ check: c }) => {
   const meta = checkStatusMeta(c.status);
   const Icon = c.status === 'passed' ? CheckCircle2 : c.status === 'failed' ? XCircle : c.status === 'warning' ? AlertTriangle : c.status === 'skipped' ? MinusCircle : CircleDashed;
-  const iconColor = { ok: 'text-ok', bad: 'text-bad', warn: 'text-warn', run: 'text-run', neutral: 'text-fg-subtle', faint: 'text-fg-faint' }[meta.tone];
+  const iconColor = { ok: 'text-ok', bad: 'text-bad', warn: 'text-warn', needs: 'text-needs', run: 'text-run', neutral: 'text-fg-subtle', faint: 'text-fg-faint' }[meta.tone];
   return (
     <li>
       <details className="group" open={c.status === 'failed'}>

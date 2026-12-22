@@ -7,56 +7,99 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 
-const API = process.env.FORGE_API;
+const API = process.env.FORGE_API || process.env.FORGE_HOST_URL;
+const HOOK_URL = process.env.FORGE_HOOK_URL;
 const TOKEN = process.env.FORGE_AGENT_TOKEN;
+const DEMO_HOOKS = process.env.FORGE_DEMO_HOOKS !== '0';
 const WORKTREE = process.cwd();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function api(method, route, body) {
-  if (!API || !TOKEN) return null;
-  const res = await fetch(API + route, {
-    method,
-    headers: { 'x-forge-agent-token': TOKEN, ...(body ? { 'content-type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(10_000),
+function normalizeRel(p) {
+  return String(p).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').replace(/\/$/, '');
+}
+
+function globSegmentToRegExp(segment) {
+  const escaped = segment.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]');
+  return new RegExp(`^${escaped}$`);
+}
+
+function globMatches(filePath, pattern) {
+  const fileSegs = filePath.split('/');
+  const patSegs = pattern.split('/');
+  const match = (fi, pi) => {
+    if (pi === patSegs.length) return fi === fileSegs.length;
+    const seg = patSegs[pi];
+    if (seg === '**') {
+      return match(fi, pi + 1) || (fi < fileSegs.length && match(fi + 1, pi));
+    }
+    if (fi >= fileSegs.length) return false;
+    return globSegmentToRegExp(seg).test(fileSegs[fi]) && match(fi + 1, pi + 1);
+  };
+  return match(0, 0);
+}
+
+function pathMatchesOwned(rel, ownedPaths) {
+  if (!ownedPaths || !ownedPaths.length) return true;
+  const norm = normalizeRel(rel);
+  return ownedPaths.some((raw) => {
+    const scope = normalizeRel(raw);
+    if (!scope || scope === '.' || scope === '*') return true;
+    if (scope.includes('*') || scope.includes('?')) return globMatches(norm, scope);
+    return norm === scope || norm.startsWith(scope + '/');
   });
-  if (!res.ok) return null;
-  const ct = res.headers.get('content-type') ?? '';
-  return ct.includes('json') ? res.json() : res.text();
+}
+
+function resolveWorktreeTarget(rel) {
+  if (typeof rel !== 'string' || !rel.trim() || rel.includes('\0')) return null;
+  if (path.isAbsolute(rel) || /^[\\/]/.test(rel) || /^[a-zA-Z]:/.test(rel)) return null;
+  const root = path.resolve(WORKTREE);
+  const full = path.resolve(root, rel);
+  const relative = path.relative(root, full);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return null;
+  const norm = normalizeRel(relative);
+  if (norm === '.git' || norm.startsWith('.git/') || norm === '.forge' || norm.startsWith('.forge/')) return null;
+  return { full, norm };
+}
+
+async function api(method, route, body, timeoutMs = 10_000, fullUrl = null) {
+  const url = fullUrl ?? (API ? API.replace(/\/+$/, '') + route : null);
+  if (!url || !TOKEN) return null;
+  try {
+    const res = await fetch(url, {
+      method,
+      headers: { 'x-forge-agent-token': TOKEN, ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') ?? '';
+    return ct.includes('json') ? res.json() : res.text();
+  } catch {
+    return null;
+  }
+}
+
+async function callHook(eventType, body, timeoutMs = 10_000) {
+  const baseHook = HOOK_URL ? `${HOOK_URL.replace(/\/+$/, '')}/${eventType}` : null;
+  return api('POST', `/api/hooks/${eventType}`, body, timeoutMs, baseHook);
 }
 
 function log(msg) {
   process.stdout.write(`[simulator] ${msg}\n`);
 }
 
-function normalizeRel(p) {
-  return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
-}
-
-/**
- * Strictly checks whether `rel` falls within the task's assigned `ownedPaths`.
- * When `ownedPaths` is empty, the task is unrestricted.
- */
-function isPathInScope(rel, ownedPaths) {
-  const target = normalizeRel(rel);
-  if (!target || target.startsWith('/') || target.split('/').includes('..')) return false;
-  if (!ownedPaths || ownedPaths.length === 0) return true;
-  return ownedPaths.some((raw) => {
-    const base = normalizeRel(String(raw || '').replace(/\/\*+$/, ''));
-    if (!base) return false;
-    return target === base || target.startsWith(`${base}/`);
-  });
-}
-
-function ensureFile(rel, content, ownedPaths) {
-  const clean = normalizeRel(rel);
-  if (!isPathInScope(clean, ownedPaths)) {
-    log(`refusing out-of-scope write to ${clean} (owned: ${(ownedPaths || []).join(', ') || 'unrestricted'})`);
+function ensureFile(rel, content, ownedPaths = null) {
+  const resolved = resolveWorktreeTarget(rel);
+  if (!resolved) {
+    log(`skipped unsafe file path outside worktree: ${rel}`);
     return false;
   }
-  const full = path.join(WORKTREE, clean);
-  mkdirSync(path.dirname(full), { recursive: true });
-  writeFileSync(full, content, 'utf8');
+  if (ownedPaths && ownedPaths.length && !pathMatchesOwned(resolved.norm, ownedPaths)) {
+    log(`skipped out-of-scope file write (${resolved.norm} not in ${ownedPaths.join(', ')})`);
+    return false;
+  }
+  mkdirSync(path.dirname(resolved.full), { recursive: true });
+  writeFileSync(resolved.full, content, 'utf8');
   return true;
 }
 
@@ -134,9 +177,36 @@ async function main() {
   const pkg = hasPkg ? JSON.parse(readFileSync(pkgPath, 'utf8')) : null;
   const isDemoRepo = pkg?.name === 'forge-demo-app';
 
-  const ownsGuardImpl = ownedPaths.length > 0 && isPathInScope('src/guard.js', ownedPaths);
+  const writeWithHooks = async (fileRel, content, summary) => {
+    const pre = await callHook('PreToolUse', {
+      taskId: task.id,
+      missionId: task.missionId ?? null,
+      projectId: task.projectId ?? null,
+      toolName: 'Write',
+      targetPath: fileRel,
+      summary: summary ?? `Write ${fileRel}`,
+    });
+    if (pre?.decision === 'deny') {
+      log(`PreToolUse hook denied write to ${fileRel}: ${pre.reason ?? 'blocked by policy'}`);
+      return false;
+    }
+    const wrote = ensureFile(fileRel, content, ownedPaths);
+    if (!wrote) return false;
+    await callHook('PostToolUse', {
+      taskId: task.id,
+      missionId: task.missionId ?? null,
+      projectId: task.projectId ?? null,
+      toolName: 'Write',
+      targetPath: fileRel,
+      content,
+      summary: `Wrote ${fileRel} (${content.length} chars)`,
+    });
+    return true;
+  };
+
+  const ownsGuardImpl = ownedPaths.length > 0 && pathMatchesOwned('src/guard.js', ownedPaths);
   const ownedTestFile = ownedPaths.map((p) => normalizeRel(p.replace(/\/\*+$/, ''))).find((p) => isTestPath(p));
-  const ownsGuardTests = ownedPaths.length > 0 && (isPathInScope('test/guard.test.js', ownedPaths) || Boolean(ownedTestFile));
+  const ownsGuardTests = ownedPaths.length > 0 && (pathMatchesOwned('test/guard.test.js', ownedPaths) || Boolean(ownedTestFile));
   const ownedMarkdownFiles = ownedPaths.map((p) => normalizeRel(p)).filter((p) => p.toLowerCase().endsWith('.md'));
 
   if (isDemoRepo && ownsGuardImpl) {
@@ -146,10 +216,10 @@ async function main() {
     log(isRepair ? `applying repair after verification failure on attempt ${attempt - 1}` : `implementing ${fileRel}`);
     if (simulateBug) {
       // Intentional off-by-one bug on attempt 1 so independent verification catches it and routes back for repair!
-      ensureFile(
+      await writeWithHooks(
         fileRel,
         `export function checkRateLimit(count, limit = 5) {\n  // Attempt 1 bug: off-by-one boundary\n  return count <= limit + 1;\n}\n`,
-        ownedPaths,
+        `Draft ${fileRel}`,
       );
       await api('POST', '/api/agent/send', {
         to: 'human',
@@ -157,10 +227,10 @@ async function main() {
         body: `Drafted ${fileRel} with initial rate-limit check. Submitting for independent verification.`,
       });
     } else {
-      ensureFile(
+      await writeWithHooks(
         fileRel,
         `export function checkRateLimit(count, limit = 5) {\n  if (!Number.isFinite(count) || count < 0) return false;\n  return count < limit;\n}\n\nexport function sanitizeTokenHeader(header) {\n  if (typeof header !== 'string') return null;\n  const match = /^Bearer\\s+([A-Za-z0-9._-]+)$/.exec(header.trim());\n  return match ? match[1] : null;\n}\n`,
-        ownedPaths,
+        `Implement strict guard checks in ${fileRel}`,
       );
       await api('POST', '/api/agent/decide', {
         title: `Boundary validation in ${fileRel}`,
@@ -182,11 +252,11 @@ async function main() {
     const testSource = hasSanitizeTokenHeader
       ? `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { checkRateLimit, sanitizeTokenHeader } from '../src/guard.js';\n\ntest('rate limit enforces strict bound', () => {\n  assert.equal(checkRateLimit(0, 3), true);\n  assert.equal(checkRateLimit(2, 3), true);\n  assert.equal(checkRateLimit(3, 3), false);\n  assert.equal(checkRateLimit(4), true);\n  assert.equal(checkRateLimit(5), false);\n});\n\ntest('bearer header sanitization', () => {\n  assert.equal(sanitizeTokenHeader('Bearer abc_123'), 'abc_123');\n  assert.equal(sanitizeTokenHeader('Basic xyz'), null);\n});\n`
       : `import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { checkRateLimit } from '../src/guard.js';\n\ntest('checkRateLimit enforces strict less-than bound', () => {\n  assert.equal(checkRateLimit(0, 3), true);\n  assert.equal(checkRateLimit(2, 3), true);\n  assert.equal(checkRateLimit(3, 3), false);\n  assert.equal(checkRateLimit(4, 3), false);\n});\n\ntest('checkRateLimit applies default limit of 5', () => {\n  assert.equal(checkRateLimit(0), true);\n  assert.equal(checkRateLimit(4), true);\n  assert.equal(checkRateLimit(5), false);\n  assert.equal(checkRateLimit(6), false);\n});\n`;
-    ensureFile(testFile, testSource, ownedPaths);
+    await writeWithHooks(testFile, testSource, `Write regression tests in ${testFile}`);
   } else if (ownedMarkdownFiles.length > 0) {
     for (const mdFile of ownedMarkdownFiles) {
       log(`writing markdown documentation to ${mdFile}`);
-      ensureFile(mdFile, buildMarkdownDoc(task, attempt, mdFile), ownedPaths);
+      await writeWithHooks(mdFile, buildMarkdownDoc(task, attempt, mdFile), `Write documentation ${mdFile}`);
     }
   } else {
     // Generic safe implementation strictly inside the task's owned path so any target repo works cleanly
@@ -196,30 +266,68 @@ async function main() {
     const content = fileRel.toLowerCase().endsWith('.md')
       ? buildMarkdownDoc(task, attempt, fileRel)
       : `// Implemented by FORGE Local Simulator on attempt ${attempt} for: ${task.title}\nexport const status = 'ready';\n`;
-    ensureFile(fileRel, content, ownedPaths);
+    await writeWithHooks(fileRel, content, `Write deliverable ${fileRel}`);
   }
 
-  await sleep(450);
+  await sleep(300);
 
-  // Also satisfy any criterion expecting a specific file — strictly only if it falls within ownedPaths
+  // Demo-friendly guarded shell command step: pauses in Needs You until human approves/denies.
+  if (DEMO_HOOKS) {
+    const guardedCmd = 'npm install --dry-run';
+    log(`requesting PreToolUse hook approval for shell command: ${guardedCmd}`);
+    const cmdHook = await callHook(
+      'PreToolUse',
+      {
+        taskId: task.id,
+        missionId: task.missionId ?? null,
+        projectId: task.projectId ?? null,
+        toolName: 'Bash',
+        command: guardedCmd,
+        summary: `Guarded shell check for "${task.title}"`,
+        waitForApprovalMs: 45_000,
+      },
+      50_000,
+    );
+    if (cmdHook?.decision === 'allow') {
+      log(`shell command approved by hook/human: ${guardedCmd}`);
+    } else if (cmdHook?.decision === 'deny') {
+      log(`shell command denied; skipping safely (${cmdHook.reason ?? 'denied'})`);
+    } else if (cmdHook?.decision === 'ask') {
+      log(`shell command approval timed out; skipping safely`);
+    }
+  }
+
+  await sleep(250);
+
+  // Satisfy any criterion expecting a specific file ONLY if it stays inside worktree and owned scope.
   for (const c of task.acceptanceCriteria || []) {
     if (!c.expectFile) continue;
-    const expectedRel = normalizeRel(c.expectFile);
-    if (!isPathInScope(expectedRel, ownedPaths)) {
-      log(`skipping expectFile ${expectedRel} outside owned scope`);
+    const resolved = resolveWorktreeTarget(c.expectFile);
+    if (!resolved) {
+      log(`skipping unsafe expectFile outside worktree: ${c.expectFile}`);
       continue;
     }
-    if (!existsSync(path.join(WORKTREE, expectedRel))) {
-      const content = expectedRel.toLowerCase().endsWith('.md')
-        ? buildMarkdownDoc(task, attempt, expectedRel)
+    if (!existsSync(resolved.full)) {
+      const content = resolved.norm.toLowerCase().endsWith('.md')
+        ? buildMarkdownDoc(task, attempt, resolved.norm)
         : `// Generated for criterion: ${c.text}\nexport const status = 'ready';\n`;
-      ensureFile(expectedRel, content, ownedPaths);
+      await writeWithHooks(
+        resolved.norm,
+        content,
+        `Create expected criterion file ${resolved.norm}`,
+      );
     }
   }
 
   log(`reporting task ${task.id.slice(0, 8)} ready for independent verification`);
   await api('POST', '/api/agent/done', {
     summary: `Completed "${task.title}" (attempt ${attempt}) inside ${task.branchName ?? 'worktree'}. Ready for independent verification.`,
+  });
+  await callHook('Stop', {
+    taskId: task.id,
+    missionId: task.missionId ?? null,
+    projectId: task.projectId ?? null,
+    summary: `Simulator finished task "${task.title}" (attempt ${attempt}).`,
   });
   log('finished.');
 }

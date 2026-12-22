@@ -5,20 +5,28 @@ import path from 'node:path';
 import type {
   AgentMessage,
   AgentSession,
+  AnchoredComment,
   ApprovalRequest,
   ContextEntry,
+  CreateCommentRequest,
   CreateContextRequest,
+  CreateHandoffRequest,
   CreateMissionRequest,
   CreateProjectRequest,
   DecideApprovalRequest,
   GitDiffResult,
   GitReview,
+  HandoffRecord,
+  HookEvent,
   Mission,
+  ParticipantKind,
   Project,
   ProviderInfo,
   ResolveConflictRequest,
+  RoomRole,
   SendMessageRequest,
   Task,
+  UpdateCommentRequest,
   UpdateTaskPlanRequest,
   VerificationReport,
   VerifyConfig,
@@ -35,6 +43,36 @@ import { proposeTaskPlan } from './planner.ts';
 
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 } as const;
 const DEP_SATISFIED = new Set<Task['status']>(['review', 'done']);
+const EDITABLE_TASK_STATUSES = new Set<Task['status']>([
+  'draft',
+  'pending-approval',
+  'queued',
+  'blocked',
+  'failed',
+  'repair',
+  'cancelled',
+]);
+
+function hasDependencyCycle(taskId: string, nextDependsOn: string[], allTasks: Task[]): boolean {
+  if (nextDependsOn.includes(taskId)) return true;
+  const adj = new Map<string, string[]>();
+  for (const t of allTasks) {
+    adj.set(t.id, t.id === taskId ? nextDependsOn : t.dependsOn);
+  }
+  const visited = new Set<string>();
+  const stack = [...nextDependsOn];
+  while (stack.length) {
+    const curr = stack.pop()!;
+    if (curr === taskId) return true;
+    if (visited.has(curr)) continue;
+    visited.add(curr);
+    const deps = adj.get(curr) ?? [];
+    for (const d of deps) {
+      if (!visited.has(d)) stack.push(d);
+    }
+  }
+  return false;
+}
 
 export class ForgeError extends Error {
   readonly statusCode: number;
@@ -79,6 +117,12 @@ export class OrchestrationService extends EventEmitter<{
   changed: [projectId: string | null, reason: string];
   output: [sessionId: string, chunk: string, seq: number];
   verificationProgress: [taskId: string, checkName: string, status: 'passed' | 'failed' | 'skipped' | 'warning' | 'running'];
+  hookEvent: [event: HookEvent];
+  commentAdded: [comment: AnchoredComment];
+  commentUpdated: [comment: AnchoredComment];
+  handoffCreated: [handoff: HandoffRecord];
+  approvalCreated: [approval: ApprovalRequest];
+  approvalResolved: [approvalId: string, decision: 'approved' | 'denied', note: string | null, decidedBy: string];
 }> {
   readonly db: ForgeDb;
   readonly git: GitService;
@@ -179,6 +223,10 @@ export class OrchestrationService extends EventEmitter<{
       context: this.db.listContext(resolvedProjectId ?? undefined),
       providers: this.providersCache,
       audit: this.db.listAudit(80),
+      hooks: this.db.listHookEvents(resolvedProjectId ?? undefined, 200),
+      hookPolicies: this.db.listHookPolicies(resolvedProjectId ?? null),
+      comments: this.db.listComments(resolvedProjectId ?? undefined),
+      handoffs: this.db.listHandoffs(resolvedProjectId ?? undefined, 100),
       serverTime: Date.now(),
     };
   }
@@ -342,6 +390,17 @@ export class OrchestrationService extends EventEmitter<{
   async updateTask(taskId: string, patch: UpdateTaskPlanRequest, actor = 'human'): Promise<Task> {
     const task = this.db.getTask(taskId);
     if (!task) throw new ForgeError(404, 'Task not found');
+    if (!EDITABLE_TASK_STATUSES.has(task.status)) {
+      throw new ForgeError(409, `Task cannot be edited while in "${task.status}" status.`);
+    }
+    if (patch.dependsOn !== undefined) {
+      const uniqueDeps = [...new Set(patch.dependsOn.map((d) => d.trim()).filter(Boolean))];
+      const projectTasks = this.db.listTasks(task.projectId);
+      if (hasDependencyCycle(taskId, uniqueDeps, projectTasks)) {
+        throw new ForgeError(400, 'Dependency update would create a cycle.');
+      }
+      patch = { ...patch, dependsOn: uniqueDeps };
+    }
     const updated: Task = {
       ...task,
       title: patch.title !== undefined ? patch.title.trim() : task.title,
@@ -426,10 +485,36 @@ export class OrchestrationService extends EventEmitter<{
     }
     const mainDirty = project.isGitRepo ? await this.git.workspaceDirtyFiles(project.rootPath).catch(() => []) : [];
     const existing = this.db.listConflicts(projectId);
+    const existingOpenIds = new Set(existing.filter((c) => c.status === 'open').map((c) => c.id));
     const detected = detectConflicts(tasks, liveChanges, mainDirty);
     const reconciled = reconcileConflicts(projectId, missionId, existing, detected);
     for (const c of reconciled) {
       this.db.upsertConflict(c);
+      // Surface newly opened overlap conflicts as 'Overlap' hook events
+      if (
+        c.status === 'open'
+        && !existingOpenIds.has(c.id)
+        && (c.kind === 'file-ownership' || c.kind === 'live-diff')
+      ) {
+        this.recordHookEvent({
+          id: randomUUID(),
+          projectId,
+          missionId: c.missionId,
+          taskId: c.taskIds[0] ?? null,
+          sessionId: null,
+          agentName: 'conflict-detector',
+          eventType: 'Overlap',
+          toolName: null,
+          targetPath: c.paths[0] ?? null,
+          command: null,
+          summary: c.summary.slice(0, 500),
+          decision: c.severity === 'high' ? 'ask' : 'allow',
+          approvalId: null,
+          payloadJson: JSON.stringify({ conflictId: c.id, kind: c.kind, taskIds: c.taskIds, paths: c.paths }),
+          durationMs: 0,
+          createdAt: Date.now(),
+        });
+      }
     }
   }
 
@@ -696,6 +781,29 @@ export class OrchestrationService extends EventEmitter<{
       task.updatedAt = Date.now();
       this.db.upsertTask(task);
       await this.scanConflicts(project.id, task.missionId);
+      this.recordHookEvent({
+        id: randomUUID(),
+        projectId: project.id,
+        missionId: task.missionId,
+        taskId: task.id,
+        sessionId: task.sessionId,
+        agentName: actor,
+        eventType: 'Verification',
+        toolName: 'verifyTask',
+        targetPath: task.ownedPaths[0] ?? null,
+        command: null,
+        summary: `Verification ${report.overallStatus.toUpperCase()} (attempt ${report.attempt}): ${report.changedFiles.length} file(s), +${report.insertions}/-${report.deletions}`,
+        decision: report.overallStatus === 'passed' ? 'allow' : 'deny',
+        approvalId: null,
+        payloadJson: JSON.stringify({
+          verificationId: report.id,
+          overallStatus: report.overallStatus,
+          scopeViolations: report.scopeViolations,
+          secretFindings: report.secretFindings,
+        }),
+        durationMs: report.durationMs,
+        createdAt: Date.now(),
+      });
       this.db.audit(project.id, actor, `verify.${report.overallStatus}`, task.title, `attempt=${report.attempt}`);
       this.notify(project.id, 'verification-completed');
       void this.tick(project.id);
@@ -759,9 +867,27 @@ export class OrchestrationService extends EventEmitter<{
     return { task, commitHash: res.commitHash };
   }
 
-  // ---- Approvals, Messages & Context ----
+  // ---- Approvals, Hooks, Comments, Handoffs, Messages & Context ----
+  recordHookEvent(event: HookEvent): HookEvent {
+    this.db.addHookEvent(event);
+    if (!this.closed) {
+      this.emit('hookEvent', event);
+    }
+    return event;
+  }
+
+  createHookApproval(approval: ApprovalRequest): ApprovalRequest {
+    this.db.upsertApproval(approval);
+    this.db.audit(approval.projectId, approval.requestedBy, 'approval.request', approval.title, approval.description.slice(0, 200));
+    if (!this.closed) {
+      this.emit('approvalCreated', approval);
+    }
+    this.notify(approval.projectId, 'approval-requested');
+    return approval;
+  }
+
   async decideApproval(approvalId: string, req: DecideApprovalRequest, actor = 'human'): Promise<ApprovalRequest> {
-    const approval = this.db.listApprovals().find((a) => a.id === approvalId);
+    const approval = this.db.getApproval(approvalId);
     if (!approval) throw new ForgeError(404, 'Approval not found');
     approval.status = req.decision;
     approval.decidedBy = actor;
@@ -770,11 +896,197 @@ export class OrchestrationService extends EventEmitter<{
     this.db.upsertApproval(approval);
     this.db.audit(approval.projectId, actor, `approval.${req.decision}`, approval.title, req.note ?? '');
 
+    if (approval.kind === 'agent-action' || approval.hookEventId) {
+      this.recordHookEvent({
+        id: randomUUID(),
+        projectId: approval.projectId,
+        missionId: approval.missionId,
+        taskId: approval.taskId,
+        sessionId: approval.sessionId,
+        agentName: actor,
+        eventType: 'Approval',
+        toolName: approval.toolName ?? null,
+        targetPath: approval.targetPath ?? null,
+        command: approval.command ?? null,
+        summary: `${req.decision === 'approved' ? 'Approved' : 'Denied'} "${approval.title}" by ${actor}${req.note ? `: ${req.note}` : ''}`.slice(0, 500),
+        decision: req.decision === 'approved' ? 'allow' : 'deny',
+        approvalId: approval.id,
+        payloadJson: JSON.stringify({ approvalId: approval.id, decision: req.decision, note: req.note ?? null, hookEventId: approval.hookEventId ?? null }),
+        durationMs: approval.decidedAt - approval.createdAt,
+        createdAt: approval.decidedAt,
+      });
+    }
+
+    if (!this.closed) {
+      this.emit('approvalResolved', approval.id, req.decision, req.note ?? null, actor);
+    }
+
     if (approval.kind === 'plan' && approval.missionId && req.decision === 'approved') {
       await this.approveMission(approval.missionId, actor, req.note);
     }
     this.notify(approval.projectId, 'approval-decided');
     return approval;
+  }
+
+  getTaskContext(taskId: string): {
+    task: Task;
+    ownedPaths: string[];
+    siblingTasks: Array<{ id: string; title: string; status: Task['status']; ownedPaths: string[] }>;
+  } | null {
+    const task = this.db.getTask(taskId);
+    if (!task) return null;
+    const activeStatuses = new Set<Task['status']>(['queued', 'running', 'verifying', 'repair', 'review']);
+    const siblingTasks = this.db
+      .listTasks(task.projectId)
+      .filter((t) => t.id !== task.id && t.missionId === task.missionId && activeStatuses.has(t.status))
+      .map((t) => ({ id: t.id, title: t.title, status: t.status, ownedPaths: t.ownedPaths }));
+    return { task, ownedPaths: task.ownedPaths, siblingTasks };
+  }
+
+  recordHandoff(
+    input: CreateHandoffRequest,
+    from: { name: string; kind: ParticipantKind; sessionId?: string | null },
+  ): HandoffRecord {
+    const task = input.taskId ? this.db.getTask(input.taskId) : null;
+    const now = Date.now();
+    const handoff: HandoffRecord = {
+      id: randomUUID(),
+      projectId: input.projectId,
+      missionId: input.missionId ?? task?.missionId ?? null,
+      taskId: input.taskId ?? null,
+      fromName: from.name,
+      fromKind: from.kind,
+      toName: input.toName.trim().slice(0, 80),
+      toKind: input.toKind,
+      summary: input.summary.trim().slice(0, 2000),
+      branchName: input.branchName ?? task?.branchName ?? null,
+      worktreePath: input.worktreePath ?? task?.worktreePath ?? null,
+      decisions: (input.decisions ?? []).map((d) => d.trim()).filter(Boolean).slice(0, 20),
+      createdAt: now,
+    };
+    this.db.addHandoff(handoff);
+
+    // Emit handoff message in room feed
+    this.db.addMessage({
+      id: randomUUID(),
+      projectId: handoff.projectId,
+      missionId: handoff.missionId,
+      taskId: handoff.taskId,
+      fromKind: from.kind === 'agent' ? 'agent' : 'human',
+      fromId: from.sessionId ?? from.name,
+      fromName: from.name,
+      toTarget: 'all',
+      kind: 'handoff',
+      body: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}${handoff.branchName ? ` (branch: ${handoff.branchName})` : ''}`.slice(0, 4000),
+      createdAt: now,
+    });
+
+    this.recordHookEvent({
+      id: randomUUID(),
+      projectId: handoff.projectId,
+      missionId: handoff.missionId,
+      taskId: handoff.taskId,
+      sessionId: from.sessionId ?? null,
+      agentName: from.name,
+      eventType: 'Handoff',
+      toolName: null,
+      targetPath: handoff.worktreePath,
+      command: null,
+      summary: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}`.slice(0, 500),
+      decision: 'allow',
+      approvalId: null,
+      payloadJson: JSON.stringify({ handoffId: handoff.id, toName: handoff.toName, toKind: handoff.toKind, branchName: handoff.branchName }),
+      durationMs: 0,
+      createdAt: now,
+    });
+
+    this.db.audit(handoff.projectId, from.name, 'handoff.create', handoff.toName, handoff.summary.slice(0, 160));
+    if (!this.closed) {
+      this.emit('handoffCreated', handoff);
+    }
+    this.notify(handoff.projectId, 'handoff-created');
+    return handoff;
+  }
+
+  addComment(
+    input: CreateCommentRequest,
+    author: { id: string; name: string; role: RoomRole | 'agent' },
+  ): AnchoredComment {
+    const now = Date.now();
+    const body = input.body.trim().slice(0, 4000);
+    if (!body) throw new ForgeError(400, 'Comment body is required');
+    const comment: AnchoredComment = {
+      id: randomUUID(),
+      projectId: input.projectId,
+      missionId: input.missionId ?? null,
+      taskId: input.taskId ?? null,
+      targetType: input.targetType,
+      targetId: input.targetId,
+      lineNumber: input.lineNumber ?? null,
+      filePath: input.filePath ?? null,
+      authorId: author.id,
+      authorName: author.name,
+      authorRole: author.role,
+      body,
+      resolved: false,
+      createdAt: now,
+    };
+    this.db.addComment(comment);
+
+    // Route @agent mentions (or explicit sendToAgent) straight into matching agent inbox(es)
+    const mentions = [...body.matchAll(/@([A-Za-z0-9_.:-]+)/g)].map((m) => m[1]!.toLowerCase());
+    const projectSessions = this.sessions.list().filter((s) => s.projectId === input.projectId);
+    const targets = new Set<string>();
+    for (const s of projectSessions) {
+      const slug = s.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const idPrefix = s.id.slice(0, 8).toLowerCase();
+      if (
+        mentions.includes(s.id.toLowerCase())
+        || mentions.includes(idPrefix)
+        || mentions.includes(s.providerId.toLowerCase())
+        || mentions.includes(slug)
+        || mentions.some((m) => s.name.toLowerCase().includes(m))
+        || (input.sendToAgent && input.taskId && s.taskId === input.taskId)
+      ) {
+        targets.add(s.id);
+      }
+    }
+    if (targets.size === 0 && input.sendToAgent) {
+      targets.add(input.taskId ?? 'all');
+    }
+    for (const toTarget of targets) {
+      this.db.addMessage({
+        id: randomUUID(),
+        projectId: comment.projectId,
+        missionId: comment.missionId,
+        taskId: comment.taskId,
+        fromKind: author.role === 'agent' ? 'agent' : 'human',
+        fromId: author.id,
+        fromName: author.name,
+        toTarget,
+        kind: 'message',
+        body: `[Comment on ${comment.targetType}:${comment.filePath ?? comment.targetId}${comment.lineNumber ? `:${comment.lineNumber}` : ''}] ${body}`.slice(0, 4000),
+        createdAt: now,
+      });
+    }
+
+    this.db.audit(comment.projectId, author.name, 'comment.add', `${comment.targetType}:${comment.targetId}`, body.slice(0, 120));
+    if (!this.closed) {
+      this.emit('commentAdded', comment);
+    }
+    this.notify(comment.projectId, 'comment-added');
+    return comment;
+  }
+
+  updateComment(id: string, patch: UpdateCommentRequest, actor = 'human'): AnchoredComment {
+    const updated = this.db.updateComment(id, patch);
+    if (!updated) throw new ForgeError(404, 'Comment not found');
+    this.db.audit(updated.projectId, actor, 'comment.update', id, patch.resolved !== undefined ? `resolved=${patch.resolved}` : 'body edited');
+    if (!this.closed) {
+      this.emit('commentUpdated', updated);
+    }
+    this.notify(updated.projectId, 'comment-updated');
+    return updated;
   }
 
   sendMessage(input: SendMessageRequest, from: { kind: AgentMessage['fromKind']; id: string; name: string }): AgentMessage {

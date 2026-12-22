@@ -180,6 +180,11 @@ export interface ApprovalRequest {
   requestedBy: string;
   decidedBy: string | null;
   decisionNote: string | null;
+  /** Optional hook/tool context when triggered by PreToolUse or agent-action hooks. */
+  toolName?: string | null;
+  targetPath?: string | null;
+  command?: string | null;
+  hookEventId?: string | null;
   createdAt: number;
   decidedAt: number | null;
 }
@@ -285,6 +290,220 @@ export interface AuditEntry {
   createdAt: number;
 }
 
+// ---- Hooks & Policy Guardrails ----
+
+export type HookEventType =
+  | 'PreToolUse'
+  | 'PostToolUse'
+  | 'Stop'
+  | 'Verification'
+  | 'Approval'
+  | 'Overlap'
+  | 'Handoff';
+
+export type HookDecision = 'allow' | 'deny' | 'ask';
+
+export type HookRecipeKey =
+  | 'enforce-owned-paths'
+  | 'approve-shell-commands'
+  | 'auto-verify-on-stop'
+  | 'block-leaked-secrets'
+  | 'warn-overlapping-edits';
+
+export interface HookPolicy {
+  id: string;
+  projectId?: string | null;
+  name: string;
+  description: string;
+  enabled: boolean;
+  eventType: HookEventType;
+  action: HookDecision;
+  ruleKey: HookRecipeKey | (string & {});
+  updatedAt?: number;
+}
+
+export interface HookEvent {
+  id: string;
+  projectId: string | null;
+  missionId: string | null;
+  taskId: string | null;
+  sessionId: string | null;
+  agentName: string | null;
+  eventType: HookEventType;
+  toolName: string | null;
+  targetPath: string | null;
+  command: string | null;
+  summary: string;
+  decision: HookDecision;
+  approvalId: string | null;
+  payloadJson: string | null;
+  durationMs: number | null;
+  createdAt: number;
+}
+
+export interface HookDecisionRequest {
+  projectId?: string | null;
+  missionId?: string | null;
+  taskId?: string | null;
+  sessionId?: string | null;
+  agentName?: string | null;
+  eventType: HookEventType;
+  toolName?: string | null;
+  targetPath?: string | null;
+  command?: string | null;
+  content?: string | null;
+  summary?: string | null;
+  payload?: Record<string, unknown> | null;
+  /** Optional long-poll timeout (ms) when a hook returns decision: 'ask'. */
+  waitForApprovalMs?: number;
+}
+
+export interface HookDecisionResponse {
+  decision: HookDecision;
+  reason: string;
+  event: HookEvent;
+  approvalId: string | null;
+  matchedRuleKeys: string[];
+  overlappingTaskIds?: string[];
+}
+
+export interface UpdateHookPolicyRequest {
+  enabled?: boolean;
+  action?: HookDecision;
+  name?: string;
+  description?: string;
+}
+
+// ---- Multiplayer Room & Presence ----
+
+/** Canonical room role. Maps cleanly to legacy Role ('owner' -> 'host', 'member' -> 'editor', 'viewer' -> 'viewer'). */
+export type RoomRole = 'host' | 'editor' | 'viewer';
+
+export type ParticipantKind = 'human' | 'agent';
+
+export type ParticipantStatus = 'active' | 'idle' | 'working' | 'waiting' | 'offline';
+
+export interface RoomParticipant {
+  id: string;
+  displayName: string;
+  role: RoomRole;
+  kind: ParticipantKind;
+  color: string;
+  activeView: string | null;
+  activeTaskId: string | null;
+  status: ParticipantStatus;
+  connectedAt: number;
+  lastSeenAt: number;
+}
+
+export interface RoomInvite {
+  roomCode: string;
+  joinToken: string;
+  role: RoomRole;
+  lanUrls: string[];
+  localUrl: string;
+  expiresAt: number;
+  qrSvg: string;
+}
+
+export interface RoomInviteSummary {
+  id: string;
+  roomCode: string;
+  role: RoomRole;
+  expiresAt: number;
+  revoked: boolean;
+  usedCount: number;
+}
+
+export interface RoomState {
+  roomCode: string;
+  lanEnabled: boolean;
+  participants: RoomParticipant[];
+  invitesSummary: RoomInviteSummary[];
+}
+
+export interface CreateRoomInviteRequest {
+  role?: Exclude<RoomRole, 'host'>;
+  ttlMinutes?: number;
+}
+
+export interface JoinRoomRequest {
+  joinToken: string;
+  displayName: string;
+}
+
+export interface JoinRoomResponse {
+  token: string;
+  participant: RoomParticipant;
+  room: RoomState;
+}
+
+// ---- Collaboration Primitives (Comments & Handoffs) ----
+
+export type CommentTargetType = 'diff-line' | 'hook-event' | 'task' | 'message';
+
+export interface AnchoredComment {
+  id: string;
+  projectId: string;
+  missionId: string | null;
+  taskId: string | null;
+  targetType: CommentTargetType;
+  targetId: string;
+  lineNumber: number | null;
+  filePath: string | null;
+  authorId: string;
+  authorName: string;
+  authorRole: RoomRole | 'agent';
+  body: string;
+  resolved: boolean;
+  createdAt: number;
+}
+
+export interface CreateCommentRequest {
+  projectId: string;
+  missionId?: string | null;
+  taskId?: string | null;
+  targetType: CommentTargetType;
+  targetId: string;
+  lineNumber?: number | null;
+  filePath?: string | null;
+  body: string;
+  sendToAgent?: boolean;
+}
+
+export interface UpdateCommentRequest {
+  body?: string;
+  resolved?: boolean;
+}
+
+export interface HandoffRecord {
+  id: string;
+  projectId: string;
+  missionId: string | null;
+  taskId: string | null;
+  fromName: string;
+  fromKind: ParticipantKind;
+  toName: string;
+  toKind: ParticipantKind;
+  summary: string;
+  branchName: string | null;
+  worktreePath: string | null;
+  decisions: string[];
+  createdAt: number;
+}
+
+export interface CreateHandoffRequest {
+  projectId: string;
+  missionId?: string | null;
+  taskId?: string | null;
+  toName: string;
+  toKind: ParticipantKind;
+  summary: string;
+  branchName?: string | null;
+  worktreePath?: string | null;
+  decisions?: string[];
+}
+
 export interface WorkspaceSnapshot {
   projects: Project[];
   activeProjectId: string | null;
@@ -299,7 +518,17 @@ export interface WorkspaceSnapshot {
   providers: ProviderInfo[];
   audit: AuditEntry[];
   serverTime: number;
+  // Multiplayer & hooks extensions (optional for backwards compatibility)
+  hooks?: HookEvent[];
+  hookPolicies?: HookPolicy[];
+  participants?: RoomParticipant[];
+  comments?: AnchoredComment[];
+  handoffs?: HandoffRecord[];
+  room?: RoomState;
 }
+
+/** Alias for WorkspaceSnapshot. */
+export type AppSnapshot = WorkspaceSnapshot;
 
 // REST Request DTOs
 export interface CreateProjectRequest {
@@ -370,8 +599,24 @@ export interface SendMessageRequest {
 
 // WebSocket Events (Host -> Client)
 export type ServerEvent =
-  | { type: 'ready'; serverTime: number }
+  | { type: 'ready'; serverTime: number; participant?: RoomParticipant; room?: RoomState }
   | { type: 'state-changed'; projectId: string | null; reason: string }
   | { type: 'session-output'; sessionId: string; chunk: string; seq: number }
   | { type: 'verification-progress'; taskId: string; checkName: string; status: CheckStatus | 'running' }
+  | { type: 'hook-event'; event: HookEvent }
+  | { type: 'hook-policy-updated'; policy: HookPolicy }
+  | { type: 'presence-updated'; participants: RoomParticipant[] }
+  | { type: 'comment-added'; comment: AnchoredComment }
+  | { type: 'comment-updated'; comment: AnchoredComment }
+  | { type: 'handoff-created'; handoff: HandoffRecord }
+  | { type: 'room-updated'; room: RoomState }
   | { type: 'error'; message: string };
+
+/** Alias for ServerEvent. */
+export type HostEvent = ServerEvent;
+
+// WebSocket Messages (Client -> Host)
+export type ClientMessage =
+  | { type: 'auth'; token: string; displayName?: string }
+  | { type: 'stdin'; sessionId: string; input: string }
+  | { type: 'presence-update'; activeView: string | null; activeTaskId?: string | null; status?: ParticipantStatus };

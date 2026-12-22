@@ -1,5 +1,5 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -78,6 +78,7 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SCRYPT_KEYLEN = 64;
 const LOGIN_MAX_FAILURES = 5;
+const LOGIN_MAX_IP_FAILURES = 15;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 // Precomputed-shape dummy so unknown-email logins cost the same scrypt work.
 const DUMMY_HASH = `scrypt:${'00'.repeat(16)}:${'00'.repeat(SCRYPT_KEYLEN)}`;
@@ -152,8 +153,17 @@ export class OnboardingStore {
   private save(): void {
     mkdirSync(path.dirname(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(this.state, null, 2), { encoding: 'utf8', mode: 0o600 });
-    renameSync(tmp, this.filePath);
+    try {
+      writeFileSync(tmp, JSON.stringify(this.state, null, 2), { encoding: 'utf8', mode: 0o600 });
+      renameSync(tmp, this.filePath);
+    } catch (err) {
+      try {
+        if (existsSync(tmp)) unlinkSync(tmp);
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
+    }
   }
 
   status(): OnboardingStatus {
@@ -203,14 +213,26 @@ export class OnboardingStore {
     return this.status();
   }
 
+  private pruneLoginFailures(now: number): void {
+    for (const [k, timestamps] of this.loginFailures) {
+      const fresh = timestamps.filter((t) => now - t < LOGIN_WINDOW_MS);
+      if (fresh.length === 0) this.loginFailures.delete(k);
+      else if (fresh.length !== timestamps.length) this.loginFailures.set(k, fresh);
+    }
+  }
+
   /** Returns the public account on success; throws generic 401 / 429 otherwise. */
   login(emailInput: unknown, passwordInput: unknown, rateKey: string): PublicAccount {
     const email = typeof emailInput === 'string' ? emailInput.trim().toLowerCase() : '';
     const password = typeof passwordInput === 'string' ? passwordInput : '';
     const now = Date.now();
+    this.pruneLoginFailures(now);
+
     const key = `${rateKey}:${email}`;
-    const failures = (this.loginFailures.get(key) ?? []).filter((t) => now - t < LOGIN_WINDOW_MS);
-    if (failures.length >= LOGIN_MAX_FAILURES) {
+    const ipKey = `ip:${rateKey}`;
+    const failures = this.loginFailures.get(key) ?? [];
+    const ipFailures = this.loginFailures.get(ipKey) ?? [];
+    if (failures.length >= LOGIN_MAX_FAILURES || ipFailures.length >= LOGIN_MAX_IP_FAILURES) {
       throw new OnboardingError(429, 'Too many failed login attempts. Try again in a few minutes.');
     }
 
@@ -222,7 +244,9 @@ export class OnboardingStore {
 
     if (!matches || !account) {
       failures.push(now);
+      ipFailures.push(now);
       this.loginFailures.set(key, failures);
+      this.loginFailures.set(ipKey, ipFailures);
       throw new OnboardingError(401, 'Invalid email or password.');
     }
     this.loginFailures.delete(key);

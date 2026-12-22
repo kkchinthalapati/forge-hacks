@@ -33,7 +33,11 @@ const splitLines = (s: string) =>
 export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTasks, providers, onClose, onSaved, onError }) => {
   const isNew = !task;
   const defaultProvider =
-    providers.find((p) => p.kind === 'simulator')?.id ?? providers.find((p) => p.installed)?.id ?? providers[0]?.id ?? '';
+    providers.find((p) => p.kind === 'cli' && p.installed)?.id ??
+    providers.find((p) => p.kind === 'simulator')?.id ??
+    providers.find((p) => p.installed)?.id ??
+    providers[0]?.id ??
+    '';
 
   const [title, setTitle] = useState(task?.title ?? '');
   const [description, setDescription] = useState(task?.description ?? '');

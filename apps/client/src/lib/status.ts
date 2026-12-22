@@ -1,12 +1,23 @@
-import type { AgentState, CheckStatus, ConflictKind, MissionStatus, TaskStatus } from '@forge/protocol';
+import type {
+  AgentState,
+  CheckStatus,
+  ConflictKind,
+  HookDecision,
+  HookEventType,
+  MissionStatus,
+  ParticipantStatus,
+  RoomRole,
+  TaskStatus,
+} from '@forge/protocol';
 
-export type Tone = 'ok' | 'run' | 'warn' | 'bad' | 'neutral' | 'faint';
+export type Tone = 'ok' | 'run' | 'warn' | 'needs' | 'bad' | 'neutral' | 'faint';
 
 /** Tailwind classes per tone. Kept literal so Tailwind can see them. */
 export const toneClass: Record<Tone, { dot: string; text: string; badge: string }> = {
   ok: { dot: 'bg-ok', text: 'text-ok', badge: 'border-ok/25 bg-ok/10 text-ok' },
   run: { dot: 'bg-run', text: 'text-run', badge: 'border-run/25 bg-run/10 text-run' },
   warn: { dot: 'bg-warn', text: 'text-warn', badge: 'border-warn/25 bg-warn/10 text-warn' },
+  needs: { dot: 'bg-needs', text: 'text-needs', badge: 'border-needs/35 bg-needs/12 text-needs' },
   bad: { dot: 'bg-bad', text: 'text-bad', badge: 'border-bad/25 bg-bad/10 text-bad' },
   neutral: { dot: 'bg-fg-subtle', text: 'text-fg-muted', badge: 'border-line-strong bg-raised text-fg-muted' },
   faint: { dot: 'bg-fg-faint', text: 'text-fg-subtle', badge: 'border-line bg-surface text-fg-subtle' },
@@ -78,8 +89,9 @@ export function agentStateMeta(state: AgentState): StatusMeta {
     case 'failed':
       return { label: 'Failed', tone: 'bad', hint: 'Agent exited with an error.' };
     case 'waiting-approval':
+      return { label: 'Needs you', tone: 'needs', live: true, hint: 'Paused on a hook approval gate.' };
     case 'waiting-input':
-      return { label: 'Waiting', tone: 'warn', hint: 'Agent is waiting on a human.' };
+      return { label: 'Waiting', tone: 'warn', live: true, hint: 'Agent is waiting on a human.' };
     case 'stopped':
       return { label: 'Stopped', tone: 'faint', hint: 'Stopped by a human.' };
     default:
@@ -117,8 +129,123 @@ export function conflictKindLabel(kind: ConflictKind): string {
   }
 }
 
+export function hookDecisionMeta(decision: HookDecision): { label: string; tone: Tone } {
+  switch (decision) {
+    case 'allow':
+      return { label: 'allow', tone: 'ok' };
+    case 'deny':
+      return { label: 'deny', tone: 'bad' };
+    case 'ask':
+      return { label: 'ask', tone: 'needs' };
+  }
+}
+
+export function hookEventTone(type: HookEventType): Tone {
+  switch (type) {
+    case 'PreToolUse':
+      return 'run';
+    case 'PostToolUse':
+      return 'neutral';
+    case 'Approval':
+      return 'needs';
+    case 'Overlap':
+      return 'warn';
+    case 'Verification':
+      return 'ok';
+    case 'Stop':
+      return 'faint';
+    case 'Handoff':
+      return 'run';
+  }
+}
+
+export function participantStatusTone(status: ParticipantStatus): Tone {
+  switch (status) {
+    case 'working':
+      return 'run';
+    case 'waiting':
+      return 'needs';
+    case 'active':
+      return 'ok';
+    case 'idle':
+      return 'warn';
+    case 'offline':
+      return 'faint';
+  }
+}
+
+export function roleLabel(role: RoomRole | 'agent'): string {
+  switch (role) {
+    case 'host':
+      return 'Host';
+    case 'editor':
+      return 'Editor';
+    case 'viewer':
+      return 'Viewer';
+    case 'agent':
+      return 'Agent';
+  }
+}
+
+export function roleTone(role: RoomRole | 'agent'): Tone {
+  switch (role) {
+    case 'host':
+      return 'ok';
+    case 'editor':
+      return 'run';
+    case 'viewer':
+      return 'neutral';
+    case 'agent':
+      return 'warn';
+  }
+}
+
 export const EDITABLE_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set(['draft', 'pending-approval']);
 export const LIVE_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set(['running', 'verifying', 'repair']);
+
+export const DEFAULT_HOOK_RECIPES: Array<{
+  ruleKey: string;
+  name: string;
+  description: string;
+  eventType: HookEventType;
+  defaultAction: HookDecision;
+}> = [
+  {
+    ruleKey: 'enforce-owned-paths',
+    name: 'Block edits outside owned paths',
+    description: 'Checks PreToolUse file edits against each task’s ownedPaths globs before writing.',
+    eventType: 'PreToolUse',
+    defaultAction: 'deny',
+  },
+  {
+    ruleKey: 'approve-shell-commands',
+    name: 'Require approval for shell commands',
+    description: 'Pauses agent Bash/shell executions and raises a Needs You approval gate.',
+    eventType: 'PreToolUse',
+    defaultAction: 'ask',
+  },
+  {
+    ruleKey: 'auto-verify-on-stop',
+    name: 'Auto-verify on Stop',
+    description: 'Triggers independent scope, secret, test, and build checks when an agent stops.',
+    eventType: 'Stop',
+    defaultAction: 'allow',
+  },
+  {
+    ruleKey: 'block-leaked-secrets',
+    name: 'Block leaked secrets',
+    description: 'Scans tool payloads and diffs for API keys, tokens, and private credentials.',
+    eventType: 'PostToolUse',
+    defaultAction: 'deny',
+  },
+  {
+    ruleKey: 'warn-overlapping-edits',
+    name: 'Warn on overlapping edits',
+    description: 'Detects concurrent edits across teammates’ and agents’ active worktrees.',
+    eventType: 'Overlap',
+    defaultAction: 'ask',
+  },
+];
 
 export function relativeTime(ts: number, now = Date.now()): string {
   const diff = Math.max(0, Math.floor((now - ts) / 1000));
