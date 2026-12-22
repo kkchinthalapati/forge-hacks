@@ -290,24 +290,24 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
   return (
     <div className="mx-auto flex min-h-full max-w-2xl flex-col bg-canvas text-fg">
       {/* Sticky mobile header */}
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-4 py-3 backdrop-blur">
-        <div className="flex min-w-0 items-center gap-2.5">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 py-2.5 backdrop-blur sm:px-4 sm:py-3">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas">F</span>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate mono text-[12.5px] font-semibold text-fg">{room?.roomCode ?? 'FORGE'}</span>
+            <div className="flex items-center gap-1.5">
+              <span className="truncate mono text-[12px] font-semibold text-fg sm:text-[12.5px]">{room?.roomCode ?? 'FORGE'}</span>
               <RoleBadge role={session.role} />
             </div>
-            <div className="flex items-center gap-1.5 text-[11px] text-fg-faint">
+            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-faint">
               <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
-              {conn === 'live' ? 'Live' : conn === 'connecting' ? 'Connecting…' : 'Offline'}
-              <span>· {session.displayName}</span>
+              <span className="shrink-0">{conn === 'live' ? 'Live' : conn === 'connecting' ? 'Connecting…' : 'Offline'}</span>
+              <span className="truncate">· {session.displayName}</span>
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button size="sm" variant="secondary" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
-            Desktop
+        <div className="flex shrink-0 items-center gap-1">
+          <Button size="sm" variant="secondary" aria-label="Open desktop view" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
+            <span className="hidden sm:inline">Desktop</span>
           </Button>
           <Button size="sm" variant="ghost" aria-label="Leave room" onClick={leave}>
             <LogOut className="h-3.5 w-3.5" />
@@ -396,7 +396,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
 
       {/* Bottom quick mention bar */}
       {!isViewer && (
-        <div className="fixed bottom-0 left-0 right-0 border-t border-line bg-surface/95 p-3 backdrop-blur">
+        <div className="fixed bottom-0 left-0 right-0 border-t border-line bg-surface/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur">
           <div className="mx-auto flex max-w-2xl items-center gap-2">
             <MentionInput
               value={draft}

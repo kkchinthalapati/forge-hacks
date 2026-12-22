@@ -245,7 +245,7 @@ export const PageHeader: React.FC<{ title: string; description?: React.ReactNode
       <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
       {description && <p className="mt-0.5 max-w-2xl text-[12.5px] leading-relaxed text-fg-subtle">{description}</p>}
     </div>
-    {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+    {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
   </div>
 );
 
@@ -348,6 +348,8 @@ export const Modal: React.FC<{
   onSubmit?: (e: React.FormEvent) => void;
 }> = ({ title, description, onClose, children, footer, width = 'md', onSubmit }) => {
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const titleId = useId();
 
   useEffect(() => {
@@ -356,8 +358,9 @@ export const Modal: React.FC<{
     first?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -399,7 +402,7 @@ export const Modal: React.FC<{
             </IconButton>
           </div>
           <div className="space-y-4 px-5 py-4">{children}</div>
-          {footer && <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
+          {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
         </Body>
       </div>
     </div>
