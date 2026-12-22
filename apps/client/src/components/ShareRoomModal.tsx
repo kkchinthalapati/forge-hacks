@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type { RoomInvite, RoomRole, RoomState } from '@forge/protocol';
 import { Check, Copy, Link2, Shield, Terminal, Trash2, UserMinus, Users } from 'lucide-react';
-import { api, svgToDataUrl } from '../lib/api.ts';
+import { api, svgToDataUrl, type CloudBrainStatusResponse } from '../lib/api.ts';
 import { relativeTime } from '../lib/status.ts';
 import { Badge, Button, Modal, ParticipantAvatar, RoleBadge, Segmented, cx } from './ui.tsx';
 
@@ -36,6 +36,24 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   const [claudeSnippet, setClaudeSnippet] = useState<string>('');
   const [claudeLoading, setClaudeLoading] = useState(false);
   const [claudeError, setClaudeError] = useState<string | null>(null);
+  const [cloudStatus, setCloudStatus] = useState<CloudBrainStatusResponse | null>(null);
+  const [cloudError, setCloudError] = useState(false);
+
+  useEffect(() => {
+    if (cloudStatus || cloudError) return;
+    let active = true;
+    api
+      .getCloudStatus()
+      .then((s) => {
+        if (active) setCloudStatus(s);
+      })
+      .catch(() => {
+        if (active) setCloudError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [cloudStatus, cloudError]);
 
   const copy = (key: string, text: string) => {
     navigator.clipboard
@@ -175,10 +193,16 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                 <div className="text-[11px] uppercase tracking-[0.06em] text-fg-faint">Room code</div>
                 <div className="mt-0.5 mono text-[22px] font-semibold tracking-[0.14em] text-fg">{room.roomCode}</div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={room.lanEnabled ? 'ok' : 'warn'}>
                   {room.lanEnabled ? 'LAN active' : 'Loopback only'}
                 </Badge>
+                {cloudStatus && (
+                  <Badge tone={cloudStatus.mode === 'cloud' ? 'ok' : 'neutral'}>
+                    Zero-code · {cloudStatus.mode === 'cloud' ? 'Cloud Relay' : cloudStatus.mode === 'lan' ? 'LAN' : 'Local'}
+                    {cloudStatus.e2eeEnabled ? ' · E2EE' : ''}
+                  </Badge>
+                )}
                 <Button
                   size="sm"
                   variant="secondary"

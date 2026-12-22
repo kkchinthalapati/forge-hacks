@@ -18,7 +18,7 @@ import {
   SlidersHorizontal,
   Terminal,
 } from 'lucide-react';
-import { api } from '../lib/api.ts';
+import { api, type AuditVerifyResponse } from '../lib/api.ts';
 import {
   DEFAULT_HOOK_RECIPES,
   duration,
@@ -68,6 +68,26 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
   const [showRecipes, setShowRecipes] = useState(true);
   const [busyRule, setBusyRule] = useState<string | null>(null);
   const [commentTargetId, setCommentTargetId] = useState<string | null>(null);
+  const [auditState, setAuditState] = useState<AuditVerifyResponse | null>(null);
+  const [verifyingAudit, setVerifyingAudit] = useState(false);
+
+  const runAuditVerify = async () => {
+    setVerifyingAudit(true);
+    try {
+      const res = await api.verifyAuditChain(projectId);
+      setAuditState(res);
+      notify(
+        res.valid ? 'ok' : 'err',
+        res.valid
+          ? `Audit chain verified (${res.total} event${res.total === 1 ? '' : 's'}, SHA-256 ${res.headHash.slice(0, 10)}…).`
+          : `Audit chain invalid${res.reason ? `: ${res.reason}` : '.'}`,
+      );
+    } catch (err) {
+      notify('err', (err as Error).message);
+    } finally {
+      setVerifyingAudit(false);
+    }
+  };
 
   const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const commentsByEvent = useMemo(() => {
@@ -155,14 +175,37 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
         title="Live hooks & guardrails"
         description="Real-time stream of PreToolUse, PostToolUse, Approval, Overlap, Verification, Stop, and Handoff events — plus live policy toggles enforced on every agent action."
         actions={
-          <Button
-            size="sm"
-            variant={showRecipes ? 'secondary' : 'ghost'}
-            icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
-            onClick={() => setShowRecipes((v) => !v)}
-          >
-            {showRecipes ? 'Hide recipes' : 'Hook recipes'}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={runAuditVerify}
+              disabled={verifyingAudit}
+              title={auditState ? `Head SHA-256: ${auditState.headHash}` : 'Verify tamper-evident SHA-256 hook audit chain'}
+              className={cx(
+                'inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 mono text-[11.5px] font-medium transition-colors disabled:opacity-60',
+                auditState?.valid === false
+                  ? 'border-bad/40 bg-bad/10 text-bad hover:bg-bad/15'
+                  : auditState?.valid
+                    ? 'border-ok/35 bg-ok/10 text-ok hover:bg-ok/15'
+                    : 'border-line bg-surface text-fg-subtle hover:bg-raised hover:text-fg',
+              )}
+            >
+              <Shield className="h-3.5 w-3.5" />
+              {verifyingAudit
+                ? 'Verifying…'
+                : auditState
+                  ? `${auditState.valid ? '✓' : '✕'} ${auditState.total} · ${auditState.algorithm} ${auditState.headHash.slice(0, 8)}`
+                  : 'Verify audit chain'}
+            </button>
+            <Button
+              size="sm"
+              variant={showRecipes ? 'secondary' : 'ghost'}
+              icon={<SlidersHorizontal className="h-3.5 w-3.5" />}
+              onClick={() => setShowRecipes((v) => !v)}
+            >
+              {showRecipes ? 'Hide recipes' : 'Hook recipes'}
+            </Button>
+          </div>
         }
       />
 
