@@ -164,7 +164,13 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const MAX_SUMMARY_LEN = 1000;
 const MAX_BODY_LEN = 4000;
 const MAX_PATH_LEN = 256;
-const MAX_NAME_LEN = 128;
+const MAX_NAME_LEN = 100;
+const MAX_DISPLAY_NAME_LEN = 80;
+const MAX_ID_LEN = 120;
+const MAX_TARGET_ID_LEN = 160;
+const MAX_TITLE_LEN = 240;
+const MAX_BRANCH_LEN = 180;
+const MAX_DESCRIPTION_LEN = 2000;
 const MAX_DECISIONS = 25;
 
 /**
@@ -362,14 +368,14 @@ export class CloudSyncClient {
       typeof createdAtRaw === 'number' ? Math.trunc(createdAtRaw) : createdAtRaw;
     const sanitized: AuditHookEventInput = {
       eventType: this.sanitizeText(String(event.eventType), MAX_NAME_LEN),
-      taskId: this.sanitizeOptional(event.taskId, MAX_NAME_LEN),
+      taskId: this.sanitizeOptional(event.taskId, MAX_ID_LEN),
       agentName: this.sanitizeOptional(event.agentName, MAX_NAME_LEN),
       toolName: this.sanitizeOptional(event.toolName, MAX_NAME_LEN),
       targetPath: this.sanitizeOptional(event.targetPath, MAX_PATH_LEN),
       command: this.sanitizeOptional(event.command, MAX_SUMMARY_LEN),
-      summary: this.sanitizeOptional(event.summary, MAX_SUMMARY_LEN),
+      summary: this.sanitizeText(event.summary ?? '', MAX_SUMMARY_LEN),
       decision: this.sanitizeText(String(event.decision), MAX_NAME_LEN),
-      approvalId: this.sanitizeOptional(event.approvalId, MAX_NAME_LEN),
+      approvalId: this.sanitizeOptional(event.approvalId, MAX_ID_LEN),
       createdAt: createdAtForChain,
     };
 
@@ -383,11 +389,11 @@ export class CloudSyncClient {
       table: 'hook_events',
       data: {
         room_id: this.roomId,
-        event_id: this.sanitizeOptional(event.id, MAX_NAME_LEN),
-        project_id: this.sanitizeOptional(event.projectId, MAX_NAME_LEN),
-        mission_id: this.sanitizeOptional(event.missionId, MAX_NAME_LEN),
+        event_id: this.sanitizeOptional(event.id, MAX_ID_LEN),
+        project_id: this.sanitizeOptional(event.projectId, MAX_ID_LEN),
+        mission_id: this.sanitizeOptional(event.missionId, MAX_ID_LEN),
         task_id: sanitized.taskId,
-        session_id: this.sanitizeOptional(event.sessionId, MAX_NAME_LEN),
+        session_id: this.sanitizeOptional(event.sessionId, MAX_ID_LEN),
         agent_name: sanitized.agentName,
         event_type: sanitized.eventType,
         tool_name: sanitized.toolName,
@@ -424,19 +430,19 @@ export class CloudSyncClient {
       table: 'anchored_comments',
       data: {
         room_id: this.roomId,
-        comment_id: this.sanitizeOptional(comment.id, MAX_NAME_LEN),
-        project_id: this.sanitizeOptional(comment.projectId, MAX_NAME_LEN),
-        mission_id: this.sanitizeOptional(comment.missionId, MAX_NAME_LEN),
-        task_id: this.sanitizeOptional(comment.taskId, MAX_NAME_LEN),
+        comment_id: this.sanitizeOptional(comment.id, MAX_ID_LEN),
+        project_id: this.sanitizeOptional(comment.projectId, MAX_ID_LEN),
+        mission_id: this.sanitizeOptional(comment.missionId, MAX_ID_LEN),
+        task_id: this.sanitizeOptional(comment.taskId, MAX_ID_LEN),
         target_type: this.sanitizeText(String(comment.targetType), MAX_NAME_LEN),
-        target_id: this.sanitizeText(String(comment.targetId), MAX_NAME_LEN),
+        target_id: this.sanitizeText(String(comment.targetId), MAX_TARGET_ID_LEN),
         line_number:
           typeof comment.lineNumber === 'number' && Number.isFinite(comment.lineNumber)
             ? Math.trunc(comment.lineNumber)
             : null,
         file_path: this.sanitizeOptional(comment.filePath, MAX_PATH_LEN),
-        author_id: this.sanitizeText(comment.authorId, MAX_NAME_LEN),
-        author_name: this.sanitizeText(comment.authorName, MAX_NAME_LEN),
+        author_id: this.sanitizeText(comment.authorId, MAX_ID_LEN),
+        author_name: this.sanitizeText(comment.authorName, MAX_DISPLAY_NAME_LEN),
         author_role: this.sanitizeText(String(comment.authorRole), MAX_NAME_LEN),
         body: wireBody,
         is_e2ee: isE2ee,
@@ -462,17 +468,17 @@ export class CloudSyncClient {
       table: 'handoffs',
       data: {
         room_id: this.roomId,
-        handoff_id: this.sanitizeOptional(handoff.id, MAX_NAME_LEN),
-        project_id: this.sanitizeOptional(handoff.projectId, MAX_NAME_LEN),
-        mission_id: this.sanitizeOptional(handoff.missionId, MAX_NAME_LEN),
-        task_id: this.sanitizeOptional(handoff.taskId, MAX_NAME_LEN),
-        from_name: this.sanitizeText(handoff.fromName, MAX_NAME_LEN),
+        handoff_id: this.sanitizeOptional(handoff.id, MAX_ID_LEN),
+        project_id: this.sanitizeOptional(handoff.projectId, MAX_ID_LEN),
+        mission_id: this.sanitizeOptional(handoff.missionId, MAX_ID_LEN),
+        task_id: this.sanitizeOptional(handoff.taskId, MAX_ID_LEN),
+        from_name: this.sanitizeText(handoff.fromName, MAX_DISPLAY_NAME_LEN),
         from_kind: this.sanitizeText(String(handoff.fromKind), MAX_NAME_LEN),
-        to_name: this.sanitizeText(handoff.toName, MAX_NAME_LEN),
+        to_name: this.sanitizeText(handoff.toName, MAX_DISPLAY_NAME_LEN),
         to_kind: this.sanitizeText(String(handoff.toKind), MAX_NAME_LEN),
         summary: wireSummary,
         is_e2ee: isE2ee,
-        branch_name: this.sanitizeOptional(handoff.branchName, MAX_NAME_LEN),
+        branch_name: this.sanitizeOptional(handoff.branchName, MAX_BRANCH_LEN),
         decisions,
         created_at: handoff.createdAt ?? this.now(),
       },
@@ -485,14 +491,14 @@ export class CloudSyncClient {
       table: 'approvals',
       data: {
         room_id: this.roomId,
-        approval_id: this.sanitizeOptional(approval.id, MAX_NAME_LEN),
-        project_id: this.sanitizeOptional(approval.projectId, MAX_NAME_LEN),
-        mission_id: this.sanitizeOptional(approval.missionId, MAX_NAME_LEN),
-        task_id: this.sanitizeOptional(approval.taskId, MAX_NAME_LEN),
-        session_id: this.sanitizeOptional(approval.sessionId, MAX_NAME_LEN),
+        approval_id: this.sanitizeOptional(approval.id, MAX_ID_LEN),
+        project_id: this.sanitizeOptional(approval.projectId, MAX_ID_LEN),
+        mission_id: this.sanitizeOptional(approval.missionId, MAX_ID_LEN),
+        task_id: this.sanitizeOptional(approval.taskId, MAX_ID_LEN),
+        session_id: this.sanitizeOptional(approval.sessionId, MAX_ID_LEN),
         kind: this.sanitizeText(String(approval.kind), MAX_NAME_LEN),
-        title: this.sanitizeText(approval.title, MAX_SUMMARY_LEN),
-        description: this.sanitizeText(approval.description, MAX_BODY_LEN),
+        title: this.sanitizeText(approval.title, MAX_TITLE_LEN),
+        description: this.sanitizeText(approval.description, MAX_DESCRIPTION_LEN),
         status: this.sanitizeText(String(approval.status), MAX_NAME_LEN),
         requested_by: this.sanitizeText(approval.requestedBy, MAX_NAME_LEN),
         decided_by: this.sanitizeOptional(approval.decidedBy, MAX_NAME_LEN),
@@ -500,7 +506,7 @@ export class CloudSyncClient {
         tool_name: this.sanitizeOptional(approval.toolName, MAX_NAME_LEN),
         target_path: this.sanitizeOptional(approval.targetPath, MAX_PATH_LEN),
         command: this.sanitizeOptional(approval.command, MAX_SUMMARY_LEN),
-        hook_event_id: this.sanitizeOptional(approval.hookEventId, MAX_NAME_LEN),
+        hook_event_id: this.sanitizeOptional(approval.hookEventId, MAX_ID_LEN),
         created_at: approval.createdAt ?? this.now(),
         decided_at: approval.decidedAt ?? null,
         expires_at:
@@ -563,9 +569,26 @@ export class CloudSyncClient {
           };
         }
 
+        let acceptedCount = batch.length;
+        try {
+          const payload = (await res.json()) as {
+            synced?: Partial<Record<CloudSyncItem['table'], number>>;
+            rejected?: Array<{ table?: string; reason?: string }>;
+          };
+          if (payload && payload.synced && typeof payload.synced === 'object') {
+            const total = Object.values(payload.synced).reduce<number>(
+              (acc, n) => acc + (typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : 0),
+              0,
+            );
+            acceptedCount = total;
+          }
+        } catch {
+          // Response body may be empty or non-JSON in lightweight mocks; fall back to batch.length.
+        }
+
         this.queue.splice(0, batch.length);
-        flushed += batch.length;
-        this.syncedCount += batch.length;
+        flushed += acceptedCount;
+        this.syncedCount += acceptedCount;
         this.consecutiveFailures = 0;
         this.nextAttemptAt = 0;
         this.connected = true;

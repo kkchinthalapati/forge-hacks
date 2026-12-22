@@ -49,3 +49,8 @@ verify_jwt = true
 [functions.webhook-trigger]
 # External GitHub/Slack webhooks cannot send Supabase JWTs; authenticates via HMAC-SHA256.
 verify_jwt = false
+
+[functions.forge-sync]
+# Local FORGE hosts cannot hold human user JWTs; authenticates per-laptop `x-forge-device-key`
+# via SHA-256 lookup against `public.host_devices` (`revoked_at IS NULL`).
+verify_jwt = false
