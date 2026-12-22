@@ -396,6 +396,31 @@ revoke all on function private.is_room_member(uuid, text[]) from anon;
 grant execute on function private.is_room_member(uuid, text[]) to authenticated;
 grant execute on function private.is_room_member(uuid, text[]) to service_role;
 
+-- Recursion-free lookup of the caller's existing membership role for `WITH CHECK`.
+create or replace function private.current_member_role(
+  p_member_id uuid,
+  p_room_id uuid
+)
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select rm.role
+  from public.room_members rm
+  where (select auth.uid()) is not null
+    and rm.id = p_member_id
+    and rm.room_id = p_room_id
+    and rm.user_id = (select auth.uid())
+  limit 1;
+$$;
+
+revoke all on function private.current_member_role(uuid, uuid) from public;
+revoke all on function private.current_member_role(uuid, uuid) from anon;
+grant execute on function private.current_member_role(uuid, uuid) to authenticated;
+grant execute on function private.current_member_role(uuid, uuid) to service_role;
+
 -- Generic updated_at maintainer (SECURITY INVOKER).
 create or replace function private.touch_updated_at()
 returns trigger
@@ -649,13 +674,7 @@ create policy room_members_update_self on public.room_members
   )
   with check (
     user_id = (select auth.uid())
-    and role = (
-      select rm.role
-      from public.room_members rm
-      where rm.id = room_members.id
-        and rm.room_id = room_members.room_id
-        and rm.user_id = (select auth.uid())
-    )
+    and role = (select private.current_member_role(room_members.id, room_members.room_id))
   );
 
 drop policy if exists room_members_delete_host_or_self on public.room_members;
