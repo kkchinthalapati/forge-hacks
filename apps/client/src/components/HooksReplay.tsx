@@ -91,11 +91,11 @@ export const HooksReplay: React.FC<HooksReplayProps> = ({
     const intervalMs = speed === 2 ? 650 : 1300;
     const id = window.setInterval(() => {
       setCursor((cur) => {
-        if (cur >= chronological.length - 1) {
+        const next = Math.min(chronological.length - 1, cur + 1);
+        if (next >= chronological.length - 1) {
           setPlaying(false);
-          return cur;
         }
-        return cur + 1;
+        return next;
       });
     }, intervalMs);
     return () => window.clearInterval(id);

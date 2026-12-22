@@ -14,7 +14,7 @@ import {
   Plus,
   Terminal,
 } from 'lucide-react';
-import { EDITABLE_TASK_STATUSES, relativeTime, taskStatusMeta } from '../lib/status.ts';
+import { agentStateMeta, EDITABLE_TASK_STATUSES, relativeTime, taskStatusMeta } from '../lib/status.ts';
 import { nextAction, pipelineCounts, type NavView } from '../lib/workflow.ts';
 import { Badge, Button, Dot, EmptyState, IconButton, Panel, StatusBadge, cx } from './ui.tsx';
 
@@ -23,6 +23,8 @@ interface MissionViewProps {
   tasks: Task[];
   providers: ProviderInfo[];
   openConflicts: ConflictRecord[];
+  /** Tasks whose agent is paused on an approval. */
+  pausedTaskIds: ReadonlySet<string>;
   messages: AgentMessage[];
   handoffs: HandoffRecord[];
   selectedTaskId: string | null;
@@ -34,6 +36,7 @@ interface MissionViewProps {
   onHandoffTask: (task: Task) => void;
   onApprove: () => void;
   onNavigate: (view: NavView, taskId?: string) => void;
+  onFocusNeedsYou: () => void;
 }
 
 export const MissionView: React.FC<MissionViewProps> = ({
@@ -41,6 +44,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
   tasks,
   providers,
   openConflicts,
+  pausedTaskIds,
   messages,
   handoffs,
   selectedTaskId,
@@ -52,8 +56,9 @@ export const MissionView: React.FC<MissionViewProps> = ({
   onHandoffTask,
   onApprove,
   onNavigate,
+  onFocusNeedsYou,
 }) => {
-  const action = nextAction(mission, tasks, openConflicts);
+  const action = nextAction(mission, tasks, openConflicts, tasks.filter((t) => pausedTaskIds.has(t.id)).length);
   const counts = pipelineCounts(tasks);
   const planMode = mission.status === 'planning' || mission.status === 'awaiting-approval';
   const canAddTask = !isViewer && mission.status !== 'completed' && mission.status !== 'cancelled';
@@ -76,6 +81,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
         onAddTask={onAddTask}
         onNavigate={onNavigate}
         onSelectTask={onSelectTask}
+        onFocusNeedsYou={onFocusNeedsYou}
       />
 
       {/* Pipeline */}
@@ -163,7 +169,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      {!planMode && <StatusBadge meta={meta} />}
+                      {!planMode && <StatusBadge meta={pausedTaskIds.has(t.id) ? agentStateMeta('waiting-approval') : meta} />}
                       <span className="text-[11px] text-fg-faint">{providerName(t.providerId)}</span>
                     </div>
                   </button>
@@ -257,9 +263,12 @@ const NextStep: React.FC<{
   onAddTask: () => void;
   onNavigate: (view: NavView, taskId?: string) => void;
   onSelectTask: (id: string) => void;
-}> = ({ action, approving, canAddTask, isViewer, onApprove, onAddTask, onNavigate, onSelectTask }) => {
+  onFocusNeedsYou: () => void;
+}> = ({ action, approving, canAddTask, isViewer, onApprove, onAddTask, onNavigate, onSelectTask, onFocusNeedsYou }) => {
   const accent =
-    action.kind === 'approve' || action.kind === 'conflicts'
+    action.kind === 'needs'
+      ? 'border-l-needs'
+      : action.kind === 'approve' || action.kind === 'conflicts'
       ? 'border-l-warn'
       : action.kind === 'merge' || action.kind === 'done'
         ? 'border-l-ok'
@@ -271,6 +280,13 @@ const NextStep: React.FC<{
 
   let cta: React.ReactNode = null;
   switch (action.kind) {
+    case 'needs':
+      cta = !isViewer && (
+        <Button variant="needs" onClick={onFocusNeedsYou}>
+          Go to request
+        </Button>
+      );
+      break;
     case 'approve':
       cta = !isViewer ? (
         <>

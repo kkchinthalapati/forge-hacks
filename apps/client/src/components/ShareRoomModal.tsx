@@ -3,8 +3,9 @@ import type { RoomInvite, RoomRole, RoomState } from '@forge/protocol';
 import { Check, Cloud, Copy, Laptop, Link2, Lock, RefreshCw, Shield, Terminal, Trash2, UserMinus, Users, Wifi } from 'lucide-react';
 import { api, svgToDataUrl, type CloudBrainStatusResponse } from '../lib/api.ts';
 import { appendE2eeFragment, generateE2eeKey } from '../lib/crypto.ts';
-import { relativeTime } from '../lib/status.ts';
-import { Badge, Button, Modal, ParticipantAvatar, RoleBadge, Segmented, Switch, cx } from './ui.tsx';
+import { copyText } from '../lib/clipboard.ts';
+import { timeUntil } from '../lib/status.ts';
+import { Badge, Button, Modal, ParticipantAvatar, RoleBadge, Segmented, Switch, cx, onRovingKeyDown } from './ui.tsx';
 
 interface ShareRoomModalProps {
   projectId: string | null;
@@ -35,6 +36,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [includeE2eeKey, setIncludeE2eeKey] = useState(false);
   const [e2eeKey, setE2eeKey] = useState<string>(() => generateE2eeKey());
+  const [showAllLan, setShowAllLan] = useState(false);
 
   const [claudeSnippet, setClaudeSnippet] = useState<string>('');
   const [claudeLoading, setClaudeLoading] = useState(false);
@@ -59,12 +61,10 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   }, [cloudStatus, cloudError]);
 
   const copy = (key: string, text: string) => {
-    navigator.clipboard
-      .writeText(text)
+    copyText(text)
       .then(() => {
         setCopiedKey(key);
         window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
-        notify('ok', 'Copied to clipboard.');
       })
       .catch(() => notify('err', 'Clipboard unavailable.'));
   };
@@ -164,7 +164,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
     <Modal
       width="lg"
       title="Share room"
-      description="Invite teammates over LAN or mobile QR to watch live agent output, review diffs, and approve hook gates together."
+      description="Teammates can watch agents, review diffs and approve requests from their own laptop or phone."
       onClose={onClose}
       footer={
         <Button variant="ghost" onClick={onClose}>
@@ -173,11 +173,11 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
       }
     >
       {/* Tabs */}
-      <div role="tablist" aria-label="Share room sections" className="flex gap-1 overflow-x-auto border-b border-line pb-2.5">
+      <div role="tablist" aria-label="Share room sections" onKeyDown={onRovingKeyDown} className="flex flex-wrap gap-1 overflow-x-auto border-b border-line pb-2.5">
         {(
           [
             { id: 'invite', label: 'Invite & QR', icon: <Link2 className="h-3.5 w-3.5" /> },
-            { id: 'participants', label: `People & Agents (${participants.length})`, icon: <Users className="h-3.5 w-3.5" /> },
+            { id: 'participants', label: `People & agents (${participants.length})`, icon: <Users className="h-3.5 w-3.5" /> },
             { id: 'claude', label: 'Connect Claude Code', icon: <Terminal className="h-3.5 w-3.5" /> },
           ] as Array<{ id: Tab; label: string; icon: React.ReactNode }>
         ).map((t) => (
@@ -186,6 +186,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
             type="button"
             role="tab"
             aria-selected={tab === t.id}
+            tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
             className={cx(
               'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] font-medium transition-colors',
@@ -209,12 +210,12 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={room.lanEnabled ? 'ok' : 'warn'}>
-                  {room.lanEnabled ? 'LAN active' : 'Loopback only'}
+                  {room.lanEnabled ? 'On your network' : 'This machine only'}
                 </Badge>
                 {cloudStatus && (
                   <Badge tone={cloudStatus.mode === 'cloud' ? 'ok' : 'neutral'}>
-                    Zero-code · {cloudStatus.mode === 'cloud' ? 'Cloud Relay' : cloudStatus.mode === 'lan' ? 'LAN' : 'Local'}
-                    {cloudStatus.e2eeEnabled ? ' · E2EE' : ''}
+                    {cloudStatus.mode === 'cloud' ? 'Cloud relay' : 'Code stays local'}
+                    {cloudStatus.e2eeEnabled ? ', end-to-end encrypted' : ''}
                   </Badge>
                 )}
                 <Button
@@ -229,8 +230,15 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
             </div>
           )}
 
+          {room && !room.lanEnabled && (
+            <p className="rounded-lg border border-warn/25 bg-warn/[0.06] px-4 py-2.5 text-[12.5px] leading-relaxed text-fg-muted">
+              Phones and other laptops can&apos;t reach this host yet. Restart it with{' '}
+              <span className="mono text-[12px] text-fg">npm start -- --lan</span> to let them in.
+            </p>
+          )}
+
           {isHost ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-raised/50 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-4 py-3">
               <div className="flex items-center gap-3">
                 <span className="text-[12px] font-medium text-fg-muted">Invite role</span>
                 <Segmented
@@ -288,26 +296,26 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
           </div>
 
           {invite && (
-            <div className="grid gap-4 rounded-lg border border-line-strong bg-canvas p-4 sm:grid-cols-[176px_minmax(0,1fr)]">
+            <div className="grid gap-4 rounded-lg border border-line-strong bg-canvas p-4 sm:grid-cols-[208px_minmax(0,1fr)]">
               <div className="flex flex-col items-center justify-center gap-2">
                 {qrUrl ? (
                   <img
                     src={qrUrl}
                     alt={`QR code to join room ${invite.roomCode}`}
-                    className="h-40 w-40 rounded-lg border border-line bg-white p-2"
+                    className="h-52 w-52 rounded-lg bg-white p-2"
                   />
                 ) : (
-                  <div className="flex h-40 w-40 items-center justify-center rounded-lg border border-line bg-surface text-[11px] text-fg-faint">
+                  <div className="flex h-52 w-52 items-center justify-center rounded-lg border border-line bg-surface text-[11px] text-fg-faint">
                     QR unavailable
                   </div>
                 )}
-                <span className="text-[11px] text-fg-faint">Scan on phone to join</span>
+                <span className="text-[12px] text-fg-subtle">Scan to join from a phone</span>
               </div>
 
               <div className="flex min-w-0 flex-col justify-center gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <RoleBadge role={invite.role} />
-                  <span className="text-[11.5px] text-fg-faint">Expires {relativeTime(invite.expiresAt)}</span>
+                  <span className="text-[11.5px] text-fg-faint">Expires {timeUntil(invite.expiresAt)}</span>
                   {includeE2eeKey && (
                     <Badge tone="ok" className="h-[18px] mono text-[10px]">
                       <Lock className="h-2.5 w-2.5" />
@@ -347,18 +355,46 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                   </div>
                 </div>
 
-                {invite.lanUrls.map((url, idx) => {
-                  const finalUrl = formatInviteUrl(url);
+                {invite.lanUrls.length > 0 && (() => {
+                  const primaryUrl = invite.lanUrls[0]!;
+                  const extraUrls = invite.lanUrls.slice(1);
+                  const primaryFinal = formatInviteUrl(primaryUrl);
                   return (
-                    <CopyUrlRow
-                      key={url}
-                      label={idx === 0 ? 'LAN URL (phone / teammate)' : `LAN URL ${idx + 1}`}
-                      url={finalUrl}
-                      copied={copiedKey === `lan-${idx}`}
-                      onCopy={() => copy(`lan-${idx}`, finalUrl)}
-                    />
+                    <>
+                      <CopyUrlRow
+                        key={primaryUrl}
+                        label="LAN URL (phone / teammate)"
+                        url={primaryFinal}
+                        copied={copiedKey === 'lan-0'}
+                        onCopy={() => copy('lan-0', primaryFinal)}
+                      />
+                      {extraUrls.length > 0 && (
+                        <>
+                          {showAllLan &&
+                            extraUrls.map((url, idx) => {
+                              const finalUrl = formatInviteUrl(url);
+                              return (
+                                <CopyUrlRow
+                                  key={url}
+                                  label={`LAN URL ${idx + 2}`}
+                                  url={finalUrl}
+                                  copied={copiedKey === `lan-${idx + 1}`}
+                                  onCopy={() => copy(`lan-${idx + 1}`, finalUrl)}
+                                />
+                              );
+                            })}
+                          <button
+                            type="button"
+                            onClick={() => setShowAllLan((v) => !v)}
+                            className="self-start text-[11px] font-medium text-fg-faint underline decoration-line-strong underline-offset-2 hover:text-fg-muted"
+                          >
+                            {showAllLan ? 'Hide extra network addresses' : `Show ${extraUrls.length} more LAN address${extraUrls.length === 1 ? '' : 'es'}`}
+                          </button>
+                        </>
+                      )}
+                    </>
                   );
-                })}
+                })()}
 
                 <CopyUrlRow
                   label="Local URL (this machine)"
@@ -428,7 +464,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                       busy={kickingId === p.id}
                       onClick={() => kick(p.id, p.displayName)}
                     >
-                      Kick
+                      Remove
                     </Button>
                   )}
                 </li>
@@ -444,9 +480,8 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
           <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas px-3.5 py-3 text-[12px] text-fg-muted">
             <Shield className="mt-0.5 h-4 w-4 shrink-0 text-run" />
             <p className="leading-relaxed">
-              Add this snippet to <span className="mono text-fg">.claude/settings.json</span> so Claude Code streams{' '}
-              <span className="mono text-fg">PreToolUse</span>, <span className="mono text-fg">PostToolUse</span>, and{' '}
-              <span className="mono text-fg">Stop</span> events directly to FORGE guardrails and approval gates.
+              Add this snippet to <span className="mono text-fg">.claude/settings.json</span> so every tool call
+              Claude Code makes goes through this room&apos;s guardrails and approvals.
             </p>
           </div>
 

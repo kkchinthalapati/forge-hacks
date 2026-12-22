@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { HookPolicy, RoomParticipant, Task } from '@forge/protocol';
 import {
   ArrowRightLeft,
@@ -136,15 +136,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const listboxId = useId();
   const titleId = useId();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;
     setQuery('');
     setActiveIndex(0);
-    // Focus after mount frame so dialog animation/layout is ready.
-    const raf = window.requestAnimationFrame(() => inputRef.current?.focus());
+    // Focus synchronously on open so immediate typing never drops keystrokes.
+    inputRef.current?.focus();
     return () => {
-      window.cancelAnimationFrame(raf);
       prev?.focus?.();
     };
   }, [open]);

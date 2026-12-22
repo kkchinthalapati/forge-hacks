@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentMessage, AgentSession, CheckStatus, Mission, ProviderInfo, RoomParticipant, Task, VerificationReport } from '@forge/protocol';
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleDot, FileDiff, Pencil, RotateCcw, Send, Square, Terminal, X, XCircle } from 'lucide-react';
 import { api } from '../lib/api.ts';
@@ -52,6 +52,16 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
   onSelectTask,
   notify,
 }) => {
+  const asideRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const aside = asideRef.current;
+    return () => {
+      // By now React has detached the panel, so focus that was inside it has fallen back to <body>.
+      if (document.activeElement === document.body || aside?.contains(document.activeElement)) opener?.focus?.();
+    };
+  }, []);
+
   const [msg, setMsg] = useState('');
   const [sending, setSending] = useState(false);
   const meta = taskStatusMeta(task.status);
@@ -88,6 +98,8 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
 
   return (
     <aside
+      ref={asideRef}
+      data-inspector
       className="fixed inset-y-0 right-0 z-30 flex w-full max-w-[360px] shrink-0 flex-col border-l border-line bg-surface shadow-2xl lg:static lg:z-auto lg:w-[340px] lg:max-w-none lg:shadow-none"
       aria-label="Task details"
     >

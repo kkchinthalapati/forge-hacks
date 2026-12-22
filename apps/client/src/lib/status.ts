@@ -256,6 +256,17 @@ export function relativeTime(ts: number, now = Date.now()): string {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+/** "in 2h" / "expired", for timestamps in the future. */
+export function timeUntil(ts: number, now = Date.now()): string {
+  const s = Math.ceil((ts - now) / 1000);
+  if (s <= 0) return 'expired';
+  if (s < 60) return `in ${s}s`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `in ${m}m`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `in ${h}h ${m % 60}m` : `in ${h}h`;
+}
+
 export function duration(ms: number): string {
   ms = Math.max(0, Math.round(ms));
   if (ms < 1000) return `${ms}ms`;

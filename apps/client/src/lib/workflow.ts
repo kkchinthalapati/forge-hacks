@@ -49,6 +49,7 @@ export function pipelineCounts(tasks: Task[]): PipelineCounts {
 }
 
 export type NextAction =
+  | { kind: 'needs'; title: string; body: string }
   | { kind: 'approve'; title: string; body: string }
   | { kind: 'conflicts'; title: string; body: string }
   | { kind: 'merge'; title: string; body: string; taskId: string }
@@ -60,7 +61,7 @@ export type NextAction =
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The single most useful thing the human can do next for this mission. */
-export function nextAction(mission: Mission, tasks: Task[], openConflicts: ConflictRecord[]): NextAction {
+export function nextAction(mission: Mission, tasks: Task[], openConflicts: ConflictRecord[], pausedCount = 0): NextAction {
   const c = pipelineCounts(tasks);
 
   if (!tasks.length) {
@@ -75,6 +76,14 @@ export function nextAction(mission: Mission, tasks: Task[], openConflicts: Confl
       kind: 'approve',
       title: 'Review the plan, then approve',
       body: `FORGE proposed ${plural(tasks.length, 'task')}. Check each task's file scope, agent and dependencies. Edit or add tasks as needed — nothing runs until you approve.${conflictNote}`,
+    };
+  }
+
+  if (pausedCount > 0) {
+    return {
+      kind: 'needs',
+      title: `${plural(pausedCount, 'agent')} paused, waiting for you`,
+      body: 'Approve or deny the request at the top of the screen. The agent continues as soon as you decide.',
     };
   }
 

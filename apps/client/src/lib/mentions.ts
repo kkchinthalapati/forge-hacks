@@ -106,9 +106,10 @@ export function mergeSessionOutput(outputTail: string, liveOutput?: string): str
   return liveOutput.length >= 200 ? liveOutput : outputTail + liveOutput;
 }
 
-/** Extract initials from a human display name (max 2 chars). */
+/** Extract initials from a human display name (max 2 chars, stripping punctuation/parens). */
 export function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const cleaned = name.replace(/[^\p{L}\p{N}\s]+/gu, ' ').trim();
+  const parts = cleaned.split(/\s+/).filter(Boolean);
   if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
   return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();

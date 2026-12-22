@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
   AgentMessage,
+  AgentSession,
   ApprovalRequest,
   HandoffRecord,
   HookEvent,
@@ -11,12 +12,15 @@ import type {
   WorkspaceSnapshot,
 } from '@forge/protocol';
 import { ArrowRightLeft, ExternalLink, LogOut, Send, Shield, Users } from 'lucide-react';
+import { useOpenApprovals } from '../lib/approvals.ts';
 import { api, clearGuestSession, getGuestSession, setGuestSession } from '../lib/api.ts';
 import { buildMentionItems } from '../lib/mentions.ts';
 import { hookDecisionMeta, hookEventTone, relativeTime } from '../lib/status.ts';
 import { MentionInput } from './MentionInput.tsx';
 import { NeedsYouBanner } from './NeedsYouBanner.tsx';
-import { Badge, Button, Dot, ParticipantAvatar, RoleBadge, cx } from './ui.tsx';
+import { Badge, Button, Dot, IconButton, ParticipantAvatar, RoleBadge, cx } from './ui.tsx';
+
+const NO_SESSIONS: AgentSession[] = [];
 
 interface JoinViewProps {
   onOpenDesktop: () => void;
@@ -134,6 +138,8 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
         }
         if (kicked) return;
         setConn('offline');
+        // Phones drop sockets easily; keep approvals current over HTTP until it reconnects.
+        void loadData();
         timer = window.setTimeout(connect, Math.min(5000, 500 * 2 ** retry++));
       };
     };
@@ -194,6 +200,10 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
     }
   };
 
+  const openApprovals = useOpenApprovals(approvals, hooks, snapshot?.sessions ?? NO_SESSIONS, (a) =>
+    notify('err', `Nobody answered "${a.command ?? a.title}" in time, so the agent moved on.`),
+  );
+
   const mentionItems = useMemo(
     () => buildMentionItems(snapshot?.sessions ?? [], participants, snapshot?.tasks ?? []),
     [snapshot?.sessions, participants, snapshot?.tasks],
@@ -216,7 +226,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
   if (!session) {
     return (
       <div className="flex min-h-full items-center justify-center bg-canvas px-4 py-10">
-        <form onSubmit={submitJoin} className="w-full max-w-sm rounded-xl border border-line-strong bg-surface p-6">
+        <form onSubmit={submitJoin} className="w-full max-w-sm rounded-lg border border-line-strong bg-surface p-6">
           <div className="flex items-center gap-2.5">
             <span className="flex h-6 w-6 items-center justify-center rounded bg-fg mono text-[12px] font-bold text-canvas">F</span>
             <span className="text-[14px] font-semibold tracking-[0.02em] text-fg">FORGE Room</span>
@@ -224,7 +234,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
 
           <h1 className="mt-5 text-[18px] font-semibold text-fg">Join a live session</h1>
           <p className="mt-1 text-[12.5px] leading-relaxed text-fg-subtle">
-            Enter your name and the 6-character room code to watch agents work and approve hook gates from your phone.
+            Watch the agents work and approve their requests from here.
           </p>
 
           {joinError && (
@@ -238,7 +248,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
               </label>
               <input
                 id="join-name"
-                className="field h-10 text-[14px]"
+                className="field h-11 text-[16px]"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="e.g. Alex"
@@ -253,27 +263,29 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
               </label>
               <input
                 id="join-code"
-                className="field h-10 mono text-[14px] uppercase tracking-[0.12em]"
+                className="field h-11 mono text-[16px] uppercase tracking-[0.12em]"
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-                placeholder="FRG-XXX"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
               />
             </div>
 
             {joinToken ? (
               <p className="rounded-md border border-ok/25 bg-ok/10 px-3 py-1.5 text-[11.5px] text-ok">
-                Invite token detected from QR link.
+                Your invite is ready. Add your name to join.
               </p>
             ) : (
               <p className="rounded-md border border-line bg-raised px-3 py-1.5 text-[11.5px] text-fg-subtle">
-                Open the invite URL or scan the QR code from Share Room to include the room token.
+                The code alone isn't enough. Scan the QR code or open the invite link from the host's Share room window.
               </p>
             )}
 
             <Button
               type="submit"
               variant="primary"
-              className="mt-1 h-10 w-full text-[13.5px]"
+              className="mt-1 h-11 w-full text-[14px]"
               busy={joining}
               disabled={!displayName.trim() || !joinToken.trim()}
             >
@@ -290,8 +302,8 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
   return (
     <div className="mx-auto flex min-h-full max-w-2xl flex-col bg-canvas text-fg">
       {/* Sticky mobile header */}
-      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 py-2.5 backdrop-blur sm:px-4 sm:py-3">
-        <div className="flex min-w-0 items-center gap-2">
+      <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] backdrop-blur sm:px-4 sm:pb-3 sm:pt-[calc(0.75rem+env(safe-area-inset-top))]">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas">F</span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -305,22 +317,31 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="secondary" aria-label="Open desktop view" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
-            <span className="hidden sm:inline">Desktop</span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="secondary" className="h-9" aria-label="Open desktop view" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
+            <span className="hidden sm:inline">Full app</span>
           </Button>
-          <Button size="sm" variant="ghost" aria-label="Leave room" onClick={leave}>
-            <LogOut className="h-3.5 w-3.5" />
-          </Button>
+          <IconButton label="Leave room" className="h-9 w-9" onClick={leave}>
+            <LogOut className="h-4 w-4" />
+          </IconButton>
         </div>
       </header>
 
       <main className="flex flex-1 flex-col gap-4 p-4 pb-24">
         {/* Big-tap Needs You approvals front & center */}
-        <NeedsYouBanner approvals={approvals} isViewer={isViewer} notify={notify} compact />
+        <div className="sticky top-[calc(61px+env(safe-area-inset-top))] z-10 -mb-4 has-[section]:mb-0">
+          <NeedsYouBanner
+            open={openApprovals}
+            all={approvals}
+            isViewer={isViewer}
+            taskTitle={(id) => snapshot?.tasks.find((t) => t.id === id)?.title}
+            notify={notify}
+            compact
+          />
+        </div>
 
         {/* Connected Avatars */}
-        <section className="rounded-xl border border-line bg-surface p-3.5">
+        <section className="rounded-lg border border-line bg-surface p-3.5">
           <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">
             <Users className="h-3.5 w-3.5" />
             In this room ({participants.length})
@@ -336,7 +357,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
         </section>
 
         {/* Live Hooks & Room Feed */}
-        <section className="rounded-xl border border-line bg-surface">
+        <section className="rounded-lg border border-line bg-surface">
           <header className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[12px] font-medium text-fg-muted">
             <Shield className="h-3.5 w-3.5 text-fg-faint" />
             Live feed
@@ -406,11 +427,11 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
               ariaLabel="Quick message"
               onSubmitShortcut={sendMessage}
               dropDirection="up"
-              className="h-10 text-[13.5px]"
+              className="h-11 text-[16px]"
             />
             <Button
               variant="primary"
-              className="h-10 px-4"
+              className="h-11 w-11 px-0"
               busy={sending}
               disabled={!draft.trim() || !snapshot?.activeProjectId}
               onClick={sendMessage}
@@ -426,8 +447,9 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
         <div
           role={toast.kind === 'err' ? 'alert' : 'status'}
           className={cx(
-            'fixed left-4 right-4 top-16 z-50 mx-auto max-w-md rounded-lg border px-3.5 py-2 text-[12.5px] shadow-lg',
-            toast.kind === 'ok' ? 'border-ok/30 bg-surface text-ok' : 'border-bad/30 bg-surface text-bad',
+            'fixed left-4 right-4 z-50 mx-auto max-w-md rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)]',
+            isViewer ? 'bottom-4' : 'bottom-[calc(5rem+env(safe-area-inset-bottom))]',
+            toast.kind === 'ok' ? 'text-fg' : 'text-bad',
           )}
         >
           {toast.text}

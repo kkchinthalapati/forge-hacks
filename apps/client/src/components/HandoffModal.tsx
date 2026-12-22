@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import type { AgentSession, ParticipantKind, RoomParticipant, Task } from '@forge/protocol';
 import { ArrowRightLeft } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { Button, Field, Modal, Segmented } from './ui.tsx';
+import { taskStatusMeta } from '../lib/status.ts';
+import { Button, Field, Modal, Segmented, cx } from './ui.tsx';
 
 interface HandoffModalProps {
   projectId: string;
@@ -10,6 +11,8 @@ interface HandoffModalProps {
   session?: AgentSession | null;
   participants: RoomParticipant[];
   sessions: AgentSession[];
+  /** The current user, who can't hand work to themselves. */
+  selfId: string | null;
   onClose: () => void;
   onCreated: () => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
@@ -21,13 +24,14 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
   session,
   participants,
   sessions,
+  selfId,
   onClose,
   onCreated,
   notify,
 }) => {
   const humanTargets = useMemo(
-    () => participants.filter((p) => p.kind === 'human').map((p) => p.displayName),
-    [participants],
+    () => participants.filter((p) => p.kind === 'human' && p.id !== selfId).map((p) => p.displayName),
+    [participants, selfId],
   );
   const agentTargets = useMemo(() => {
     const names = new Set<string>();
@@ -42,7 +46,7 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
   const [toName, setToName] = useState<string>(humanTargets[0] ?? agentTargets[0] ?? '');
   const [summary, setSummary] = useState(
     task
-      ? `Handing off "${task.title}" (${task.status}). Next steps: verify recent edits and complete remaining acceptance criteria.`
+      ? `Handing off "${task.title}" (${taskStatusMeta(task.status).label.toLowerCase()}). Next: check the latest edits and finish the remaining acceptance criteria.`
       : '',
   );
   const [decisions, setDecisions] = useState('');
@@ -69,7 +73,7 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
           .map((d) => d.trim())
           .filter(Boolean),
       });
-      notify('ok', `Baton passed to ${toName.trim()}.`);
+      notify('ok', `Handed off to ${toName.trim()}.`);
       onCreated();
     } catch (err) {
       notify('err', (err as Error).message);
@@ -80,11 +84,11 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
   return (
     <Modal
       width="md"
-      title="Pass the baton"
+      title="Hand off"
       description={
         task
-          ? `Transfer context, branch state, and key decisions for "${task.title}" to a teammate or another agent.`
-          : 'Transfer ownership and context to another participant in this room.'
+          ? `Pass "${task.title}" to a teammate or another agent, with its branch and the decisions made so far.`
+          : 'Pass this work to someone else in the room.'
       }
       onClose={onClose}
       onSubmit={submit}
@@ -113,7 +117,7 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
           onChange={(next) => {
             setToKind(next);
             const list = next === 'human' ? humanTargets : agentTargets;
-            if (list.length > 0 && !list.includes(toName)) setToName(list[0]!);
+            if (!list.includes(toName)) setToName(list[0] ?? '');
           }}
           options={[
             { value: 'human', label: 'Human teammate' },
@@ -141,7 +145,11 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
                     key={name}
                     type="button"
                     onClick={() => setToName(name)}
-                    className="rounded border border-line-strong bg-raised px-2 py-0.5 text-[11px] text-fg-muted hover:border-fg-subtle hover:text-fg"
+                    aria-pressed={toName === name}
+                    className={cx(
+                      'max-w-full truncate rounded-md border px-2 py-1 text-[11.5px] transition-colors hover:text-fg',
+                      toName === name ? 'border-fg-subtle bg-hover text-fg' : 'border-line-strong bg-raised text-fg-muted',
+                    )}
                   >
                     {name}
                   </button>
@@ -164,7 +172,7 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
         </div>
       )}
 
-      <Field label="Handoff summary" hint="What is done, what is blocked, and what should happen next?">
+      <Field label="Summary" hint="What is done, what is blocked and what should happen next.">
         {(id) => (
           <textarea
             id={id}
