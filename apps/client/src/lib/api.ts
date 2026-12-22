@@ -173,6 +173,29 @@ export interface ClaudeHookConfigResponse {
   hookUrl?: string;
 }
 
+export interface AuditVerifyResponse {
+  valid: boolean;
+  total: number;
+  headHash: string;
+  algorithm: 'SHA-256';
+  brokenAtSeq?: number;
+  reason?: string;
+}
+
+export interface CloudBrainStatusResponse {
+  mode: 'local' | 'lan' | 'cloud';
+  configured: boolean;
+  connected: boolean;
+  e2eeEnabled: boolean;
+  zeroCodeRetention: boolean;
+  queuedCount: number;
+  syncedCount: number;
+  redactedCount: number;
+  auditHeadHash: string;
+  lastSyncedAt: number | null;
+  lastError?: string;
+}
+
 export const api = {
   // Core workspace
   snapshot: (projectId?: string | null) =>
@@ -213,6 +236,10 @@ export const api = {
     req<HookPolicy>('PATCH', `/api/hooks/policies/${encodeURIComponent(ruleKey)}`, body),
   getClaudeHookConfig: (projectId?: string | null) =>
     req<ClaudeHookConfigResponse>('GET', `/api/hooks/claude-config${queryString({ projectId })}`),
+  verifyAuditChain: (projectId?: string | null) =>
+    req<AuditVerifyResponse>('GET', `/api/hooks/audit/verify${queryString({ projectId })}`),
+  getCloudStatus: () => req<CloudBrainStatusResponse>('GET', '/api/cloud/status'),
+  flushCloud: () => req<{ flushed: number; remaining: number; skipped: boolean; error?: string }>('POST', '/api/cloud/flush'),
 
   // Multiplayer Room & Presence
   getRoom: () => req<RoomState>('GET', '/api/room'),

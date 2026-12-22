@@ -818,6 +818,44 @@ describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
       const kickClose = await kickClosePromise;
       expect(kickClose.code).toBe(4003);
 
+      // Audit chain verify & cloud status endpoints + RBAC on /api/cloud/flush
+      const auditRes = await h.server.inject({
+        method: 'GET',
+        url: '/api/hooks/audit/verify',
+        headers: { authorization: `Bearer ${h.ownerToken}` },
+      });
+      expect(auditRes.statusCode).toBe(200);
+      const auditJson = auditRes.json() as { valid: boolean; total: number; headHash: string; algorithm: string };
+      expect(auditJson.valid).toBe(true);
+      expect(auditJson.algorithm).toBe('SHA-256');
+      expect(auditJson.headHash).toMatch(/^[0-9a-f]{64}$/);
+
+      const cloudRes = await h.server.inject({
+        method: 'GET',
+        url: '/api/cloud/status',
+        headers: { authorization: `Bearer ${h.ownerToken}` },
+      });
+      expect(cloudRes.statusCode).toBe(200);
+      const cloudJson = cloudRes.json() as { mode: string; zeroCodeRetention: boolean };
+      expect(cloudJson.mode).toBe('local');
+      expect(cloudJson.zeroCodeRetention).toBe(true);
+
+      const edInvite = h.roomManager.createInvite('editor', 30);
+      const edUser = h.roomManager.joinWithInvite(edInvite.joinToken, 'FlushTester')!;
+      const edFlushRes = await h.server.inject({
+        method: 'POST',
+        url: '/api/cloud/flush',
+        headers: { authorization: `Bearer ${edUser.token}` },
+      });
+      expect(edFlushRes.statusCode).toBe(403);
+
+      const hostFlushRes = await h.server.inject({
+        method: 'POST',
+        url: '/api/cloud/flush',
+        headers: { authorization: `Bearer ${h.ownerToken}` },
+      });
+      expect(hostFlushRes.statusCode).toBe(200);
+
       hostWs.ws.close();
     } finally {
       await h.cleanup();

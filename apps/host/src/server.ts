@@ -27,6 +27,11 @@ import type {
   VerifyConfig,
 } from '@forge/protocol';
 import {
+  CloudSyncClient,
+  buildAuditChain,
+  verifyAuditChain,
+} from './cloud/index.ts';
+import {
   canEditorMutate,
   isHostRole,
   RoomManager,
@@ -103,6 +108,8 @@ export interface ServerOptions {
   port?: number;
   roomManager?: RoomManager;
   hookEngine?: HookEnginePort;
+  /** Optional CloudSyncClient override (defaults to offline-first local/lan mode). */
+  cloudSyncClient?: CloudSyncClient;
   /** Signup/onboarding store (Dev 4). Optional so existing tests/callers keep working. */
   onboarding?: OnboardingStore;
 }
@@ -114,6 +121,22 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
 
   const ownsRoomManager = !opts.roomManager;
   const roomManager = opts.roomManager ?? new RoomManager({ db: orchestration.db, port, lanEnabled });
+  const ownsCloudSync = !opts.cloudSyncClient;
+  const cloudSync = opts.cloudSyncClient ?? new CloudSyncClient({
+    lanEnabled,
+    roomId: roomManager.roomCode,
+    extraRedactLiterals: [ownerToken],
+  });
+  const safeEnqueue = (fn: () => unknown) => {
+    try {
+      const out = fn();
+      if (out && typeof (out as Promise<unknown>).catch === 'function') {
+        void (out as Promise<unknown>).catch(() => {});
+      }
+    } catch {
+      // Never block or break local execution on cloud sync errors.
+    }
+  };
   const sockets = new Set<TrackedSocket>();
   const socketsByParticipant = new Map<string, Set<TrackedSocket>>();
   // Per-session inbox read tracker (so GET /api/agent/inbox?peek=1 never consumes unread messages)
@@ -215,6 +238,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
       // orchestration.decideApproval already emits the human 'Approval' event; HookEngine only emits on timeout.
       emitApprovalOnOutcome: false,
       emitEvent: (event) => {
+        safeEnqueue(() => cloudSync.enqueueHookEvent(event));
         broadcast({ type: 'hook-event', event });
       },
       emitPolicyUpdated: (policy) => {
@@ -299,16 +323,22 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     broadcast({ type: 'verification-progress', taskId, checkName, status });
   };
   const onHookEvent = (event: Extract<ServerEvent, { type: 'hook-event' }>['event']) => {
+    safeEnqueue(() => cloudSync.enqueueHookEvent(event));
     broadcast({ type: 'hook-event', event });
   };
   const onCommentAdded = (comment: Extract<ServerEvent, { type: 'comment-added' }>['comment']) => {
+    safeEnqueue(() => cloudSync.enqueueComment(comment));
     broadcast({ type: 'comment-added', comment });
   };
   const onCommentUpdated = (comment: Extract<ServerEvent, { type: 'comment-updated' }>['comment']) => {
     broadcast({ type: 'comment-updated', comment });
   };
   const onHandoffCreated = (handoff: Extract<ServerEvent, { type: 'handoff-created' }>['handoff']) => {
+    safeEnqueue(() => cloudSync.enqueueHandoff(handoff));
     broadcast({ type: 'handoff-created', handoff });
+  };
+  const onApprovalCreated = (approval: Parameters<CloudSyncClient['enqueueApproval']>[0]) => {
+    safeEnqueue(() => cloudSync.enqueueApproval(approval));
   };
   const onApprovalResolved = (approvalId: string, decision: 'approved' | 'denied', note: string | null, decidedBy: string) => {
     roomManager.resolveApprovalWaiter(approvalId, decision, note, decidedBy);
@@ -321,6 +351,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   orchestration.on('commentAdded', onCommentAdded);
   orchestration.on('commentUpdated', onCommentUpdated);
   orchestration.on('handoffCreated', onHandoffCreated);
+  orchestration.on('approvalCreated', onApprovalCreated);
   orchestration.on('approvalResolved', onApprovalResolved);
 
   app.addHook('onClose', async () => {
@@ -332,7 +363,9 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     orchestration.off('commentAdded', onCommentAdded);
     orchestration.off('commentUpdated', onCommentUpdated);
     orchestration.off('handoffCreated', onHandoffCreated);
+    orchestration.off('approvalCreated', onApprovalCreated);
     orchestration.off('approvalResolved', onApprovalResolved);
+    if (ownsCloudSync) cloudSync.close();
     if (ownsRoomManager) roomManager.close();
   });
 
@@ -760,6 +793,25 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     const fallbackBase = lanAddrs.length > 0 ? `http://${lanAddrs[0]}:${port}` : `http://127.0.0.1:${port}`;
     const baseUrl = q.baseUrl?.trim() || fallbackBase;
     return hookEngine.getClaudeConfig(baseUrl, q.projectId || undefined);
+  });
+
+  app.get('/api/hooks/audit/verify', { preHandler: requireRead }, async (req) => {
+    const q = req.query as { projectId?: string; limit?: string };
+    const limit = q.limit ? Math.max(1, Math.min(1000, Number(q.limit))) : 1000;
+    const newestFirst = orchestration.db.listHookEvents(q.projectId || undefined, Number.isFinite(limit) ? limit : 1000);
+    const chronological = [...newestFirst].reverse();
+    const chain = buildAuditChain(chronological);
+    const result = verifyAuditChain(chain);
+    return { ...result, algorithm: 'SHA-256' as const };
+  });
+
+  // ---- Zero-Code-Retention Cloud Brain Status API ----
+  app.get('/api/cloud/status', { preHandler: requireRead }, async () => {
+    return cloudSync.getStatus();
+  });
+
+  app.post('/api/cloud/flush', { preHandler: requireHost }, async () => {
+    return cloudSync.flush();
   });
 
   // ---- Anchored Comments API ----
