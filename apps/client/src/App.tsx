@@ -1230,7 +1230,7 @@ export const App: React.FC = () => {
           </header>
 
           <main className="flex min-h-0 flex-1 overflow-hidden">
-            <div className={cx('min-w-0 flex-1 p-3 sm:p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden' : 'overflow-y-auto')}>{body}</div>
+            <div className={cx('min-w-0 flex-1 p-3 sm:p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden max-md:overflow-y-auto' : 'overflow-y-auto')}>{body}</div>
             {showInspector && selectedTask && (
               <TaskInspector
                 key={selectedTask.id}

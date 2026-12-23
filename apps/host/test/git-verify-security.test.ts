@@ -108,6 +108,29 @@ describe('merge gate', () => {
   });
 });
 
+describe('review after merge', () => {
+  it('still shows what a merged branch changed', async () => {
+    const repo = makeTempDir('forge-merged-');
+    initGitRepo(repo);
+    const git = new GitService();
+    const wt = await git.createWorktree(repo, 'done', 'forge/done', 'main');
+    writeFileSync(path.join(wt.worktreePath, 'app.js'), 'export const ok = false;\n');
+    await git.commitAllInWorktree(wt.worktreePath, 'change app');
+    const before = await git.reviewWorktree(repo, 'done', 'main');
+    const merge = await git.mergeBranch(repo, 'forge/done', 'main', 'merge done');
+    expect(merge.merged).toBe(true);
+
+    const after = await git.reviewWorktree(repo, 'done', 'main', [], merge.commitHash);
+    expect(after.files).toEqual(before.files);
+    expect(after.files.map((f) => f.path)).toEqual(['app.js']);
+    expect(after.commits).toHaveLength(1);
+    expect(after.baseBranch).toBe('main');
+    const diff = await git.diffWorktreeFile(repo, 'done', 'main', 'app.js', merge.commitHash);
+    expect(diff.patch).toContain('-export const ok = true;');
+    expect(diff.patch).toContain('+export const ok = false;');
+  });
+});
+
 describe('verification evidence', () => {
   function projectAndTask(repo: string, wtName: string): { project: Project; task: Task } {
     const project = {

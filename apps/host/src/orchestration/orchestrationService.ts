@@ -820,7 +820,7 @@ export class OrchestrationService extends EventEmitter<{
     const project = this.db.getProject(task.projectId);
     if (!project) throw new ForgeError(404, 'Project not found');
     if (!task.worktreeName) throw new ForgeError(409, 'Task has no worktree yet');
-    return this.git.reviewWorktree(project.rootPath, task.worktreeName, project.defaultBranch, task.ownedPaths);
+    return this.git.reviewWorktree(project.rootPath, task.worktreeName, project.defaultBranch, task.ownedPaths, task.mergedCommit);
   }
 
   async diffTaskFile(taskId: string, filePath: string): Promise<GitDiffResult> {
@@ -829,7 +829,7 @@ export class OrchestrationService extends EventEmitter<{
     const project = this.db.getProject(task.projectId);
     if (!project) throw new ForgeError(404, 'Project not found');
     if (!task.worktreeName) throw new ForgeError(409, 'Task has no worktree yet');
-    return this.git.diffWorktreeFile(project.rootPath, task.worktreeName, project.defaultBranch, filePath);
+    return this.git.diffWorktreeFile(project.rootPath, task.worktreeName, project.defaultBranch, filePath, task.mergedCommit);
   }
 
   async mergeTask(taskId: string, confirm: boolean, commitMessage?: string, actor = 'human'): Promise<{ task: Task; commitHash: string }> {

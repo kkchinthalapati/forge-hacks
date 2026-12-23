@@ -1,6 +1,6 @@
 # Demo video: start to merge in under 3 minutes
 
-Draft by Dev 1 for Dev 4 to review. Every click below was run in order against
+Every click below was run in order against
 the production build. The machine needs about 15 seconds in total; the rest of
 the time is yours to talk.
 
@@ -24,14 +24,18 @@ npm run demo:sandbox -- .demo-sandbox/take-1/forge-demo-app
 ```
 
 ```bash
-FORGE_DATA_DIR="$PWD/.forge-data/take-1" npm start -- --lan
+FORGE_SIMULATOR_APPROVAL_WAIT_MS=20000 FORGE_DATA_DIR="$PWD/.forge-data/take-1" npm start -- --lan
 ```
 
 Windows (PowerShell), replacing the last command:
 
 ```powershell
-$env:FORGE_DATA_DIR="$PWD\.forge-data\take-1"; npm start -- --lan
+$env:FORGE_SIMULATOR_APPROVAL_WAIT_MS="20000"; $env:FORGE_DATA_DIR="$PWD\.forge-data\take-1"; npm start -- --lan
 ```
+
+Keep `FORGE_SIMULATOR_APPROVAL_WAIT_MS=20000` in the command. It gives you 20 seconds
+to answer each banner. #11 shortens the default to 6 seconds, which is too short
+for the phone step. Versions without #11 ignore the setting and wait 45 seconds.
 
 Then:
 
@@ -59,14 +63,15 @@ Then:
 | **1:33** | The banner returns, about 2 seconds later. **Approve**. | "The first attempt had an off-by-one bug. The verifier caught it and sent it back, and the agent is fixing it." |
 | **1:42** | The banner returns once more, for the test task. **Approve**. | "Now the tests can run against the fixed code." |
 | **1:50** | **Hooks & Rules** in the sidebar, then **Verify audit chain**. | "Every action and approval is on a tamper-evident log." |
-| **2:02** | **Mission Control**, then **Review & merge**. Point at the checks, then the diff. | "Scope, secrets, tests and build were checked outside the agent. I read the diff myself." |
+| **2:02** | **Mission Control**, then **Review & merge**. Point at the checks, then the diff. | "Scope, secrets, tests and build were checked outside the agent. One criterion has no automated check, so FORGE leaves it to me. I read the diff myself." |
 | **2:18** | **Merge into main**, then **Confirm merge**. The next task opens by itself. Repeat twice. | "Nothing merges without a person." |
 | **2:38** | **Mission Control**. It shows **Mission complete** and 3/3 merged. | "Three agents, one bug caught, and every line reviewed before it reached main." |
 | **2:48** | End. | |
 
 ## If something goes wrong
 
-- **You have 20 seconds to answer each banner.** After that the agent skips the
+- **You have 20 seconds to answer each banner**, if you started FORGE with the
+  command above. After that the agent skips the
   command and carries on, and the banner goes away. The task still finishes, so
   keep going.
 - **No mouse to hand:** press `N` to jump to the request, then `Enter`.
@@ -77,7 +82,7 @@ Then:
   again with a new take number.
 - **You logged out:** log in with the email and password from 0:00.
 
-## For Dev 4 to confirm
+## Still to decide
 
 - The off-by-one bug on the first attempt is scripted in the simulator. Decide
   whether the voice-over should say so.
