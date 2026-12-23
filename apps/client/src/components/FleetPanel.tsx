@@ -71,7 +71,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
   const now = useNow(liveCount > 0);
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="flex h-full min-h-0 flex-col gap-3 max-md:h-auto max-md:shrink-0">
       <ProviderStrip providers={providers} />
 
       {ordered.length === 0 ? (
@@ -82,8 +82,8 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
           body="Approve a mission plan and each task launches its own agent in an isolated Git worktree. Live output streams here."
         />
       ) : (
-        <div className="flex min-h-0 flex-1 gap-3">
-          <section className="flex w-[290px] shrink-0 flex-col rounded-lg border border-line bg-surface">
+        <div className="flex min-h-0 flex-1 gap-3 max-md:flex-none max-md:flex-col">
+          <section className="flex w-[290px] shrink-0 flex-col max-md:w-full rounded-lg border border-line bg-surface">
             <header className="flex items-center justify-between border-b border-line px-3.5 py-2">
               <h3 className="text-[12px] font-medium text-fg-muted">
                 Sessions <span className="text-fg-faint">{ordered.length}</span>
@@ -94,7 +94,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
                 </span>
               )}
             </header>
-            <ul className="min-h-0 flex-1 overflow-y-auto p-1">
+            <ul className="min-h-0 flex-1 overflow-y-auto p-1 max-md:max-h-56">
               {ordered.map((s) => {
                 const st = agentStateMeta(s.state);
                 const sel = active?.id === s.id;
@@ -243,7 +243,7 @@ const SessionTerminal: React.FC<{
   };
 
   return (
-    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-canvas">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-canvas max-md:h-[420px] max-md:flex-none">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <StatusBadge meta={st} />
@@ -347,7 +347,7 @@ const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) =
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform group-open:rotate-90" />
         <Cpu className="h-3.5 w-3.5 shrink-0 text-fg-faint" />
         <span className="text-fg-muted">Agent providers</span>
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 max-md:hidden">
           {providers.map((p) => (
             <span key={p.id} className={cx('flex items-center gap-1.5 text-[12px]', p.installed ? 'text-fg-muted' : 'text-fg-faint')}>
               <Dot tone={p.installed ? 'ok' : 'faint'} />
@@ -355,7 +355,7 @@ const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) =
             </span>
           ))}
         </span>
-        <span className="shrink-0 text-[11.5px] text-fg-faint">
+        <span className="shrink-0 text-[11.5px] text-fg-faint max-md:ml-auto">
           {installed.length}/{providers.length} available
         </span>
       </summary>

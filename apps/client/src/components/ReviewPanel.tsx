@@ -74,8 +74,8 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
   }
 
   return (
-    <div className="flex h-full min-h-0 gap-4">
-      <nav aria-label="Tasks to review" className="flex w-[200px] shrink-0 2xl:w-[244px] flex-col gap-4 overflow-y-auto">
+    <div className="flex h-full min-h-0 gap-4 max-md:h-auto max-md:shrink-0 max-md:flex-col">
+      <nav aria-label="Tasks to review" className="flex w-[200px] shrink-0 2xl:w-[244px] flex-col gap-4 overflow-y-auto max-md:w-full">
         {groups.map((g) => (
           <div key={g.key}>
             <h3 className="mb-1 px-2 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">
@@ -183,6 +183,7 @@ const TaskReview: React.FC<{
   useEffect(() => {
     if (!selectedFile) {
       setDiff(null);
+      setDiffLoading(false);
       return;
     }
     let cancelled = false;
@@ -236,9 +237,11 @@ const TaskReview: React.FC<{
 
   const passed = report?.checks.filter((c) => c.status === 'passed').length ?? 0;
   const failedChecks = report?.checks.filter((c) => c.status === 'failed') ?? [];
+  // Warnings are criteria with no automated check, so a person has to confirm them.
+  const signOffs = report?.checks.filter((c) => c.status === 'warning').length ?? 0;
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 max-md:flex-none">
       {/* Header + merge gate */}
       <div className="rounded-lg border border-line bg-surface">
         <div className="flex flex-wrap items-start justify-between gap-4 px-4 py-3.5">
@@ -338,10 +341,10 @@ const TaskReview: React.FC<{
       </div>
 
       {/* Body */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-[272px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 max-md:flex-none lg:grid-cols-[272px_minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col gap-3">
           {/* Verification */}
-          <section className="flex max-h-[55%] min-h-0 flex-col rounded-lg border border-line bg-surface">
+          <section className="flex max-h-[55%] min-h-0 flex-col max-md:max-h-none rounded-lg border border-line bg-surface">
             <header className="flex items-center justify-between gap-2 border-b border-line px-3.5 py-2">
               <h3 className="text-[12px] font-medium text-fg-muted">Independent verification</h3>
               {!isViewer && (
@@ -399,7 +402,7 @@ const TaskReview: React.FC<{
                     ) : (
                       <XCircle className="h-4 w-4 text-bad" />
                     )}
-                    {report.overallStatus === 'passed' ? 'All checks passed' : `${failedChecks.length} check${failedChecks.length === 1 ? '' : 's'} failed`}
+                    {report.overallStatus === 'passed' ? (signOffs ? `Checks passed, ${signOffs} for you to confirm` : 'All checks passed') : `${failedChecks.length} check${failedChecks.length === 1 ? '' : 's'} failed`}
                   </span>
                   <span className="mono text-[11px] tabular-nums text-fg-faint">
                     {passed}/{report.checks.length}

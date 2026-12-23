@@ -14,6 +14,14 @@ function safeWorktreeName(name: string): string {
   return clean;
 }
 
+/**
+ * What a task branch is compared against. Once merged, `baseBranch` already contains the
+ * branch and the diff would be empty, so compare with the base as it was before the merge.
+ */
+function reviewBase(baseBranch: string, mergedCommit: string | null): string {
+  return mergedCommit && /^[0-9a-f]{7,64}$/i.test(mergedCommit) ? `${mergedCommit}^1` : baseBranch;
+}
+
 export function safeBranchName(name: string): string {
   // Mirror `git check-ref-format --branch` closely enough that a name can
   // never be parsed as an option, a revision range, or a reflog selector.
@@ -210,16 +218,18 @@ export class GitService {
     worktreeName: string,
     baseBranch: string,
     ownedPaths: readonly string[] = [],
+    mergedCommit: string | null = null,
   ): Promise<GitReview> {
     baseBranch = safeBranchName(baseBranch);
+    const base = reviewBase(baseBranch, mergedCommit);
     const safeName = safeWorktreeName(worktreeName);
     const wtPath = await resolveInside(rootPath, `${WORKTREE_DIR}/${safeName}`);
     const [branchRes, statusRes, logRes, diffNamesRes, diffStatRes, workingStatRes] = await Promise.all([
       runGit(wtPath, [...READ_ONLY_ARGS, 'rev-parse', '--abbrev-ref', 'HEAD']),
       runGit(wtPath, [...READ_ONLY_ARGS, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.']),
-      runGit(wtPath, [...READ_ONLY_ARGS, 'log', '--format=%h%x00%s%x00%an%x00%aI', `${baseBranch}..HEAD`], { allowFailure: true }),
-      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--name-status', '-z', `${baseBranch}...HEAD`], { allowFailure: true }),
-      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--numstat', `${baseBranch}...HEAD`], { allowFailure: true }),
+      runGit(wtPath, [...READ_ONLY_ARGS, 'log', '--format=%h%x00%s%x00%an%x00%aI', `${base}..HEAD`], { allowFailure: true }),
+      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--name-status', '-z', `${base}...HEAD`], { allowFailure: true }),
+      runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--numstat', `${base}...HEAD`], { allowFailure: true }),
       runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--numstat', 'HEAD'], { allowFailure: true }),
     ]);
 
@@ -292,8 +302,9 @@ export class GitService {
     worktreeName: string,
     baseBranch: string,
     filePath: string,
+    mergedCommit: string | null = null,
   ): Promise<GitDiffResult> {
-    baseBranch = safeBranchName(baseBranch);
+    const base = reviewBase(safeBranchName(baseBranch), mergedCommit);
     const safeName = safeWorktreeName(worktreeName);
     const wtPath = await resolveInside(rootPath, `${WORKTREE_DIR}/${safeName}`);
     const rel = normalizeRelPath(filePath);
@@ -304,7 +315,7 @@ export class GitService {
     let mode: 'worktree' | 'branch' = 'worktree';
 
     if (!patch.trim()) {
-      const branch = await runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, `${baseBranch}...HEAD`, '--', rel], { allowFailure: true });
+      const branch = await runGit(wtPath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, `${base}...HEAD`, '--', rel], { allowFailure: true });
       if (branch.code === 0 && branch.stdout.trim()) {
         patch = branch.stdout;
         mode = 'branch';
