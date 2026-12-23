@@ -66,7 +66,7 @@ Then:
 
 ## If something goes wrong
 
-- **You have 45 seconds to answer each banner.** After that the agent skips the
+- **You have 20 seconds to answer each banner.** After that the agent skips the
   command and carries on, and the banner goes away. The task still finishes, so
   keep going.
 - **No mouse to hand:** press `N` to jump to the request, then `Enter`.
