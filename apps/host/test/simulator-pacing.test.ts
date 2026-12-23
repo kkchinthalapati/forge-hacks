@@ -300,12 +300,12 @@ describe('Simulator demo pacing & live Needs-You approval flow', () => {
     }
   });
 
-  it('defaults to a 6000ms grace window and forwards FORGE_SIMULATOR_APPROVAL_WAIT_MS via SessionManager', async () => {
+  it('defaults to a 20000ms grace window and forwards FORGE_SIMULATOR_APPROVAL_WAIT_MS via SessionManager', async () => {
     const wt = makeTempDir('forge-sim-default-');
     mkdirSync(path.join(wt, 'src'), { recursive: true });
     writeFileSync(path.join(wt, 'package.json'), JSON.stringify({ name: 'pacing-app' }));
 
-    // 1. Default value check (unset env -> 6000ms), approved immediately so test stays fast.
+    // 1. Default value check (unset env -> 20000ms), approved immediately so test stays fast.
     const srvDefault = await startSimulatorHookServer({
       onApprovalCreated: (approval, resolveApproval) => {
         setTimeout(() => resolveApproval(approval.id, 'approved'), 50);
@@ -323,7 +323,7 @@ describe('Simulator demo pacing & live Needs-You approval flow', () => {
       const shellHook = srvDefault.hookRequests.find(
         (h) => h.eventType === 'PreToolUse' && typeof h.body.command === 'string',
       );
-      expect(shellHook?.body.waitForApprovalMs).toBe(6_000);
+      expect(shellHook?.body.waitForApprovalMs).toBe(20_000);
     } finally {
       await srvDefault.close();
     }

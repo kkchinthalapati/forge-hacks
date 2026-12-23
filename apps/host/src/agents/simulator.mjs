@@ -11,7 +11,7 @@ const API = process.env.FORGE_API || process.env.FORGE_HOST_URL;
 const HOOK_URL = process.env.FORGE_HOOK_URL;
 const TOKEN = process.env.FORGE_AGENT_TOKEN;
 const DEMO_HOOKS = process.env.FORGE_DEMO_HOOKS !== '0';
-const DEFAULT_APPROVAL_WAIT_MS = 6_000;
+const DEFAULT_APPROVAL_WAIT_MS = 20_000;
 const MAX_APPROVAL_WAIT_MS = 60_000;
 const WORKTREE = process.cwd();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -286,7 +286,7 @@ async function main() {
 
   await sleep(300);
 
-  // Demo-friendly guarded shell command step: pauses in Needs You for a brief grace window (FORGE_SIMULATOR_APPROVAL_WAIT_MS, default 6s) so live human approval unblocks immediately while unattended demo runs finish well under 1 minute.
+  // Demo-friendly guarded shell command step: pauses in Needs You for a brief grace window (FORGE_SIMULATOR_APPROVAL_WAIT_MS, default 20s) so live human approval unblocks immediately while unattended demo runs still finish cleanly.
   if (DEMO_HOOKS) {
     const guardedCmd = 'npm install --dry-run';
     log(`requesting PreToolUse hook approval for shell command: ${guardedCmd} (grace window ${APPROVAL_WAIT_MS}ms)`);
