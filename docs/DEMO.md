@@ -24,19 +24,18 @@ npm run demo:sandbox -- .demo-sandbox/take-1/forge-demo-app
 ```
 
 ```bash
-FORGE_SIMULATOR_APPROVAL_WAIT_MS=45000 FORGE_DATA_DIR="$PWD/.forge-data/take-1" npm start -- --lan
+FORGE_SIMULATOR_APPROVAL_WAIT_MS=20000 FORGE_DATA_DIR="$PWD/.forge-data/take-1" npm start -- --lan
 ```
 
 Windows (PowerShell), replacing the last command:
 
 ```powershell
-$env:FORGE_SIMULATOR_APPROVAL_WAIT_MS="45000"; $env:FORGE_DATA_DIR="$PWD\.forge-data\take-1"; npm start -- --lan
+$env:FORGE_SIMULATOR_APPROVAL_WAIT_MS="20000"; $env:FORGE_DATA_DIR="$PWD\.forge-data\take-1"; npm start -- --lan
 ```
 
-Keep `FORGE_SIMULATOR_APPROVAL_WAIT_MS=45000` in the command. It gives you 45 seconds
+Keep `FORGE_SIMULATOR_APPROVAL_WAIT_MS=20000` in the command. It gives you 20 seconds
 to answer each banner. #11 shortens the default to 6 seconds, which is too short
-for the phone step. Versions without #11 ignore the setting and already wait 45
-seconds.
+for the phone step. Versions without #11 ignore the setting and wait 45 seconds.
 
 Then:
 
@@ -71,7 +70,7 @@ Then:
 
 ## If something goes wrong
 
-- **You have 45 seconds to answer each banner**, if you started FORGE with the
+- **You have 20 seconds to answer each banner**, if you started FORGE with the
   command above. After that the agent skips the
   command and carries on, and the banner goes away. The task still finishes, so
   keep going.
