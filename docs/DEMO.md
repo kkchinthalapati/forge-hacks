@@ -60,12 +60,12 @@ Then:
 | **1:12** | **Approve plan & start agents**. | "Each agent gets its own worktree. My branch isn't touched." |
 | **1:15** | Wait about 2 seconds for the orange banner: **2 agents are paused, waiting for you**. Click the first **Approve** on the laptop. | "Both agents want to run a shell command, so FORGE stopped them. I approve one, and it carries on straight away." |
 | **1:25** | Tap **Approve** on the phone. The laptop shows **Approved by** and the name you joined with. | "My teammate approves the other from their phone." |
-| **1:33** | The banner returns, about 2 seconds later. **Approve**. | "The first attempt had an off-by-one bug. The verifier caught it and sent it back, and the agent is fixing it." |
+| **1:33** | The banner returns, about 2 seconds later. **Approve**. | "We scripted an off-by-one bug into the first attempt. The verifier caught it and sent it back, and the agent is fixing it." |
 | **1:42** | The banner returns once more, for the test task. **Approve**. | "Now the tests can run against the fixed code." |
 | **1:50** | **Hooks & Rules** in the sidebar, then **Verify audit chain**. | "Every action and approval is on a tamper-evident log." |
 | **2:02** | **Mission Control**, then **Review & merge**. Point at the checks, then the diff. | "Scope, secrets, tests and build were checked outside the agent. One criterion has no automated check, so FORGE leaves it to me. I read the diff myself." |
 | **2:18** | **Merge into main**, then **Confirm merge**. The next task opens by itself. Repeat twice. | "Nothing merges without a person." |
-| **2:38** | **Mission Control**. It shows **Mission complete** and 3/3 merged. | "Three agents, one bug caught, and every line reviewed before it reached main." |
+| **2:38** | **Mission Control**. It shows **Mission complete** and 3/3 merged. | "Three agents, one planted bug caught, and every line reviewed before it reached main." |
 | **2:48** | End. | |
 
 ## If something goes wrong
@@ -82,8 +82,6 @@ Then:
   again with a new take number.
 - **You logged out:** log in with the email and password from 0:00.
 
-## Still to decide
+## Still to do
 
-- The off-by-one bug on the first attempt is scripted in the simulator. Decide
-  whether the voice-over should say so.
 - Do one timed take on the recording laptop, with the phone.
