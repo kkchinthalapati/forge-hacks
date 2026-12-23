@@ -34,8 +34,8 @@ $env:FORGE_SIMULATOR_APPROVAL_WAIT_MS="20000"; $env:FORGE_DATA_DIR="$PWD\.forge-
 ```
 
 Keep `FORGE_SIMULATOR_APPROVAL_WAIT_MS=20000` in the command. It gives you 20 seconds
-to answer each banner. #11 shortens the default to 6 seconds, which is too short
-for the phone step. Versions without #11 ignore the setting and wait 45 seconds.
+to answer each banner, whatever the default is. Versions without #11 ignore the
+setting and wait 45 seconds.
 
 Then:
 
