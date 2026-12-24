@@ -11,8 +11,23 @@ const API = process.env.FORGE_API || process.env.FORGE_HOST_URL;
 const HOOK_URL = process.env.FORGE_HOOK_URL;
 const TOKEN = process.env.FORGE_AGENT_TOKEN;
 const DEMO_HOOKS = process.env.FORGE_DEMO_HOOKS !== '0';
+const DEFAULT_APPROVAL_WAIT_MS = 20_000;
+const MAX_APPROVAL_WAIT_MS = 60_000;
 const WORKTREE = process.cwd();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function parseApprovalWaitMs(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return DEFAULT_APPROVAL_WAIT_MS;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return DEFAULT_APPROVAL_WAIT_MS;
+  }
+  return Math.min(Math.floor(parsed), MAX_APPROVAL_WAIT_MS);
+}
+
+const APPROVAL_WAIT_MS = parseApprovalWaitMs(process.env.FORGE_SIMULATOR_APPROVAL_WAIT_MS);
 
 function normalizeRel(p) {
   return String(p).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').replace(/\/$/, '');
@@ -271,10 +286,10 @@ async function main() {
 
   await sleep(300);
 
-  // Demo-friendly guarded shell command step: pauses in Needs You until human approves/denies.
+  // Demo-friendly guarded shell command step: pauses in Needs You for a brief grace window (FORGE_SIMULATOR_APPROVAL_WAIT_MS, default 20s) so live human approval unblocks immediately while unattended demo runs still finish cleanly.
   if (DEMO_HOOKS) {
     const guardedCmd = 'npm install --dry-run';
-    log(`requesting PreToolUse hook approval for shell command: ${guardedCmd}`);
+    log(`requesting PreToolUse hook approval for shell command: ${guardedCmd} (grace window ${APPROVAL_WAIT_MS}ms)`);
     const cmdHook = await callHook(
       'PreToolUse',
       {
@@ -284,16 +299,16 @@ async function main() {
         toolName: 'Bash',
         command: guardedCmd,
         summary: `Guarded shell check for "${task.title}"`,
-        waitForApprovalMs: 45_000,
+        waitForApprovalMs: APPROVAL_WAIT_MS,
       },
-      50_000,
+      Math.max(10_000, APPROVAL_WAIT_MS + 5_000),
     );
     if (cmdHook?.decision === 'allow') {
       log(`shell command approved by hook/human: ${guardedCmd}`);
     } else if (cmdHook?.decision === 'deny') {
       log(`shell command denied; skipping safely (${cmdHook.reason ?? 'denied'})`);
     } else if (cmdHook?.decision === 'ask') {
-      log(`shell command approval timed out; skipping safely`);
+      log(`shell command approval grace window (${APPROVAL_WAIT_MS}ms) elapsed; continuing safely without executing`);
     }
   }
 
