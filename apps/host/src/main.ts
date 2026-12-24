@@ -92,10 +92,13 @@ async function main() {
     console.log(`[forge] dev client: http://localhost:${clientPort}/#token=${ownerToken}`);
   }
 
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     orchestration.previews.stopAll();
     roomManager.close();
-    orchestration.close();
+    await orchestration.closeAndWait(3000);
     await server.close();
     db.close();
     process.exit(0);
