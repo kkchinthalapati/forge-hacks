@@ -38,10 +38,35 @@ export interface PublicAccount {
   createdAt: number;
 }
 
+export const EXPERIENCE_LEVELS = ['new', 'intermediate', 'advanced'] as const;
+export const ONBOARDING_GOALS = ['ship-faster','review-quality','learn','team-coordination','automate','evaluate'] as const;
+export const AUTONOMY_LEVELS = ['ask-first','balanced','fast'] as const;
+export const REVIEW_STRICTNESS = ['light','standard','strict'] as const;
+export const VERBOSITY_LEVELS = ['brief','balanced','detailed'] as const;
+export const DENSITIES = ['comfortable','compact'] as const;
+export const NOTIFICATION_LEVELS = ['all','needs-you','off'] as const;
+
 export interface OnboardingPreferences {
   role: OnboardingRole | null;
   /** Provider ids the user plans to use, e.g. ["claude", "simulator"]. Free-form ids, validated for shape only. */
   providers: string[];
+  experience: (typeof EXPERIENCE_LEVELS)[number] | null;
+  goals: Array<(typeof ONBOARDING_GOALS)[number]>;
+  stack: string[];
+  autonomy: (typeof AUTONOMY_LEVELS)[number];
+  reviewStrictness: (typeof REVIEW_STRICTNESS)[number];
+  verbosity: (typeof VERBOSITY_LEVELS)[number];
+  density: (typeof DENSITIES)[number];
+  reduceMotion: boolean;
+  notifications: (typeof NOTIFICATION_LEVELS)[number];
+  /** Explicit opt-ins only. Both default false; nothing is shared by default. */
+  privacy: { shareUsageStats: boolean; agentMemory: boolean };
+}
+export function defaultPreferences(): OnboardingPreferences {
+  return { role:null, providers:[], experience:null, goals:[], stack:[], autonomy:'balanced',
+    reviewStrictness:'standard', verbosity:'balanced',
+    density:'comfortable', reduceMotion:false, notifications:'needs-you',
+    privacy:{ shareUsageStats:false, agentMemory:false } };
 }
 
 export interface OnboardingState {
@@ -105,7 +130,7 @@ function emptyState(): StoredState {
     onboarding: {
       completedSteps: [],
       skippedSteps: [],
-      preferences: { role: null, providers: [] },
+      preferences: defaultPreferences(),
       completedAt: null,
     },
   };
@@ -121,7 +146,7 @@ export interface SignupInput {
 export interface OnboardingUpdateInput {
   completeStep?: unknown;
   skipStep?: unknown;
-  preferences?: { role?: unknown; providers?: unknown };
+  preferences?: Record<string, unknown>;
 }
 
 export class OnboardingStore {
@@ -139,9 +164,16 @@ export class OnboardingStore {
     try {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<StoredState>;
       const base = emptyState();
+      const ob = parsed.onboarding ?? base.onboarding;
+      const preferences = { ...defaultPreferences(), ...(ob.preferences ?? {}),
+        privacy: { ...defaultPreferences().privacy, ...(ob.preferences?.privacy ?? {}) } } as OnboardingPreferences;
+      // Themes moved to BST's theme system (#17); drop any legacy fields.
+      const legacy = preferences as unknown as Record<string, unknown>;
+      delete legacy.theme;
+      delete legacy.customTheme;
       return {
         account: parsed.account ?? null,
-        onboarding: { ...base.onboarding, ...(parsed.onboarding ?? {}) },
+        onboarding: { ...base.onboarding, ...ob, preferences },
       };
     } catch {
       // Corrupt state must not lock the owner out of their own host; start
@@ -259,25 +291,66 @@ export class OnboardingStore {
     }
     const ob = this.state.onboarding;
 
+    // Validate into a clone first: a rejected update must not half-apply.
+    let nextPreferences: OnboardingPreferences | null = null;
     if (input.preferences !== undefined) {
-      const { role, providers } = input.preferences;
-      if (role !== undefined) {
-        if (role !== null && !(ONBOARDING_ROLES as readonly unknown[]).includes(role)) {
-          throw new OnboardingError(400, `Role must be one of: ${ONBOARDING_ROLES.join(', ')}.`);
-        }
-        ob.preferences.role = role as OnboardingRole | null;
+      if (typeof input.preferences !== 'object' || input.preferences === null || Array.isArray(input.preferences)) {
+        throw new OnboardingError(400, 'Preferences must be an object.');
       }
-      if (providers !== undefined) {
-        if (
-          !Array.isArray(providers) ||
-          providers.length > 12 ||
-          providers.some((p) => typeof p !== 'string' || !PROVIDER_ID_RE.test(p))
-        ) {
-          throw new OnboardingError(400, 'Providers must be a list of up to 12 provider ids.');
+      const raw = input.preferences as Record<string, unknown>;
+      const next = structuredClone(ob.preferences);
+      const enumField = (key: string, allowed: readonly string[], nullable = false) => {
+        if (raw[key] === undefined) return;
+        if (nullable && raw[key] === null) { (next as unknown as Record<string, unknown>)[key] = null; return; }
+        if (typeof raw[key] !== 'string' || !allowed.includes(raw[key])) {
+          throw new OnboardingError(400, `${key[0]!.toUpperCase()}${key.slice(1)} must be one of: ${allowed.join(', ')}.`);
         }
-        ob.preferences.providers = [...new Set(providers as string[])];
+        (next as unknown as Record<string, unknown>)[key] = raw[key];
+      };
+      const listField = (key: string, max: number, re: RegExp, label: string) => {
+        if (raw[key] === undefined) return;
+        const v = raw[key];
+        if (!Array.isArray(v) || v.length > max || v.some((x) => typeof x !== 'string' || !re.test(x))) {
+          throw new OnboardingError(400, `${label} must be a list of up to ${max} entries.`);
+        }
+        (next as unknown as Record<string, unknown>)[key] = [...new Set(v as string[])];
+      };
+      const boolField = (key: 'reduceMotion') => {
+        if (raw[key] === undefined) return;
+        if (typeof raw[key] !== 'boolean') throw new OnboardingError(400, `${key} must be true or false.`);
+        next[key] = raw[key];
+      };
+      enumField('role', ONBOARDING_ROLES, true);
+      enumField('experience', EXPERIENCE_LEVELS, true);
+      enumField('autonomy', AUTONOMY_LEVELS);
+      enumField('reviewStrictness', REVIEW_STRICTNESS);
+      enumField('verbosity', VERBOSITY_LEVELS);
+      enumField('density', DENSITIES);
+      enumField('notifications', NOTIFICATION_LEVELS);
+      listField('providers', 12, PROVIDER_ID_RE, 'Provider ids');
+      listField('goals', ONBOARDING_GOALS.length, new RegExp(`^(${ONBOARDING_GOALS.join('|')})$`), 'Goals');
+      listField('stack', 12, /^[a-z0-9][a-z0-9+#.-]{0,29}$/, 'Stack');
+      boolField('reduceMotion');
+      if (raw.privacy !== undefined) {
+        const pr = raw.privacy as Record<string, unknown>;
+        if (!pr || typeof pr !== 'object' || Array.isArray(pr) ||
+            ['shareUsageStats','agentMemory'].some((k) => pr[k] !== undefined && typeof pr[k] !== 'boolean')) {
+          throw new OnboardingError(400, 'Privacy choices must be true or false.');
+        }
+        next.privacy = { shareUsageStats: pr.shareUsageStats ?? next.privacy.shareUsageStats,
+                         agentMemory: pr.agentMemory ?? next.privacy.agentMemory } as OnboardingPreferences['privacy'];
       }
+      nextPreferences = next;
     }
+    // Validate steps before mutating anything.
+    for (const [rawStep, verb] of [[input.completeStep,'completed manually'],[input.skipStep,'skipped']] as const) {
+      if (rawStep === undefined) continue;
+      if (!(ONBOARDING_STEPS as readonly unknown[]).includes(rawStep)) {
+        throw new OnboardingError(400, `Unknown onboarding step. Valid steps: ${ONBOARDING_STEPS.join(', ')}.`);
+      }
+      if (rawStep === 'account') throw new OnboardingError(400, `The account step is completed by signup and cannot be ${verb}.`);
+    }
+    if (nextPreferences) ob.preferences = nextPreferences;
 
     const applyStep = (raw: unknown, list: OnboardingStep[], verb: string) => {
       if (raw === undefined) return;

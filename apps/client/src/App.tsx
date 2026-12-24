@@ -47,6 +47,7 @@ import {
   type OnboardingStatus,
 } from './lib/api.ts';
 import { focusNeedsYou, useOpenApprovals } from './lib/approvals.ts';
+import { applyCachedPersonalization, applyPersonalization } from './lib/personalization.ts';
 import { LIVE_TASK_STATUSES, missionStatusMeta } from './lib/status.ts';
 import type { NavView } from './lib/workflow.ts';
 import { TaskGraph } from './components/TaskGraph.tsx';
@@ -101,6 +102,8 @@ const VALID_VIEWS: ReadonlySet<string> = new Set(NAV.map((n) => n.id));
 const INSPECTOR_VIEWS: ReadonlySet<NavView> = new Set(['mission', 'graph', 'conflicts', 'hooks']);
 
 export const App: React.FC = () => {
+  // Cached density/motion first (pre-login), then the saved profile overrides it below.
+  useEffect(() => { applyCachedPersonalization(); }, []);
   const [joinMode, setJoinMode] = useState<boolean>(() => isJoinRoute());
   const [auth, setAuth] = useState(() => {
     captureTokenFromHash();
@@ -305,6 +308,10 @@ export const App: React.FC = () => {
     }
     setOnboardingSkipped(false);
   }, []);
+
+  useEffect(() => {
+    if (onboarding && onboarding !== 'loading') applyPersonalization(onboarding.onboarding.preferences);
+  }, [onboarding]);
 
   const onboardingActive =
     !onboardingSkipped &&

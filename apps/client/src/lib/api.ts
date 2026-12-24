@@ -221,9 +221,21 @@ export interface OnboardingAccount {
   createdAt: number;
 }
 
+export type ExperienceLevel = 'new' | 'intermediate' | 'advanced';
+export type OnboardingGoal = 'ship-faster'|'review-quality'|'learn'|'team-coordination'|'automate'|'evaluate';
 export interface OnboardingPreferences {
   role: OnboardingRole | null;
   providers: string[];
+  experience: ExperienceLevel | null;
+  goals: OnboardingGoal[];
+  stack: string[];
+  autonomy: 'ask-first'|'balanced'|'fast';
+  reviewStrictness: 'light'|'standard'|'strict';
+  verbosity: 'brief'|'balanced'|'detailed';
+  density: 'comfortable'|'compact';
+  reduceMotion: boolean;
+  notifications: 'all'|'needs-you'|'off';
+  privacy: { shareUsageStats: boolean; agentMemory: boolean };
 }
 
 export interface OnboardingState {

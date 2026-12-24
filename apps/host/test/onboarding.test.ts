@@ -91,11 +91,11 @@ describe('OnboardingStore', () => {
       preferences: { role: 'team-lead', providers: ['claude', 'simulator', 'claude'] },
       completeStep: 'preferences',
     });
-    expect(status.onboarding.preferences).toEqual({ role: 'team-lead', providers: ['claude', 'simulator'] });
+    expect(status.onboarding.preferences).toMatchObject({ role: 'team-lead', providers: ['claude', 'simulator'], privacy: { shareUsageStats: false, agentMemory: false } });
     expect(status.onboarding.nextStep).toBe('connect-project');
 
     expect(() => store.update({ preferences: { role: 'ceo' } })).toThrow(/Role must be/);
-    expect(() => store.update({ preferences: { providers: ['../evil'] } })).toThrow(/provider ids/);
+    expect(() => store.update({ preferences: { providers: ['../evil'] } })).toThrow(/Provider ids/);
     expect(() => store.update({ completeStep: 'nope' })).toThrow(/Unknown onboarding step/);
     expect(() => store.update({ skipStep: 'account' })).toThrow(/completed by signup/);
 
@@ -106,6 +106,22 @@ describe('OnboardingStore', () => {
     status = store.update({ completeStep: 'first-mission' });
     expect(status.onboarding.nextStep).toBeNull();
     expect(status.onboarding.completedAt).toBeGreaterThan(0);
+
+    // Personalization: full profile round-trips; bad values reject atomically.
+    status = store.update({ preferences: {
+      experience: 'advanced', goals: ['ship-faster','ship-faster'], stack: ['typescript','rust'],
+      autonomy: 'ask-first', reviewStrictness: 'strict', verbosity: 'brief',
+      density: 'compact', reduceMotion: true, notifications: 'off',
+      privacy: { agentMemory: true },
+    }});
+    expect(status.onboarding.preferences).toMatchObject({ experience:'advanced', goals:['ship-faster'],
+      density:'compact', reduceMotion:true, privacy:{ shareUsageStats:false, agentMemory:true } });
+    expect(() => store.update({ preferences: { goals:['world-domination'] } })).toThrow(/Goals/);
+    expect(() => store.update({ preferences: { privacy:{ shareUsageStats:'yes' } } })).toThrow(/Privacy/);
+    // Rejected updates above left the saved profile untouched.
+    expect(store.status().onboarding.preferences).not.toHaveProperty('theme');
+    expect(store.status().onboarding.preferences.density).toBe('compact');
+    expect(store.status().onboarding.preferences.privacy.shareUsageStats).toBe(false);
 
     // Re-completing is idempotent; completing a skipped step moves it.
     status = store.update({ completeStep: 'connect-project' });
