@@ -41,7 +41,26 @@ export type ConflictSeverity = 'high' | 'medium' | 'low';
 
 export type ConflictStatus = 'open' | 'resolved' | 'dismissed';
 
-export type CheckStatus = 'passed' | 'failed' | 'skipped' | 'warning';
+export type CheckStatus = 'passed' | 'failed' | 'incomplete' | 'skipped' | 'warning';
+
+export type VerificationOverallStatus = 'passed' | 'incomplete' | 'failed';
+
+export type ProviderReadiness = 'ready' | 'needs-auth' | 'missing' | 'simulator' | 'unknown';
+
+export interface VerificationWaiver {
+  checkId: string;
+  waivedBy: string;
+  waivedAt: number;
+  reason: string;
+}
+
+export interface TaskPlanBaseline {
+  title: string;
+  description: string;
+  ownedPaths: string[];
+  dependsOn: string[];
+  providerId: string;
+}
 
 export interface Project {
   id: string;
@@ -115,6 +134,14 @@ export interface Task {
   latestVerificationId: string | null;
   mergedAt: number | null;
   mergedCommit: string | null;
+  /** Merged commit hash from prerequisite dependency tasks when available. */
+  prerequisiteCommit?: string | null;
+  /** True when task scope/plan/base changed after latest verification. */
+  verificationStale?: boolean;
+  /** True when latest verification requires explicit human sign-off before merge. */
+  manualApprovalRequired?: boolean;
+  /** Snapshot of the task as first approved, for Mission Review plan-vs-actual comparison. */
+  planBaseline?: TaskPlanBaseline | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -129,6 +156,9 @@ export interface ProviderInfo {
   kind: 'cli' | 'simulator';
   installHint: string;
   supportsBriefArg: boolean;
+  readiness?: ProviderReadiness;
+  readinessDetail?: string | null;
+  isSimulator?: boolean;
 }
 
 export interface AgentSession {
@@ -224,7 +254,7 @@ export interface VerificationReport {
   projectId: string;
   worktreeName: string | null;
   attempt: number;
-  overallStatus: 'passed' | 'failed';
+  overallStatus: VerificationOverallStatus;
   checks: VerificationCheck[];
   changedFiles: string[];
   scopeViolations: string[];
@@ -234,6 +264,103 @@ export interface VerificationReport {
   durationMs: number;
   startedAt: number;
   completedAt: number;
+  // Snapshot-binding & approval integrity fields
+  baseBranch?: string | null;
+  baseCommit?: string | null;
+  headCommit?: string | null;
+  treeHash?: string | null;
+  contentDigest?: string | null;
+  configDigest?: string | null;
+  stale?: boolean;
+  staleReason?: string | null;
+  manualSignOffRequired?: boolean;
+  manualSignedOffBy?: string | null;
+  manualSignedOffAt?: number | null;
+  manualSignOffNote?: string | null;
+  incompleteReasons?: string[];
+  waivedChecks?: VerificationWaiver[];
+  mutatedDuringVerification?: boolean;
+}
+
+// ---- Repository Profile & Safe Plan Preview ----
+
+export interface RepoProfile {
+  rootPath: string;
+  ecosystems: string[];
+  languages: string[];
+  topLevelDirs: string[];
+  sourceDirs: string[];
+  testDirs: string[];
+  entryFiles: string[];
+  candidatePaths: string[];
+  scripts: Record<string, string>;
+  detectedCommands: {
+    typecheckCmd: string | null;
+    testCmd: string | null;
+    buildCmd: string | null;
+    regressionCmd: string | null;
+  };
+  fileCount: number;
+  truncated: boolean;
+}
+
+export interface PlanPreviewIssue {
+  id: string;
+  kind:
+    | 'ownership-overlap'
+    | 'broad-scope'
+    | 'empty-scope'
+    | 'duplicate-assignment'
+    | 'dependency-cycle'
+    | 'missing-dependency'
+    | 'simulator-provider'
+    | 'unconfigured-checks'
+    | 'manual-criteria'
+    | 'missing-repo-path'
+    | 'unmerged-parent';
+  severity: ConflictSeverity;
+  taskIds: string[];
+  paths: string[];
+  summary: string;
+  suggestion: string;
+}
+
+export interface PlanPreviewWave {
+  wave: number;
+  taskIds: string[];
+}
+
+export interface PlanPreview {
+  missionId: string;
+  projectId: string;
+  waves: PlanPreviewWave[];
+  criticalPath: string[];
+  hasCycles: boolean;
+  issues: PlanPreviewIssue[];
+  simulatorTaskIds: string[];
+  unconfiguredVerifySteps: string[];
+  repoProfile?: RepoProfile | null;
+  generatedAt: number;
+}
+
+// ---- Scoped Read-Only File Browsing ----
+
+export interface ScopedFileEntry {
+  path: string;
+  name: string;
+  kind: 'file' | 'dir';
+  size: number;
+  inOwnedScope: boolean;
+  modified?: boolean;
+}
+
+export interface ScopedFileContent {
+  path: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+  binary: boolean;
+  inOwnedScope: boolean;
 }
 
 export interface ContextEntry {
@@ -576,6 +703,119 @@ export interface DecideApprovalRequest {
 export interface MergeTaskRequest {
   confirm: true;
   commitMessage?: string;
+  expectedContentDigest?: string;
+  expectedBaseCommit?: string;
+  manualSignOff?: boolean;
+  signOffNote?: string;
+}
+
+export interface SignOffVerificationRequest {
+  contentDigest: string;
+  note?: string;
+  waivedCheckIds?: string[];
+}
+
+export interface InvalidateTaskRequest {
+  reason?: string;
+}
+
+export interface RecoverSessionResponse {
+  recovered: boolean;
+  session: AgentSession | null;
+  reason?: string;
+  recoveryContext?: string | null;
+}
+
+export interface CloudSyncStatus {
+  mode: 'local' | 'lan' | 'cloud';
+  configured: boolean;
+  connected: boolean;
+  durable: boolean;
+  e2eeEnabled: boolean;
+  zeroCodeRetention: true;
+  backgroundEnabled: boolean;
+  pendingCount: number;
+  failedCount: number;
+  deadLetterCount?: number;
+  syncedCount: number;
+  droppedCount?: number;
+  redactedCount: number;
+  lastFlushedAt: number | null;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  auditHeadHash: string;
+}
+
+// ---- Mission-Aware Guarded Localhost Preview ----
+
+export type PreviewStatus = 'starting' | 'running' | 'stopped' | 'failed';
+
+export interface PreviewCommandCandidate {
+  id: string;
+  label: string;
+  command: string;
+  args: string[];
+  source: 'package-json' | 'python' | 'static-html' | 'custom';
+  defaultPort?: number | null;
+  kind: 'web' | 'non-web';
+  description: string;
+}
+
+export interface PreviewCommandDiscovery {
+  projectKind: 'web' | 'non-web' | 'unknown';
+  candidates: PreviewCommandCandidate[];
+  fallbackMessage: string | null;
+}
+
+export interface PreviewSession {
+  id: string;
+  taskId: string;
+  missionId: string;
+  projectId: string;
+  worktreePath: string;
+  branchName: string | null;
+  baseCommit: string | null;
+  headCommit: string | null;
+  contentDigest: string | null;
+  currentContentDigest?: string | null;
+  stale: boolean;
+  staleReason: string | null;
+  status: PreviewStatus;
+  command: string;
+  args: string[];
+  url: string | null;
+  port: number | null;
+  pid: number | null;
+  logs: string;
+  error: string | null;
+  exitCode: number | null;
+  startedAt: number;
+  stoppedAt: number | null;
+}
+
+export interface StartPreviewRequest {
+  commandId?: string;
+  command?: string;
+  args?: string[];
+  customCommand?: string;
+  port?: number;
+  confirmed: true;
+}
+
+export interface PreviewFeedbackRequest {
+  note: string;
+  route?: string | null;
+  selector?: string | null;
+  triggerRepair?: boolean;
+}
+
+export interface PreviewFeedbackResponse {
+  commentId: string;
+  messageId: string;
+  preview: PreviewSession | null;
+  verificationInvalidated: boolean;
+  repairTriggered: boolean;
+  taskStatus: TaskStatus;
 }
 
 export interface CreateContextRequest {

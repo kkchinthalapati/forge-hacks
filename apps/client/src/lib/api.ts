@@ -17,16 +17,29 @@ import type {
   HookEvent,
   HookEventType,
   HookPolicy,
+  InvalidateTaskRequest,
   JoinRoomResponse,
+  MergeTaskRequest,
   Mission,
   ParticipantStatus,
+  PlanPreview,
+  PreviewCommandDiscovery,
+  PreviewFeedbackRequest,
+  PreviewFeedbackResponse,
+  PreviewSession,
   Project,
+  RecoverSessionResponse,
+  RepoProfile,
   ResolveConflictRequest,
   RoomInvite,
   RoomParticipant,
   RoomRole,
   RoomState,
+  ScopedFileContent,
+  ScopedFileEntry,
   SendMessageRequest,
+  SignOffVerificationRequest,
+  StartPreviewRequest,
   Task,
   UpdateCommentRequest,
   UpdateTaskPlanRequest,
@@ -254,13 +267,28 @@ export const api = {
   addTask: (missionId: string, body: AddTaskRequest) => req<Task>('POST', `/api/missions/${missionId}/tasks`, body),
   updateTask: (taskId: string, body: UpdateTaskPlanRequest) => req<Task>('PATCH', `/api/tasks/${taskId}`, body),
   verifyTask: (taskId: string) => req<VerificationReport>('POST', `/api/tasks/${taskId}/verify`),
+  signOffVerification: (taskId: string, body: SignOffVerificationRequest) =>
+    req<VerificationReport>('POST', `/api/tasks/${taskId}/verify/sign-off`, body),
+  invalidateTask: (taskId: string, body?: InvalidateTaskRequest) =>
+    req<{ task: Task; verification: VerificationReport | null }>('POST', `/api/tasks/${taskId}/invalidate`, body ?? {}),
+  planPreview: (missionId: string) => req<PlanPreview>('GET', `/api/missions/${missionId}/plan-preview`),
+  repoProfile: (projectId: string) => req<RepoProfile>('GET', `/api/projects/${projectId}/repo-profile`),
+  listTaskFiles: (taskId: string) => req<ScopedFileEntry[]>('GET', `/api/tasks/${taskId}/files`),
+  listProjectFiles: (projectId: string) => req<ScopedFileEntry[]>('GET', `/api/projects/${projectId}/files`),
+  readTaskFile: (taskId: string, filePath: string) =>
+    req<ScopedFileContent>('GET', `/api/tasks/${taskId}/file${queryString({ path: filePath })}`),
   stopTask: (taskId: string) => req('POST', `/api/tasks/${taskId}/stop`),
   retryTask: (taskId: string) => req('POST', `/api/tasks/${taskId}/retry`),
   reviewTask: (taskId: string) => req<GitReview>('GET', `/api/tasks/${taskId}/review`),
   diffTaskFile: (taskId: string, filePath: string) =>
     req<GitDiffResult>('GET', `/api/tasks/${taskId}/diff${queryString({ path: filePath })}`),
-  mergeTask: (taskId: string, commitMessage?: string) =>
-    req<{ task: unknown; commitHash: string }>('POST', `/api/tasks/${taskId}/merge`, { confirm: true, commitMessage }),
+  mergeTask: (taskId: string, options?: string | Partial<Omit<MergeTaskRequest, 'confirm'>>) => {
+    const body: MergeTaskRequest =
+      typeof options === 'string'
+        ? { confirm: true, commitMessage: options }
+        : { confirm: true, ...(options ?? {}) };
+    return req<{ task: unknown; commitHash: string }>('POST', `/api/tasks/${taskId}/merge`, body);
+  },
   scanConflicts: (projectId: string) => req('POST', '/api/conflicts/scan', { projectId }),
   resolveConflict: (conflictId: string, body: ResolveConflictRequest) =>
     req('POST', `/api/conflicts/${conflictId}/resolve`, body),
@@ -270,6 +298,18 @@ export const api = {
   addContext: (body: CreateContextRequest) => req('POST', '/api/context', body),
   deleteContext: (id: string) => req('DELETE', `/api/context/${id}`),
   stopSession: (sessionId: string) => req('POST', `/api/sessions/${sessionId}/stop`),
+  recoverSession: (sessionId: string) => req<RecoverSessionResponse>('POST', `/api/sessions/${sessionId}/recover`),
+
+  // Local App Preview (guarded loopback-only)
+  previewCommands: (taskId: string) => req<PreviewCommandDiscovery>('GET', `/api/tasks/${taskId}/preview/commands`),
+  getPreview: (taskId: string) => req<PreviewSession | null>('GET', `/api/tasks/${taskId}/preview`),
+  listPreviews: () => req<PreviewSession[]>('GET', '/api/previews'),
+  startPreview: (taskId: string, body: StartPreviewRequest) =>
+    req<PreviewSession>('POST', `/api/tasks/${taskId}/preview/start`, body),
+  stopPreview: (taskId: string) => req<PreviewSession | null>('POST', `/api/tasks/${taskId}/preview/stop`),
+  restartPreview: (taskId: string) => req<PreviewSession>('POST', `/api/tasks/${taskId}/preview/restart`),
+  submitPreviewFeedback: (taskId: string, body: PreviewFeedbackRequest) =>
+    req<PreviewFeedbackResponse>('POST', `/api/tasks/${taskId}/preview/feedback`, body),
 
   // Hooks & Guardrails
   postHookEvent: (eventType: HookEventType, body: HookDecisionRequest) =>

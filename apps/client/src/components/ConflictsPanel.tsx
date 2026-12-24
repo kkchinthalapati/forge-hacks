@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import type { ConflictRecord, ProviderInfo, Task } from '@forge/protocol';
 import { ArrowLeftRight, ArrowRight, CheckCircle2, ChevronRight, RefreshCw, Repeat2 } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { conflictKindLabel, relativeTime, taskStatusMeta } from '../lib/status.ts';
+import { conflictKindLabel, providerReadinessMeta, relativeTime, taskStatusMeta } from '../lib/status.ts';
 import { Badge, Button, Dot, EmptyState, PageHeader, PathChip, cx } from './ui.tsx';
 
 interface ConflictsPanelProps {
@@ -223,12 +223,14 @@ const ConflictCard: React.FC<{
               value={newProviderId}
               onChange={(e) => setNewProviderId(e.target.value)}
             >
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.kind === 'simulator' ? ' (offline demo)' : p.installed ? '' : ' — not installed'}
-                </option>
-              ))}
+              {providers.map((p) => {
+                const rm = providerReadinessMeta(p);
+                return (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — {rm.label}
+                  </option>
+                );
+              })}
             </select>
             <Button
               size="sm"

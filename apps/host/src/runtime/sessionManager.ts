@@ -5,11 +5,12 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import type { AgentSession, AgentState } from '@forge/protocol';
 import { sessionBriefFileName } from '../agents/brief.ts';
-import { findProvider } from './providers.ts';
+import { findProvider, getProviderCapabilities } from './providers.ts';
 import { buildAgentEnv, redactText } from './redact.ts';
 import { planSpawn, resolveExecutable } from './resolveExecutable.ts';
 
 const MAX_TAIL = 24_000;
+const ACTIVE_STATES = new Set<AgentState>(['starting', 'running', 'waiting-input', 'waiting-approval', 'verifying']);
 
 export interface StartSessionInput {
   projectId: string;
@@ -25,6 +26,61 @@ export interface StartSessionInput {
   agentToken: string;
   apiUrl: string;
   binDir: string;
+  /** Optional explicit override to close child stdin immediately after spawn (for non-interactive runs). */
+  closeStdin?: boolean;
+}
+
+const NON_INTERACTIVE_ARG_FLAGS = new Set(['exec', '-p', '--print', '--prompt', '--non-interactive']);
+
+/**
+ * Returns true when child stdin should be closed immediately after spawn so
+ * non-interactive CLIs (e.g. `codex exec`, `claude -p`) never stall waiting on
+ * `"Reading additional input from stdin..."`. Keeps stdin open for `stdin` brief
+ * delivery and interactive providers.
+ */
+export function shouldCloseStdinOnSpawn(
+  providerId: string,
+  briefDelivery: AgentSession['briefDelivery'],
+  args: readonly string[],
+  explicitClose?: boolean,
+): boolean {
+  if (typeof explicitClose === 'boolean') return explicitClose;
+  if (briefDelivery !== 'argument') return false;
+  if (args.includes('--prompt-interactive')) return false;
+  if (providerId === 'simulator') return true;
+  // Detect non-interactive flags on direct args or wrapped cmd.exe args.
+  return args.some((a) => NON_INTERACTIVE_ARG_FLAGS.has(a) || /\bcodex(?:\.cmd|\.exe)?\s+exec\b/i.test(a));
+}
+
+export interface RecoverableSessionInfo {
+  session: AgentSession;
+  interruptedOnRestart: boolean;
+  reason: string;
+  canRelaunch: boolean;
+  /** True only when the provider supports native resume AND a provider-native session ID was recorded. */
+  canResume: boolean;
+  resumeNote: string;
+}
+
+export interface RecoveryContext {
+  sessionId: string;
+  projectId: string;
+  missionId: string | null;
+  taskId: string | null;
+  providerId: string;
+  providerSessionId: string | null;
+  canResume: boolean;
+  resumeNote: string;
+  cwd: string;
+  worktreeName: string | null;
+  branchName: string | null;
+  briefPath: string | null;
+  exitCode: number | null;
+  endedAt: number | null;
+  outputTail: string;
+  interruptedReason: string;
+  /** Human-readable recovery summary safe to include in a new run's brief or UI. */
+  summaryMarkdown: string;
 }
 
 interface RunningHandle {
@@ -43,6 +99,40 @@ export class SessionManager extends EventEmitter<{
 }> {
   private readonly handles = new Map<string, RunningHandle>();
   private readonly history = new Map<string, AgentSession>();
+  private readonly interruptedReasons = new Map<string, string>();
+  private readonly providerSessionIds = new Map<string, string>();
+
+  /** Records a verified provider-native session ID (for providers that support native resume). */
+  setProviderSessionId(sessionId: string, providerSessionId: string): boolean {
+    const clean = providerSessionId.trim();
+    if (!clean || !this.history.has(sessionId)) return false;
+    this.providerSessionIds.set(sessionId, clean);
+    return true;
+  }
+
+  private getResumeMetadata(session: AgentSession): { canResume: boolean; providerSessionId: string | null; resumeNote: string } {
+    const caps = getProviderCapabilities(session.providerId);
+    const providerSessionId = this.providerSessionIds.get(session.id) ?? null;
+    if (caps?.supportsResume && providerSessionId) {
+      return {
+        canResume: true,
+        providerSessionId,
+        resumeNote: `Provider supports native resume (${caps.resumeHint ?? session.providerId}) for recorded session ${providerSessionId}.`,
+      };
+    }
+    if (caps?.supportsResume) {
+      return {
+        canResume: false,
+        providerSessionId: null,
+        resumeNote: `${session.providerId} supports native resume (${caps.resumeHint}), but no provider-native session ID was captured. Relaunch starts a fresh session with recovery context.`,
+      };
+    }
+    return {
+      canResume: false,
+      providerSessionId: null,
+      resumeNote: `Provider "${session.providerId}" does not have verified native resume support. Relaunch starts a fresh session with recovery context.`,
+    };
+  }
 
   list(): AgentSession[] {
     const out: AgentSession[] = [];
@@ -60,16 +150,135 @@ export class SessionManager extends EventEmitter<{
   }
 
   hydrate(sessions: AgentSession[]): void {
+    const now = Date.now();
     for (const s of sessions) {
       if (!this.history.has(s.id)) {
-        // Any session previously marked running when host crashed is marked stopped on recovery.
-        const recovered: AgentSession =
-          s.state === 'running' || s.state === 'starting'
-            ? { ...s, state: 'stopped', endedAt: s.endedAt ?? Date.now() }
-            : s;
-        this.history.set(s.id, recovered);
+        // Any session previously marked active when host exited is honestly marked stopped.
+        if (ACTIVE_STATES.has(s.state)) {
+          const reason = 'Host restarted while session was active; process is no longer running.';
+          const marker = `\n[host restarted] ${reason}\n`;
+          const outputTail = s.outputTail.includes('[host restarted]')
+            ? s.outputTail
+            : `${s.outputTail}${marker}`.slice(-MAX_TAIL);
+          const recovered: AgentSession = {
+            ...s,
+            state: 'stopped',
+            pid: null,
+            endedAt: s.endedAt ?? now,
+            outputTail,
+          };
+          this.history.set(s.id, recovered);
+          this.interruptedReasons.set(s.id, reason);
+        } else {
+          this.history.set(s.id, { ...s });
+        }
       }
     }
+  }
+
+  /**
+   * Marks any session that is in an active state without a live child handle as
+   * `stopped` (for explicit restart recovery checks).
+   */
+  markInterruptedOnRestart(reason = 'Host restarted while session was active; process is no longer running.'): AgentSession[] {
+    const now = Date.now();
+    const updated: AgentSession[] = [];
+    for (const [id, session] of this.history.entries()) {
+      if (!this.handles.has(id) && ACTIVE_STATES.has(session.state)) {
+        session.state = 'stopped';
+        session.pid = null;
+        session.endedAt = session.endedAt ?? now;
+        if (!session.outputTail.includes('[host restarted]')) {
+          session.outputTail = `${session.outputTail}\n[host restarted] ${reason}\n`.slice(-MAX_TAIL);
+        }
+        this.interruptedReasons.set(id, reason);
+        const copy = { ...session };
+        updated.push(copy);
+        this.emit('state', copy);
+      }
+    }
+    return updated;
+  }
+
+  /**
+   * Lists stopped or failed sessions that have no live process and can be
+   * inspected or honestly relaunched as a new run.
+   */
+  getRecoverableSessions(projectId?: string): RecoverableSessionInfo[] {
+    const out: RecoverableSessionInfo[] = [];
+    for (const session of this.history.values()) {
+      if (projectId && session.projectId !== projectId) continue;
+      if (this.handles.has(session.id)) continue;
+      if (session.state !== 'stopped' && session.state !== 'failed') continue;
+      const interruptedReason = this.interruptedReasons.get(session.id) ?? null;
+      const reason = interruptedReason
+        ?? (session.state === 'failed'
+          ? `Session exited with failure${session.exitCode !== null ? ` (exit code ${session.exitCode})` : ''}.`
+          : 'Session was stopped before completion.');
+      const resume = this.getResumeMetadata(session);
+      out.push({
+        session: { ...session },
+        interruptedOnRestart: Boolean(interruptedReason),
+        reason,
+        canRelaunch: Boolean(session.taskId || session.briefPath),
+        canResume: resume.canResume,
+        resumeNote: resume.resumeNote,
+      });
+    }
+    return out.sort((a, b) => (b.session.endedAt ?? b.session.startedAt) - (a.session.endedAt ?? a.session.startedAt));
+  }
+
+  /**
+   * Builds an honest recovery context for a dead/stopped session so a replacement
+   * run can continue with preserved metadata without pretending the old PID is alive.
+   */
+  prepareRecoveryContext(sessionOrId: string | AgentSession): RecoveryContext | null {
+    const session = typeof sessionOrId === 'string' ? this.history.get(sessionOrId) : sessionOrId;
+    if (!session) return null;
+    if (this.handles.has(session.id)) return null;
+
+    const interruptedReason =
+      this.interruptedReasons.get(session.id)
+      ?? (session.state === 'failed'
+        ? `Previous session failed${session.exitCode !== null ? ` (exit code ${session.exitCode})` : ''}.`
+        : 'Previous session is stopped and no longer running.');
+    const resume = this.getResumeMetadata(session);
+
+    const endedLabel = session.endedAt ? new Date(session.endedAt).toISOString() : 'unknown';
+    const tailSnippet = session.outputTail.trim().slice(-1500);
+    const lines = [
+      `## Recovery Context (Previous Session ${session.id.slice(0, 8)})`,
+      `- Previous state: ${session.state} (process is NOT running)`,
+      `- Reason: ${interruptedReason}`,
+      `- Native resume: ${resume.canResume ? 'available' : 'unavailable'} — ${resume.resumeNote}`,
+      `- Exit code: ${session.exitCode !== null ? String(session.exitCode) : 'unknown'}`,
+      `- Ended at: ${endedLabel}`,
+      `- Previous brief: ${session.briefPath ?? 'none'}`,
+      `- Worktree / branch: ${session.worktreeName ?? '(main)'} / ${session.branchName ?? '(default)'}`,
+    ];
+    if (tailSnippet) {
+      lines.push('', '### Preserved Output Tail', '```', tailSnippet, '```');
+    }
+
+    return {
+      sessionId: session.id,
+      projectId: session.projectId,
+      missionId: session.missionId,
+      taskId: session.taskId,
+      providerId: session.providerId,
+      providerSessionId: resume.providerSessionId,
+      canResume: resume.canResume,
+      resumeNote: resume.resumeNote,
+      cwd: session.cwd,
+      worktreeName: session.worktreeName,
+      branchName: session.branchName,
+      briefPath: session.briefPath,
+      exitCode: session.exitCode,
+      endedAt: session.endedAt,
+      outputTail: session.outputTail,
+      interruptedReason,
+      summaryMarkdown: lines.join('\n'),
+    };
   }
 
   start(input: StartSessionInput): AgentSession {
@@ -226,6 +435,12 @@ export class SessionManager extends EventEmitter<{
         }
       }, 900);
       handle.stdinTimer.unref?.();
+    } else if (child.stdin && shouldCloseStdinOnSpawn(input.providerId, briefDelivery, args, input.closeStdin)) {
+      try {
+        child.stdin.end();
+      } catch {
+        // Ignore if child stdin already closed.
+      }
     }
 
     child.on('error', (err) => {

@@ -12,15 +12,19 @@ import type {
   CreateProjectRequest,
   CreateRoomInviteRequest,
   DecideApprovalRequest,
+  InvalidateTaskRequest,
   JoinRoomRequest,
   MergeTaskRequest,
   MessageKind,
   ParticipantStatus,
+  PreviewFeedbackRequest,
   ResolveConflictRequest,
   RoomParticipant,
   RoomRole,
   SendMessageRequest,
   ServerEvent,
+  SignOffVerificationRequest,
+  StartPreviewRequest,
   UpdateCommentRequest,
   UpdateHookPolicyRequest,
   UpdateTaskPlanRequest,
@@ -43,6 +47,7 @@ import {
   normalizeHookPayload,
 } from './hooks/index.ts';
 import { ForgeError, OrchestrationService } from './orchestration/orchestrationService.ts';
+import { PreviewError } from './preview/previewManager.ts';
 import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
 import { OnboardingError, type OnboardingStore } from './verification/onboarding.ts';
@@ -54,6 +59,7 @@ const CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "connect-src 'self' ws: wss:",
+  "frame-src 'self' http://127.0.0.1:* http://localhost:*",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'",
@@ -123,6 +129,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   const roomManager = opts.roomManager ?? new RoomManager({ db: orchestration.db, port, lanEnabled });
   const ownsCloudSync = !opts.cloudSyncClient;
   const cloudSync = opts.cloudSyncClient ?? new CloudSyncClient({
+    db: orchestration.db,
     lanEnabled,
     roomId: roomManager.roomCode,
     extraRedactLiterals: [ownerToken],
@@ -319,7 +326,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   const onOutput = (sessionId: string, chunk: string, seq: number) => {
     broadcast({ type: 'session-output', sessionId, chunk, seq });
   };
-  const onVerificationProgress = (taskId: string, checkName: string, status: 'passed' | 'failed' | 'skipped' | 'warning' | 'running') => {
+  const onVerificationProgress = (taskId: string, checkName: string, status: 'passed' | 'failed' | 'incomplete' | 'skipped' | 'warning' | 'running') => {
     broadcast({ type: 'verification-progress', taskId, checkName, status });
   };
   const onHookEvent = (event: Extract<ServerEvent, { type: 'hook-event' }>['event']) => {
@@ -378,7 +385,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   app.setErrorHandler((err: unknown, _req, reply) => {
-    if (err instanceof ForgeError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError) {
+    if (err instanceof ForgeError || err instanceof PreviewError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError) {
       return reply.code(err.statusCode).send({ error: err.message });
     }
     const message = err instanceof Error ? err.message : 'Internal server error';
@@ -805,13 +812,14 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     return { ...result, algorithm: 'SHA-256' as const };
   });
 
-  // ---- Zero-Code-Retention Cloud Brain Status API ----
-  app.get('/api/cloud/status', { preHandler: requireRead }, async () => {
+  // ---- Zero-Code-Retention Cloud Brain Status API (Host-only) ----
+  app.get('/api/cloud/status', { preHandler: requireHost }, async () => {
     return cloudSync.getStatus();
   });
 
-  app.post('/api/cloud/flush', { preHandler: requireHost }, async () => {
-    return cloudSync.flush();
+  app.post('/api/cloud/flush', { preHandler: requireHost }, async (req) => {
+    const body = (req.body as { ignoreBackoff?: boolean } | undefined) ?? {};
+    return cloudSync.flush({ ignoreBackoff: body.ignoreBackoff !== false });
   });
 
   // ---- Anchored Comments API ----
@@ -900,6 +908,16 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     return orchestration.addProject(req.body as CreateProjectRequest, identity.displayName);
   });
 
+  app.get('/api/projects/:id/repo-profile', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    return orchestration.getRepoProfile(id);
+  });
+
+  app.get('/api/missions/:id/plan-preview', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    return orchestration.getMissionPlanPreview(id);
+  });
+
   app.patch('/api/projects/:id/verify-config', { preHandler: requireHost }, async (req) => {
     const identity = getIdentity(req);
     const { id } = req.params as { id: string };
@@ -940,6 +958,82 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     return orchestration.triggerVerification(id, identity.displayName);
   });
 
+  app.post('/api/tasks/:id/verify/sign-off', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    const body = (req.body as SignOffVerificationRequest | undefined) ?? { contentDigest: '' };
+    return orchestration.signOffVerification(id, body, identity.displayName);
+  });
+
+  app.post('/api/tasks/:id/invalidate', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    const body = (req.body as InvalidateTaskRequest | undefined) ?? {};
+    return orchestration.invalidateTask(id, body.reason, identity.displayName);
+  });
+
+  app.get('/api/projects/:id/files', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    return orchestration.listProjectFiles(id);
+  });
+
+  app.get('/api/tasks/:id/files', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    return orchestration.listTaskFiles(id);
+  });
+
+  app.get('/api/tasks/:id/file', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    const q = req.query as { path?: string };
+    if (!q.path) throw new ForgeError(400, 'Query parameter "path" is required');
+    return orchestration.readTaskFile(id, q.path);
+  });
+
+  // ---- Guarded Localhost Preview API ----
+  app.get('/api/tasks/:id/preview/commands', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    return orchestration.detectTaskPreviewCommands(id);
+  });
+
+  app.get('/api/tasks/:id/preview', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    return orchestration.getTaskPreview(id);
+  });
+
+  app.get('/api/previews', { preHandler: requireRead }, async () => {
+    return orchestration.listPreviews();
+  });
+
+  app.post('/api/tasks/:id/preview/start', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    const body = (req.body as StartPreviewRequest | undefined) ?? { confirmed: false as unknown as true };
+    return orchestration.startTaskPreview(id, body, identity.displayName);
+  });
+
+  app.post('/api/tasks/:id/preview/stop', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    return orchestration.stopTaskPreview(id, identity.displayName);
+  });
+
+  app.post('/api/tasks/:id/preview/restart', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    return orchestration.restartTaskPreview(id, identity.displayName);
+  });
+
+  app.post('/api/tasks/:id/preview/feedback', { preHandler: requireEditor }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    const body = (req.body as PreviewFeedbackRequest | undefined) ?? { note: '' };
+    return orchestration.submitPreviewFeedback(id, body, {
+      id: identity.participant.id,
+      name: identity.displayName,
+      role: identity.role,
+    });
+  });
+
   app.post('/api/tasks/:id/stop', { preHandler: requireHost }, async (req) => {
     const identity = getIdentity(req);
     const { id } = req.params as { id: string };
@@ -968,7 +1062,12 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     const identity = getIdentity(req);
     const { id } = req.params as { id: string };
     const body = (req.body as MergeTaskRequest | undefined) ?? { confirm: false as unknown as true };
-    return orchestration.mergeTask(id, body.confirm === true, body.commitMessage, identity.displayName);
+    return orchestration.mergeTask(id, body.confirm === true, body.commitMessage, identity.displayName, {
+      expectedContentDigest: body.expectedContentDigest,
+      expectedBaseCommit: body.expectedBaseCommit,
+      manualSignOff: body.manualSignOff,
+      signOffNote: body.signOffNote,
+    });
   });
 
   app.post('/api/conflicts/scan', { preHandler: requireEditor }, async (req) => {
@@ -1013,6 +1112,13 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   app.post('/api/sessions/:id/stop', { preHandler: requireHost }, async (req) => {
     const { id } = req.params as { id: string };
     return { stopped: orchestration.sessions.stop(id) };
+  });
+
+  app.post('/api/sessions/:id/recover', { preHandler: requireHost }, async (req) => {
+    const identity = getIdentity(req);
+    const { id } = req.params as { id: string };
+    const body = (req.body as { relaunch?: boolean } | undefined) ?? {};
+    return orchestration.recoverSession(id, identity.displayName, body.relaunch === true);
   });
 
   // ---- Scoped Agent API (/api/agent/*) ----

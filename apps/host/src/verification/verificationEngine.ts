@@ -1,8 +1,14 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
-import path from 'node:path';
-import type { CheckStatus, Project, Task, VerificationCheck, VerificationReport } from '@forge/protocol';
+import type {
+  CheckStatus,
+  Project,
+  Task,
+  VerificationCheck,
+  VerificationOverallStatus,
+  VerificationReport,
+} from '@forge/protocol';
 import { resolveInside } from '../fs/pathGuard.ts';
 import { GitService, pathMatchesScope } from '../git/gitService.ts';
 import { buildAgentEnv, detectSecrets, redactText } from '../runtime/redact.ts';
@@ -12,6 +18,28 @@ const CMD_TIMEOUT_MS = 120_000;
 
 export function findExtraSecretPatterns(text: string): string[] {
   return detectSecrets(text);
+}
+
+export function computeConfigDigest(project: Project, task: Task): string {
+  const payload = {
+    verifyConfig: {
+      typecheckCmd: project.verifyConfig.typecheckCmd ?? null,
+      testCmd: project.verifyConfig.testCmd ?? null,
+      buildCmd: project.verifyConfig.buildCmd ?? null,
+      regressionCmd: project.verifyConfig.regressionCmd ?? null,
+    },
+    ownedPaths: [...task.ownedPaths].map((p) => p.trim()).filter(Boolean).sort(),
+    acceptanceCriteria: task.acceptanceCriteria.map((c) => ({
+      text: c.text.trim(),
+      command: c.command ?? null,
+      expectFile: c.expectFile ?? null,
+    })),
+    title: task.title.trim(),
+    description: task.description.trim(),
+    providerId: task.providerId,
+    dependsOn: [...task.dependsOn].sort(),
+  };
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 export interface VerifyOptions {
@@ -94,35 +122,44 @@ export class VerificationEngine {
     const { project, task, worktreePath, onProgress } = opts;
     const startedAt = Date.now();
     const checks: VerificationCheck[] = [];
+    const incompleteReasons: string[] = [];
 
     const record = (check: Omit<VerificationCheck, 'id'>) => {
       checks.push({ id: randomUUID(), ...check });
       onProgress?.(check.name, check.status);
     };
 
+    // Capture deterministic snapshot BEFORE running any verification commands
+    const beforeSnapshot = await this.git.computeWorktreeSnapshot(worktreePath, project.defaultBranch);
+    const configDigest = computeConfigDigest(project, task);
+
     // 1. Git Diff Check
     onProgress?.('Git Diff Inspection', 'running');
     const diffStart = Date.now();
-    const changedFiles = await this.git.changedFiles(worktreePath, project.defaultBranch);
+    const changedFiles = beforeSnapshot.changedFiles;
     const review = task.worktreeName
       ? await this.git.reviewWorktree(project.rootPath, task.worktreeName, project.defaultBranch, task.ownedPaths)
       : null;
     const insertions = review?.totalInsertions ?? 0;
     const deletions = review?.totalDeletions ?? 0;
 
+    if (changedFiles.length === 0) {
+      incompleteReasons.push('No file changes detected in worktree (empty diff).');
+    }
+
     record({
       name: 'Git Diff Inspection',
       category: 'diff',
-      status: changedFiles.length > 0 ? 'passed' : 'warning',
+      status: changedFiles.length > 0 ? 'passed' : 'incomplete',
       command: `git diff --name-status ${project.defaultBranch}...HEAD`,
       exitCode: 0,
       durationMs: Date.now() - diffStart,
       output: changedFiles.length
         ? changedFiles.map((f) => `M ${f}`).join('\n')
-        : 'No file changes detected in worktree.',
+        : 'No file changes detected in worktree. Empty diff requires explicit human review.',
       summary: changedFiles.length
         ? `${changedFiles.length} file(s) changed (+${insertions} / -${deletions})`
-        : 'No files modified by agent.',
+        : 'No files modified — incomplete evidence.',
     });
 
     // 2. File Ownership Scope Check
@@ -220,15 +257,16 @@ export class VerificationEngine {
           });
         }
       } else {
+        incompleteReasons.push(`Manual acceptance criterion requires human review: ${criterion.text.slice(0, 120)}`);
         record({
           name: label,
           category: 'criterion',
-          status: 'warning',
+          status: 'incomplete',
           command: null,
           exitCode: null,
           durationMs: Date.now() - cStart,
           output: 'Manual human review required (no automated command attached to this criterion).',
-          summary: 'Requires human sign-off during review.',
+          summary: 'Incomplete — requires explicit human sign-off.',
         });
       }
     }
@@ -241,6 +279,8 @@ export class VerificationEngine {
       { category: 'regression', name: 'Regression Tests', cmd: project.verifyConfig.regressionCmd },
     ];
 
+    let ranPipelineCount = 0;
+    let ranTestSuite = false;
     for (const step of pipeline) {
       if (!step.cmd) {
         record({
@@ -255,6 +295,8 @@ export class VerificationEngine {
         });
         continue;
       }
+      ranPipelineCount += 1;
+      if (step.category === 'test' || step.category === 'regression') ranTestSuite = true;
       onProgress?.(step.name, 'running');
       const res = await runShellCheck(worktreePath, step.cmd);
       record({
@@ -271,7 +313,47 @@ export class VerificationEngine {
       });
     }
 
+    const hasAutomatedCriterion = task.acceptanceCriteria.some((c) => Boolean(c.command));
+    if (ranPipelineCount === 0) {
+      incompleteReasons.push('No automated pipeline commands configured (typecheck, test, build, or regression).');
+    } else if (!ranTestSuite && !hasAutomatedCriterion) {
+      incompleteReasons.push('No automated test suite or test criterion ran.');
+    }
+
+    // 6. Detect mutation of the worktree or base branch movement during verification
+    const afterSnapshot = await this.git.computeWorktreeSnapshot(worktreePath, project.defaultBranch);
+    const mutatedDuringVerification =
+      afterSnapshot.contentDigest !== beforeSnapshot.contentDigest ||
+      afterSnapshot.baseCommit !== beforeSnapshot.baseCommit;
+    if (mutatedDuringVerification) {
+      const reasons: string[] = [];
+      if (afterSnapshot.contentDigest !== beforeSnapshot.contentDigest) {
+        reasons.push(`worktree content changed (${beforeSnapshot.contentDigest.slice(0, 12)} → ${afterSnapshot.contentDigest.slice(0, 12)})`);
+      }
+      if (afterSnapshot.baseCommit !== beforeSnapshot.baseCommit) {
+        reasons.push(`base branch '${project.defaultBranch}' moved (${beforeSnapshot.baseCommit.slice(0, 12)} → ${afterSnapshot.baseCommit.slice(0, 12)})`);
+      }
+      const detail = `Verification invalidated: ${reasons.join('; ')}.`;
+      incompleteReasons.push(detail);
+      record({
+        name: 'Worktree Snapshot Integrity',
+        category: 'security',
+        status: 'failed',
+        command: null,
+        exitCode: 1,
+        durationMs: 0,
+        output: detail,
+        summary: 'Files or base changed during verification.',
+      });
+    }
+
     const failed = checks.some((c) => c.status === 'failed');
+    const incomplete = checks.some((c) => c.status === 'incomplete') || incompleteReasons.length > 0;
+    const overallStatus: VerificationOverallStatus = failed
+      ? 'failed'
+      : incomplete
+        ? 'incomplete'
+        : 'passed';
     const completedAt = Date.now();
     return {
       id: randomUUID(),
@@ -280,7 +362,7 @@ export class VerificationEngine {
       projectId: project.id,
       worktreeName: task.worktreeName,
       attempt: task.attempts,
-      overallStatus: failed ? 'failed' : 'passed',
+      overallStatus,
       checks,
       changedFiles,
       scopeViolations,
@@ -290,6 +372,21 @@ export class VerificationEngine {
       durationMs: completedAt - startedAt,
       startedAt,
       completedAt,
+      baseBranch: beforeSnapshot.baseBranch,
+      baseCommit: beforeSnapshot.baseCommit,
+      headCommit: beforeSnapshot.headCommit,
+      treeHash: beforeSnapshot.treeHash,
+      contentDigest: beforeSnapshot.contentDigest,
+      configDigest,
+      stale: mutatedDuringVerification,
+      staleReason: mutatedDuringVerification ? 'Worktree or base branch mutated during verification.' : null,
+      manualSignOffRequired: overallStatus === 'incomplete',
+      manualSignedOffBy: null,
+      manualSignedOffAt: null,
+      manualSignOffNote: null,
+      incompleteReasons,
+      waivedChecks: [],
+      mutatedDuringVerification,
     };
   }
 }

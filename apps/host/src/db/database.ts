@@ -390,10 +390,26 @@ export class ForgeDb {
         created_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS cloud_outbox (
+        id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        table_name TEXT NOT NULL,
+        dedupe_key TEXT NOT NULL UNIQUE,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        synced_at INTEGER
+      );
+
       CREATE INDEX IF NOT EXISTS idx_messages_project_created ON messages (project_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_hook_events_project_created ON hook_events (project_id, created_at);
       CREATE INDEX IF NOT EXISTS idx_comments_project_target ON anchored_comments (project_id, target_type, target_id);
       CREATE INDEX IF NOT EXISTS idx_handoffs_project_created ON handoffs (project_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_cloud_outbox_due ON cloud_outbox (room_id, status, next_attempt_at, created_at);
     `);
 
     // Idempotent upgrades for existing approvals tables created before hooks support
@@ -401,6 +417,28 @@ export class ForgeDb {
     this.ensureColumn('approvals', 'target_path', 'TEXT');
     this.ensureColumn('approvals', 'command', 'TEXT');
     this.ensureColumn('approvals', 'hook_event_id', 'TEXT');
+
+    // Idempotent upgrades for trust/verification integrity fields
+    this.ensureColumn('tasks', 'prerequisite_commit', 'TEXT');
+    this.ensureColumn('tasks', 'verification_stale', 'INTEGER DEFAULT 0');
+    this.ensureColumn('tasks', 'manual_approval_required', 'INTEGER DEFAULT 0');
+    this.ensureColumn('tasks', 'plan_baseline_json', 'TEXT');
+
+    this.ensureColumn('verifications', 'base_branch', 'TEXT');
+    this.ensureColumn('verifications', 'base_commit', 'TEXT');
+    this.ensureColumn('verifications', 'head_commit', 'TEXT');
+    this.ensureColumn('verifications', 'tree_hash', 'TEXT');
+    this.ensureColumn('verifications', 'content_digest', 'TEXT');
+    this.ensureColumn('verifications', 'config_digest', 'TEXT');
+    this.ensureColumn('verifications', 'stale', 'INTEGER DEFAULT 0');
+    this.ensureColumn('verifications', 'stale_reason', 'TEXT');
+    this.ensureColumn('verifications', 'manual_sign_off_required', 'INTEGER DEFAULT 0');
+    this.ensureColumn('verifications', 'manual_signed_off_by', 'TEXT');
+    this.ensureColumn('verifications', 'manual_signed_off_at', 'INTEGER');
+    this.ensureColumn('verifications', 'manual_sign_off_note', 'TEXT');
+    this.ensureColumn('verifications', 'incomplete_reasons_json', 'TEXT');
+    this.ensureColumn('verifications', 'waived_checks_json', 'TEXT');
+    this.ensureColumn('verifications', 'mutated_during_verification', 'INTEGER DEFAULT 0');
 
     // Seed default hook policy rows idempotently
     const now = Date.now();
@@ -483,6 +521,10 @@ export class ForgeDb {
       latestVerificationId: r.latest_verification_id ? String(r.latest_verification_id) : null,
       mergedAt: r.merged_at ? Number(r.merged_at) : null,
       mergedCommit: r.merged_commit ? String(r.merged_commit) : null,
+      prerequisiteCommit: r.prerequisite_commit ? String(r.prerequisite_commit) : null,
+      verificationStale: Boolean(r.verification_stale),
+      manualApprovalRequired: Boolean(r.manual_approval_required),
+      planBaseline: parseJson(r.plan_baseline_json, null),
       createdAt: Number(r.created_at),
       updatedAt: Number(r.updated_at),
     };
@@ -657,8 +699,10 @@ export class ForgeDb {
         id, mission_id, project_id, title, description, status, priority, provider_id,
         depends_on_json, owned_paths_json, acceptance_criteria_json, worktree_name,
         worktree_path, branch_name, session_id, attempts, max_attempts, summary, error,
-        latest_verification_id, merged_at, merged_commit, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        latest_verification_id, merged_at, merged_commit,
+        prerequisite_commit, verification_stale, manual_approval_required, plan_baseline_json,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         title=excluded.title, description=excluded.description, status=excluded.status,
         priority=excluded.priority, provider_id=excluded.provider_id, depends_on_json=excluded.depends_on_json,
@@ -666,12 +710,22 @@ export class ForgeDb {
         worktree_name=excluded.worktree_name, worktree_path=excluded.worktree_path, branch_name=excluded.branch_name,
         session_id=excluded.session_id, attempts=excluded.attempts, max_attempts=excluded.max_attempts,
         summary=excluded.summary, error=excluded.error, latest_verification_id=excluded.latest_verification_id,
-        merged_at=excluded.merged_at, merged_commit=excluded.merged_commit, updated_at=excluded.updated_at
+        merged_at=excluded.merged_at, merged_commit=excluded.merged_commit,
+        prerequisite_commit=excluded.prerequisite_commit,
+        verification_stale=excluded.verification_stale,
+        manual_approval_required=excluded.manual_approval_required,
+        plan_baseline_json=excluded.plan_baseline_json,
+        updated_at=excluded.updated_at
     `).run(
       t.id, t.missionId, t.projectId, t.title, t.description, t.status, t.priority, t.providerId,
       JSON.stringify(t.dependsOn), JSON.stringify(t.ownedPaths), JSON.stringify(t.acceptanceCriteria),
       t.worktreeName, t.worktreePath, t.branchName, t.sessionId, t.attempts, t.maxAttempts,
-      t.summary, t.error, t.latestVerificationId, t.mergedAt, t.mergedCommit, t.createdAt, t.updatedAt,
+      t.summary, t.error, t.latestVerificationId, t.mergedAt, t.mergedCommit,
+      t.prerequisiteCommit ?? null,
+      t.verificationStale ? 1 : 0,
+      t.manualApprovalRequired ? 1 : 0,
+      t.planBaseline ? JSON.stringify(t.planBaseline) : null,
+      t.createdAt, t.updatedAt,
     );
   }
 
@@ -846,25 +900,8 @@ export class ForgeDb {
   }
 
   // ---- Verifications ----
-  saveVerification(v: VerificationReport): void {
-    this.db.prepare(`
-      INSERT INTO verifications (
-        id, task_id, mission_id, project_id, worktree_name, attempt, overall_status,
-        checks_json, changed_files_json, scope_violations_json, secret_findings_json,
-        insertions, deletions, duration_ms, started_at, completed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      v.id, v.taskId, v.missionId, v.projectId, v.worktreeName, v.attempt, v.overallStatus,
-      JSON.stringify(v.checks), JSON.stringify(v.changedFiles), JSON.stringify(v.scopeViolations),
-      JSON.stringify(v.secretFindings), v.insertions, v.deletions, v.durationMs, v.startedAt, v.completedAt,
-    );
-  }
-
-  listVerifications(projectId?: string): VerificationReport[] {
-    const rows = (projectId
-      ? this.db.prepare('SELECT * FROM verifications WHERE project_id = ? ORDER BY completed_at DESC LIMIT 200').all(projectId)
-      : this.db.prepare('SELECT * FROM verifications ORDER BY completed_at DESC LIMIT 200').all()) as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
+  private mapVerification(r: Record<string, unknown>): VerificationReport {
+    return {
       id: String(r.id),
       taskId: String(r.task_id),
       missionId: String(r.mission_id),
@@ -881,7 +918,71 @@ export class ForgeDb {
       durationMs: Number(r.duration_ms),
       startedAt: Number(r.started_at),
       completedAt: Number(r.completed_at),
-    }));
+      baseBranch: r.base_branch ? String(r.base_branch) : null,
+      baseCommit: r.base_commit ? String(r.base_commit) : null,
+      headCommit: r.head_commit ? String(r.head_commit) : null,
+      treeHash: r.tree_hash ? String(r.tree_hash) : null,
+      contentDigest: r.content_digest ? String(r.content_digest) : null,
+      configDigest: r.config_digest ? String(r.config_digest) : null,
+      stale: Boolean(r.stale),
+      staleReason: r.stale_reason ? String(r.stale_reason) : null,
+      manualSignOffRequired: Boolean(r.manual_sign_off_required),
+      manualSignedOffBy: r.manual_signed_off_by ? String(r.manual_signed_off_by) : null,
+      manualSignedOffAt: r.manual_signed_off_at ? Number(r.manual_signed_off_at) : null,
+      manualSignOffNote: r.manual_sign_off_note ? String(r.manual_sign_off_note) : null,
+      incompleteReasons: parseJson(r.incomplete_reasons_json, []),
+      waivedChecks: parseJson(r.waived_checks_json, []),
+      mutatedDuringVerification: Boolean(r.mutated_during_verification),
+    };
+  }
+
+  saveVerification(v: VerificationReport): void {
+    this.db.prepare(`
+      INSERT INTO verifications (
+        id, task_id, mission_id, project_id, worktree_name, attempt, overall_status,
+        checks_json, changed_files_json, scope_violations_json, secret_findings_json,
+        insertions, deletions, duration_ms, started_at, completed_at,
+        base_branch, base_commit, head_commit, tree_hash, content_digest, config_digest,
+        stale, stale_reason, manual_sign_off_required, manual_signed_off_by,
+        manual_signed_off_at, manual_sign_off_note, incomplete_reasons_json,
+        waived_checks_json, mutated_during_verification
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        overall_status=excluded.overall_status,
+        stale=excluded.stale,
+        stale_reason=excluded.stale_reason,
+        manual_sign_off_required=excluded.manual_sign_off_required,
+        manual_signed_off_by=excluded.manual_signed_off_by,
+        manual_signed_off_at=excluded.manual_signed_off_at,
+        manual_sign_off_note=excluded.manual_sign_off_note,
+        incomplete_reasons_json=excluded.incomplete_reasons_json,
+        waived_checks_json=excluded.waived_checks_json,
+        mutated_during_verification=excluded.mutated_during_verification
+    `).run(
+      v.id, v.taskId, v.missionId, v.projectId, v.worktreeName, v.attempt, v.overallStatus,
+      JSON.stringify(v.checks), JSON.stringify(v.changedFiles), JSON.stringify(v.scopeViolations),
+      JSON.stringify(v.secretFindings), v.insertions, v.deletions, v.durationMs, v.startedAt, v.completedAt,
+      v.baseBranch ?? null, v.baseCommit ?? null, v.headCommit ?? null, v.treeHash ?? null,
+      v.contentDigest ?? null, v.configDigest ?? null,
+      v.stale ? 1 : 0, v.staleReason ?? null,
+      v.manualSignOffRequired ? 1 : 0, v.manualSignedOffBy ?? null,
+      v.manualSignedOffAt ?? null, v.manualSignOffNote ?? null,
+      JSON.stringify(v.incompleteReasons ?? []),
+      JSON.stringify(v.waivedChecks ?? []),
+      v.mutatedDuringVerification ? 1 : 0,
+    );
+  }
+
+  getVerification(id: string): VerificationReport | null {
+    const row = this.db.prepare('SELECT * FROM verifications WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row ? this.mapVerification(row) : null;
+  }
+
+  listVerifications(projectId?: string): VerificationReport[] {
+    const rows = (projectId
+      ? this.db.prepare('SELECT * FROM verifications WHERE project_id = ? ORDER BY completed_at DESC LIMIT 200').all(projectId)
+      : this.db.prepare('SELECT * FROM verifications ORDER BY completed_at DESC LIMIT 200').all()) as Array<Record<string, unknown>>;
+    return rows.map((r) => this.mapVerification(r));
   }
 
   // ---- Project Context ----
@@ -1133,6 +1234,173 @@ export class ForgeDb {
       revoked: Boolean(r.revoked),
       usedCount: Number(r.used_count),
     }));
+  }
+
+  // ---- Durable Cloud Outbox ----
+  enqueueCloudOutbox(entry: {
+    id: string;
+    roomId: string;
+    tableName: string;
+    dedupeKey: string;
+    payloadJson: string;
+    createdAt: number;
+  }): { inserted: boolean } {
+    const res = this.db.prepare(`
+      INSERT OR IGNORE INTO cloud_outbox (
+        id, room_id, table_name, dedupe_key, payload_json, status, attempts, next_attempt_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'pending', 0, 0, ?, ?)
+    `).run(entry.id, entry.roomId, entry.tableName, entry.dedupeKey, entry.payloadJson, entry.createdAt, entry.createdAt);
+    return { inserted: Number(res.changes ?? 0) > 0 };
+  }
+
+  hasCloudOutboxDedupeKey(dedupeKey: string): boolean {
+    const row = this.db.prepare('SELECT 1 FROM cloud_outbox WHERE dedupe_key = ?').get(dedupeKey);
+    return Boolean(row);
+  }
+
+  listDueCloudOutbox(
+    roomId: string,
+    nowMs: number,
+    limit: number,
+    ignoreBackoff = false,
+  ): Array<{
+    id: string;
+    roomId: string;
+    tableName: string;
+    dedupeKey: string;
+    payloadJson: string;
+    status: 'pending' | 'failed' | 'dead-letter' | 'synced';
+    attempts: number;
+    nextAttemptAt: number;
+    lastError: string | null;
+    createdAt: number;
+  }> {
+    const safeLimit = Math.max(1, Math.min(limit, 500));
+    const rows = (ignoreBackoff
+      ? this.db.prepare(`
+          SELECT * FROM cloud_outbox
+          WHERE room_id = ? AND status IN ('pending', 'failed')
+          ORDER BY created_at ASC, rowid ASC
+          LIMIT ?
+        `).all(roomId, safeLimit)
+      : this.db.prepare(`
+          SELECT * FROM cloud_outbox
+          WHERE room_id = ? AND status IN ('pending', 'failed') AND next_attempt_at <= ?
+          ORDER BY created_at ASC, rowid ASC
+          LIMIT ?
+        `).all(roomId, nowMs, safeLimit)) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      roomId: String(r.room_id),
+      tableName: String(r.table_name),
+      dedupeKey: String(r.dedupe_key),
+      payloadJson: String(r.payload_json),
+      status: r.status as 'pending' | 'failed' | 'dead-letter' | 'synced',
+      attempts: Number(r.attempts ?? 0),
+      nextAttemptAt: Number(r.next_attempt_at ?? 0),
+      lastError: r.last_error ? String(r.last_error) : null,
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  markCloudOutboxSynced(ids: readonly string[], syncedAt: number): void {
+    if (!ids.length) return;
+    const stmt = this.db.prepare(`
+      UPDATE cloud_outbox
+      SET status = 'synced', attempts = attempts + 1, last_error = NULL, synced_at = ?, updated_at = ?
+      WHERE id = ?
+    `);
+    for (const id of ids) {
+      stmt.run(syncedAt, syncedAt, id);
+    }
+  }
+
+  markCloudOutboxFailed(
+    ids: readonly string[],
+    opts: { error: string; baseBackoffMs: number; maxBackoffMs: number; maxRetries: number; nowMs: number },
+  ): { nextAttemptAt: number; deadLettered: number } {
+    if (!ids.length) return { nextAttemptAt: 0, deadLettered: 0 };
+    const selectAttempts = this.db.prepare('SELECT attempts FROM cloud_outbox WHERE id = ?');
+    const updateStmt = this.db.prepare(`
+      UPDATE cloud_outbox
+      SET status = ?, attempts = ?, next_attempt_at = ?, last_error = ?, updated_at = ?
+      WHERE id = ?
+    `);
+    let maxNext = 0;
+    let deadLettered = 0;
+    for (const id of ids) {
+      const row = selectAttempts.get(id) as { attempts?: number } | undefined;
+      const nextAttempts = Number(row?.attempts ?? 0) + 1;
+      const deadLetter = nextAttempts >= opts.maxRetries;
+      const backoff = Math.min(opts.maxBackoffMs, opts.baseBackoffMs * 2 ** Math.max(0, nextAttempts - 1));
+      const nextAt = deadLetter ? 0 : opts.nowMs + backoff;
+      if (nextAt > maxNext) maxNext = nextAt;
+      if (deadLetter) deadLettered += 1;
+      updateStmt.run(
+        deadLetter ? 'dead-letter' : 'failed',
+        nextAttempts,
+        nextAt,
+        opts.error.slice(0, 300),
+        opts.nowMs,
+        id,
+      );
+    }
+    return { nextAttemptAt: maxNext, deadLettered };
+  }
+
+  getCloudOutboxStats(roomId: string): {
+    pendingCount: number;
+    failedCount: number;
+    deadLetterCount: number;
+    syncedCount: number;
+    lastSyncedAt: number | null;
+    lastError: string | null;
+    nextAttemptAt: number;
+  } {
+    const counts = this.db.prepare(`
+      SELECT
+        SUM(CASE WHEN status IN ('pending', 'failed') THEN 1 ELSE 0 END) AS pending_count,
+        SUM(CASE WHEN status IN ('failed', 'dead-letter') THEN 1 ELSE 0 END) AS failed_count,
+        SUM(CASE WHEN status = 'dead-letter' THEN 1 ELSE 0 END) AS dead_letter_count,
+        SUM(CASE WHEN status = 'synced' THEN 1 ELSE 0 END) AS synced_count,
+        MAX(synced_at) AS last_synced_at,
+        MAX(CASE WHEN status = 'failed' THEN next_attempt_at ELSE 0 END) AS next_attempt_at
+      FROM cloud_outbox
+      WHERE room_id = ?
+    `).get(roomId) as Record<string, unknown> | undefined;
+    const errRow = this.db.prepare(`
+      SELECT last_error FROM cloud_outbox
+      WHERE room_id = ? AND status IN ('failed', 'dead-letter') AND last_error IS NOT NULL
+      ORDER BY updated_at DESC LIMIT 1
+    `).get(roomId) as { last_error?: string } | undefined;
+    return {
+      pendingCount: Number(counts?.pending_count ?? 0),
+      failedCount: Number(counts?.failed_count ?? 0),
+      deadLetterCount: Number(counts?.dead_letter_count ?? 0),
+      syncedCount: Number(counts?.synced_count ?? 0),
+      lastSyncedAt: counts?.last_synced_at !== null && counts?.last_synced_at !== undefined ? Number(counts.last_synced_at) : null,
+      lastError: errRow?.last_error ? String(errRow.last_error) : null,
+      nextAttemptAt: Number(counts?.next_attempt_at ?? 0),
+    };
+  }
+
+  getLastCloudAuditState(roomId: string): { seq: number; headHash: string } | null {
+    const rows = this.db.prepare(`
+      SELECT payload_json FROM cloud_outbox
+      WHERE room_id = ? AND table_name = 'hook_events'
+      ORDER BY created_at DESC, rowid DESC
+      LIMIT 20
+    `).all(roomId) as Array<{ payload_json: string }>;
+    let best: { seq: number; headHash: string } | null = null;
+    for (const r of rows) {
+      const parsed = parseJson<{ seq_num?: number; entry_hash?: string }>(r.payload_json, {});
+      if (typeof parsed.seq_num === 'number' && typeof parsed.entry_hash === 'string') {
+        if (!best || parsed.seq_num > best.seq) {
+          best = { seq: parsed.seq_num, headHash: parsed.entry_hash };
+        }
+      }
+    }
+    return best;
   }
 
   // ---- Audit Log ----
