@@ -43,7 +43,7 @@ import type {
   VerifyConfig,
   WorkspaceSnapshot,
 } from '@forge/protocol';
-import { buildAgentBrief, buildOneLinePrompt } from '../agents/brief.ts';
+import { buildAgentBrief, buildOneLinePrompt, sessionBriefFileName } from '../agents/brief.ts';
 import { ForgeDb, generateToken } from '../db/database.ts';
 import { listScopedFiles, readScopedFile } from '../fs/pathGuard.ts';
 import { GitService, pathMatchesScope } from '../git/gitService.ts';
@@ -194,6 +194,12 @@ export class OrchestrationService extends EventEmitter<{
     this.closed = true;
     this.previews.stopAll();
     this.sessions.stopAll();
+  }
+
+  async closeAndWait(timeoutMs = 3000): Promise<void> {
+    this.closed = true;
+    this.previews.stopAll();
+    await this.sessions.stopAllAndWait(timeoutMs);
   }
 
   private notify(projectId: string | null, reason: string): void {
@@ -848,6 +854,10 @@ export class OrchestrationService extends EventEmitter<{
     const recoveryContextMarkdown = this.recoveryContextsByTask.get(task.id) ?? null;
     if (recoveryContextMarkdown) this.recoveryContextsByTask.delete(task.id);
 
+    const sessionId = randomUUID();
+    const briefRelPath = `.forge/agents/${sessionBriefFileName(sessionId)}`;
+    const hookUrl = `${this.apiUrl.replace(/\/+$/, '')}/api/hooks`;
+
     const briefMarkdown = buildAgentBrief({
       project,
       mission,
@@ -859,10 +869,13 @@ export class OrchestrationService extends EventEmitter<{
       prerequisiteCommits,
       recoveryContextMarkdown,
       previewFeedback: this.previewFeedbackByTask.get(task.id) ?? [],
-    } as Parameters<typeof buildAgentBrief>[0]);
+      sessionId,
+      hookUrl,
+    });
 
     const token = generateToken('fa');
     const session = this.sessions.start({
+      sessionId,
       projectId: project.id,
       missionId: task.missionId,
       taskId: task.id,
@@ -872,7 +885,7 @@ export class OrchestrationService extends EventEmitter<{
       worktreeName: wt.worktreeName,
       branchName: wt.branchName,
       briefMarkdown,
-      oneLinePrompt: buildOneLinePrompt(task, `.forge/agents/brief.md`, repair),
+      oneLinePrompt: buildOneLinePrompt(task, briefRelPath, repair),
       agentToken: token,
       apiUrl: this.apiUrl,
       binDir: this.binDir,

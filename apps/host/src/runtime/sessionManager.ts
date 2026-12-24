@@ -13,6 +13,7 @@ const MAX_TAIL = 24_000;
 const ACTIVE_STATES = new Set<AgentState>(['starting', 'running', 'waiting-input', 'waiting-approval', 'verifying']);
 
 export interface StartSessionInput {
+  sessionId?: string;
   projectId: string;
   missionId: string | null;
   taskId: string | null;
@@ -88,8 +89,84 @@ interface RunningHandle {
   child: ChildProcess;
   seq: number;
   finalized: boolean;
+  exitPromise: Promise<void>;
+  resolveExit: () => void;
+  stopPromise?: Promise<void>;
   stdinTimer?: ReturnType<typeof setTimeout>;
   killTimer?: ReturnType<typeof setTimeout>;
+}
+
+function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ESRCH') return;
+    }
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Ignore if already exited
+  }
+}
+
+function killWindowsTree(child: ChildProcess, timeoutMs = 3000): Promise<void> {
+  if (!child.pid) {
+    try {
+      child.kill();
+    } catch {
+      // Ignore if already exited
+    }
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // Ignore if already exited
+      }
+      finish();
+    }, timeoutMs);
+    timer.unref?.();
+
+    let killer: ChildProcess;
+    try {
+      killer = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+    } catch {
+      try {
+        child.kill();
+      } catch {
+        // Ignore if already exited
+      }
+      finish();
+      return;
+    }
+    killer.on('error', () => {
+      try {
+        child.kill();
+      } catch {
+        // Ignore if already exited
+      }
+      finish();
+    });
+    killer.on('close', () => {
+      finish();
+    });
+  });
 }
 
 export class SessionManager extends EventEmitter<{
@@ -285,7 +362,7 @@ export class SessionManager extends EventEmitter<{
     const provider = findProvider(input.providerId);
     if (!provider) throw new Error(`Unknown provider: ${input.providerId}`);
 
-    const sessionId = randomUUID();
+    const sessionId = input.sessionId?.trim() || randomUUID();
     const agentsDir = path.join(input.cwd, '.forge', 'agents');
     mkdirSync(agentsDir, { recursive: true });
     const briefPath = path.join(agentsDir, sessionBriefFileName(sessionId));
@@ -374,6 +451,7 @@ export class SessionManager extends EventEmitter<{
       cwd: input.cwd,
       env,
       shell,
+      detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -381,7 +459,11 @@ export class SessionManager extends EventEmitter<{
     session.pid = child.pid ?? null;
     session.state = 'running';
 
-    const handle: RunningHandle = { session, child, seq: 0, finalized: false };
+    let resolveExit!: () => void;
+    const exitPromise = new Promise<void>((resolve) => {
+      resolveExit = resolve;
+    });
+    const handle: RunningHandle = { session, child, seq: 0, finalized: false, exitPromise, resolveExit };
     this.handles.set(sessionId, handle);
     this.history.set(sessionId, session);
     this.emit('state', { ...session });
@@ -419,6 +501,7 @@ export class SessionManager extends EventEmitter<{
       }
       this.emit('state', { ...session });
       this.emit('exit', { ...session }, code);
+      handle.resolveExit();
     };
 
     child.stdin?.on('error', () => {
@@ -466,34 +549,24 @@ export class SessionManager extends EventEmitter<{
     }
   }
 
-  stop(sessionId: string): boolean {
-    const h = this.handles.get(sessionId);
-    if (!h) return false;
+  private initiateStop(sessionId: string, h: RunningHandle, timeoutMs = 3000): Promise<void> {
+    if (h.stopPromise) return h.stopPromise;
     h.session.state = 'stopped';
     if (h.stdinTimer) {
       clearTimeout(h.stdinTimer);
       h.stdinTimer = undefined;
     }
+
+    let killWork: Promise<void> = Promise.resolve();
     try {
-      if (process.platform === 'win32' && h.child.pid) {
-        const killer = spawn('taskkill', ['/PID', String(h.child.pid), '/T', '/F'], { windowsHide: true });
-        killer.on('error', () => {
-          try {
-            h.child.kill();
-          } catch {
-            // Ignore if already exited
-          }
-        });
+      if (process.platform === 'win32') {
+        killWork = killWindowsTree(h.child, timeoutMs);
       } else {
-        h.child.kill('SIGTERM');
+        killProcessGroup(h.child, 'SIGTERM');
         h.killTimer = setTimeout(() => {
           h.killTimer = undefined;
           if (this.handles.has(sessionId)) {
-            try {
-              h.child.kill('SIGKILL');
-            } catch {
-              // Ignore if already exited
-            }
+            killProcessGroup(h.child, 'SIGKILL');
           }
         }, 2000);
         h.killTimer.unref?.();
@@ -505,7 +578,36 @@ export class SessionManager extends EventEmitter<{
         // Ignore if already exited
       }
     }
+
     this.emit('state', { ...h.session });
+
+    const waitAll = Promise.all([killWork, h.exitPromise]).then(() => undefined);
+    h.stopPromise = new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(bound);
+        resolve();
+      };
+      const bound = setTimeout(finish, Math.max(100, timeoutMs));
+      bound.unref?.();
+      void waitAll.then(finish);
+    });
+    return h.stopPromise;
+  }
+
+  stop(sessionId: string): boolean {
+    const h = this.handles.get(sessionId);
+    if (!h) return false;
+    void this.initiateStop(sessionId, h);
+    return true;
+  }
+
+  async stopAndWait(sessionId: string, timeoutMs = 3000): Promise<boolean> {
+    const h = this.handles.get(sessionId);
+    if (!h) return false;
+    await this.initiateStop(sessionId, h, timeoutMs);
     return true;
   }
 
@@ -520,5 +622,11 @@ export class SessionManager extends EventEmitter<{
     for (const id of [...this.handles.keys()]) {
       this.stop(id);
     }
+  }
+
+  async stopAllAndWait(timeoutMs = 3000): Promise<void> {
+    const ids = [...this.handles.keys()];
+    if (!ids.length) return;
+    await Promise.all(ids.map((id) => this.stopAndWait(id, timeoutMs)));
   }
 }
