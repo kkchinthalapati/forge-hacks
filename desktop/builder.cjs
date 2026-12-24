@@ -1,0 +1,21 @@
+module.exports = {
+  appId: 'dev.forge.workspace',
+  productName: 'FORGE',
+  icon: 'desktop/icon.png',
+  asar: true,
+  directories: { output: 'artifacts' },
+  files: ['desktop/main.cjs', 'desktop/preload.cjs', 'desktop/setup.html', 'desktop/setup.css', 'desktop/setup.js', 'desktop/icon.png', 'package.json'],
+  extraMetadata: { main: 'desktop/main.cjs' },
+  extraResources: [{ from: '.desktop-build/resources', to: 'forge-bundle' }],
+  win: { icon: 'desktop/icon.ico' },
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    artifactName: 'FORGE-Setup.exe',
+  },
+  mac: { icon: 'desktop/icon.png', identity: '-', artifactName: 'FORGE-mac-${arch}.${ext}' },
+  linux: { icon: 'desktop/icon.png', category: 'Development', artifactName: 'FORGE-linux-${arch}.${ext}', maintainer: 'FORGE <kkchinthalapati@users.noreply.github.com>' },
+};

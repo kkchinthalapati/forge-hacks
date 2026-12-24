@@ -1,0 +1,58 @@
+.site-shell { --ink: #171b28; --muted: #555e72; --paper: #f6f5f0; --blue: #3456d9; height: 100%; overflow-y: auto; background: var(--paper); color: var(--ink); font: 16px/1.55 "Segoe UI", system-ui, sans-serif; scroll-behavior: smooth; }
+.site-shell a { color: inherit; text-decoration: none; }
+.site-container { width: min(1320px, calc(100% - 112px)); margin-inline: auto; }
+.site-header { border-bottom: 1px solid #d6d8d4; background: var(--paper); }
+.header-inner { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.site-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 750; letter-spacing: .055em; }
+.site-header nav { display: flex; gap: 32px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.site-header a:hover, .demo-link:hover, .site-footer a:hover { color: var(--blue); }
+.header-workspace, .demo-link, .download-button, .site-footer > a:last-child { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; }
+.header-workspace { font-size: 14px; }
+.hero-section { border-bottom: 1px solid #d6d8d4; }
+.hero-layout { display: grid; grid-template-columns: .95fr 1.05fr; align-items: center; gap: clamp(36px, 6vw, 100px); padding-block: clamp(64px, 8vw, 124px); }
+.site-eyebrow { display: flex; align-items: center; gap: 9px; color: #38466d; font-size: 11px; font-weight: 750; letter-spacing: .12em; }
+.site-eyebrow span { height: 8px; width: 8px; background: var(--blue); border-radius: 2px; }
+.hero-copy h1 { font-size: clamp(44px, 5.5vw, 88px); line-height: 1.02; font-weight: 720; letter-spacing: -.065em; margin: 22px 0; max-width: 680px; }
+.hero-copy p, .section-intro p, .install-layout p { color: var(--muted); font-size: clamp(16px, 1.4vw, 20px); max-width: 570px; margin: 0; line-height: 1.55; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; margin-top: 30px; }
+.download-button { border-radius: 7px; background: var(--blue); color: white !important; padding: 13px 19px; font-size: 15px; }
+.download-button:hover { background: #2544c0; }
+.demo-link { font-size: 15px; }
+.platform-note { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 13px; margin-top: 18px; }
+.hero-demo { min-width: 0; scroll-margin-top: 20px; }
+.product-preview { border: 1px solid #363f53; border-radius: 12px; overflow: hidden; background: #171b26; color: #f0f2f7; box-shadow: 0 12px 25px #222b4017; }
+.preview-title { display: flex; align-items: center; gap: 9px; padding: 13px 17px; background: #202535; border-bottom: 1px solid #363d50; font-size: 13px; }
+.preview-title > span { margin-left: auto; font-size: 11px; color: #b9c2d9; }
+.preview-body { padding: clamp(16px, 2vw, 30px); }
+.preview-label { color: #a8b4d0; font-size: 10px; letter-spacing: .12em; font-weight: 700; }
+.preview-body h3 { font-size: clamp(21px, 2vw, 30px); letter-spacing: -.035em; font-weight: 650; margin: 3px 0 18px; }
+.preview-tabs { display: flex; border-bottom: 1px solid #394155; gap: 8px; }
+.preview-tabs button { flex: 1; color: #b6bed0; font-size: 13px; padding: 10px 2px; border-bottom: 2px solid transparent; }
+.preview-tabs button[aria-pressed=true] { color: #f2f4ff; border-color: #7895ff; }
+.preview-tabs button span { color: #91a6ff; font-size: 11px; }
+.preview-stage { padding: 16px 0 4px; min-height: 173px; }
+.stage-heading { display: flex; align-items: center; gap: 8px; color: #c4cce0; font-size: 13px; margin-bottom: 8px; }
+.preview-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-bottom: 1px solid #303749; font-size: 13px; }
+.preview-row > span { display: inline-flex; align-items: center; gap: 8px; }
+.preview-row svg { color: #9bafff; flex-shrink: 0; }
+.preview-row small { color: #b9c2d9; font-size: 11px; }
+.preview-row small.positive { color: #80d9ad; }
+.preview-bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; font-size: 12px; color: #aeb9d0; }
+.preview-bottom button { display: inline-flex; align-items: center; gap: 4px; color: #b4c3ff; font-weight: 650; }
+.workflow-section { padding-block: clamp(44px, 6vw, 90px); }
+.section-intro h2, .install-layout h2 { font-size: clamp(32px, 3.5vw, 54px); line-height: 1.1; letter-spacing: -.05em; font-weight: 700; margin: 12px 0 10px; }
+.workflow-list { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 32px; border-top: 1px solid #c9cdc9; }
+.workflow-list article { padding: 20px 20px 0 0; }
+.workflow-list article + article { border-left: 1px solid #d6d8d4; padding-left: 20px; }
+.workflow-number { display: flex; justify-content: space-between; color: var(--blue); font-size: 12px; font-weight: 700; }
+.workflow-list h3 { font-size: 21px; font-weight: 700; margin: 13px 0 5px; }
+.workflow-list p { color: var(--muted); font-size: 14px; margin: 0; }
+.install-section { background: #e8eaf0; border-block: 1px solid #d6d8d4; }
+.install-layout { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-block: 42px; }
+.install-actions { display: flex; align-items: flex-start; flex-direction: column; gap: 10px; }
+.install-actions span { display: flex; gap: 6px; color: var(--muted); font-size: 13px; }
+.site-footer { display: flex; align-items: center; justify-content: space-between; padding-block: 22px; font-size: 13px; color: var(--muted); }
+.site-shell :focus-visible { outline: 2px solid #5378ff; outline-offset: 3px; }
+@media(max-width: 900px) { .site-container { width: calc(100% - 48px); } .hero-layout { grid-template-columns: 1fr; gap: 30px; padding-block: 48px; } .hero-demo { max-width: 650px; } .workflow-list { grid-template-columns: repeat(2, 1fr); gap: 18px 0; } .workflow-list article:nth-child(3) { border-left: 0; padding-left: 0; } }
+@media(max-width: 600px) { .site-container { width: calc(100% - 32px); } .header-inner { min-height: 60px; } .site-header nav { display: none; } .header-workspace { font-size: 12px; } .hero-copy h1 { font-size: 43px; } .hero-actions { gap: 14px; } .workflow-list { grid-template-columns: 1fr; } .workflow-list article + article { border-left: 0; padding-left: 0; border-top: 1px solid #d6d8d4; } .install-layout { flex-direction: column; align-items: flex-start; } }
+@media(prefers-reduced-motion: reduce) { .site-shell { scroll-behavior: auto; } }

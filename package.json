@@ -16,6 +16,8 @@
     "dev:host": "npm run dev -w @forge/host",
     "dev:client": "npm run dev -w @forge/client",
     "build": "npm run build -w @forge/client",
+    "desktop:build": "node scripts/build-desktop.mjs",
+    "desktop:dev": "node scripts/build-desktop.mjs --run",
     "start": "npm run start -w @forge/host --",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test -w @forge/host",
@@ -23,6 +25,9 @@
     "security:scan": "node scripts/secret-scan.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.3"
   }
 }
