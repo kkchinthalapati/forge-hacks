@@ -143,6 +143,7 @@ export class OrchestrationService extends EventEmitter<{
   private providersCache: ProviderInfo[] = [];
   private scheduling = false;
   private pendingTickProjects = new Set<string>();
+  private activeTickPromise: Promise<void> | null = null;
   private verifyingTasks = new Set<string>();
   private recoveryContextsByTask = new Map<string, string>();
   private previewFeedbackByTask = new Map<string, Array<{
@@ -199,14 +200,28 @@ export class OrchestrationService extends EventEmitter<{
 
   close(): void {
     this.closed = true;
+    this.pendingTickProjects.clear();
     this.previews.stopAll();
     this.sessions.stopAll();
   }
 
   async closeAndWait(timeoutMs = 3000): Promise<void> {
+    const deadline = Date.now() + Math.max(100, timeoutMs);
     this.closed = true;
+    this.pendingTickProjects.clear();
     this.previews.stopAll();
     await this.sessions.stopAllAndWait(timeoutMs);
+    const activeTick = this.activeTickPromise;
+    if (activeTick) {
+      const remainingMs = Math.max(100, deadline - Date.now());
+      await Promise.race([
+        activeTick.catch(() => {}),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, remainingMs);
+          timer.unref?.();
+        }),
+      ]);
+    }
   }
 
   private notify(projectId: string | null, reason: string): void {
@@ -682,6 +697,7 @@ export class OrchestrationService extends EventEmitter<{
 
   // ---- Conflict Detection & Resolution ----
   async scanConflicts(projectId: string, missionId: string | null = null): Promise<void> {
+    if (this.closed) return;
     const project = this.db.getProject(projectId);
     if (!project) return;
     const tasks = this.db.listTasks(projectId);
@@ -694,6 +710,7 @@ export class OrchestrationService extends EventEmitter<{
       }
     }
     const mainDirty = project.isGitRepo ? await this.git.workspaceDirtyFiles(project.rootPath).catch(() => []) : [];
+    if (this.closed) return;
     const existing = this.db.listConflicts(projectId);
     const existingOpenIds = new Set(existing.filter((c) => c.status === 'open').map((c) => c.id));
     const detected = detectConflicts(tasks, liveChanges, mainDirty);
@@ -779,72 +796,84 @@ export class OrchestrationService extends EventEmitter<{
       return;
     }
     this.scheduling = true;
-    try {
-      const project = this.db.getProject(projectId);
-      if (!project) return;
-      const missions = this.db.listMissions(projectId).filter((m) => m.status === 'active');
-      const allTasks = this.db.listTasks(projectId);
-      const taskById = new Map(allTasks.map((t) => [t.id, t]));
+    const run = (async () => {
+      try {
+        const project = this.db.getProject(projectId);
+        if (!project) return;
+        const missions = this.db.listMissions(projectId).filter((m) => m.status === 'active');
+        const allTasks = this.db.listTasks(projectId);
+        const taskById = new Map(allTasks.map((t) => [t.id, t]));
 
-      for (const mission of missions) {
-        const missionTasks = allTasks.filter((t) => t.missionId === mission.id);
-        const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
-        let availableSlots = Math.max(0, mission.maxConcurrent - activeCount);
+        for (const mission of missions) {
+          if (this.closed) return;
+          const missionTasks = allTasks.filter((t) => t.missionId === mission.id);
+          const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
+          let availableSlots = Math.max(0, mission.maxConcurrent - activeCount);
 
-        // Dependency integrity: a parent MUST be merged ('done' with mergedCommit) before a child starts
-        // so the child's worktree receives the parent's changes from defaultBranch.
-        const ready = missionTasks
-          .filter((t) => t.status === 'queued' || t.status === 'repair')
-          .filter((t) => checkDependencies(t, taskById).satisfied)
-          .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt - b.createdAt);
+          // Dependency integrity: a parent MUST be merged ('done' with mergedCommit) before a child starts
+          // so the child's worktree receives the parent's changes from defaultBranch.
+          const ready = missionTasks
+            .filter((t) => t.status === 'queued' || t.status === 'repair')
+            .filter((t) => checkDependencies(t, taskById).satisfied)
+            .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt - b.createdAt);
 
-        for (const task of ready) {
-          if (availableSlots <= 0) break;
-          // Refuse to auto-start a task with an open high-severity ownership conflict against a running task
-          const openConflicts = this.db.listConflicts(projectId).filter(
-            (c) => c.status === 'open' && c.kind === 'file-ownership' && c.taskIds.includes(task.id),
-          );
-          const runningOverlap = openConflicts.some((c) =>
-            c.taskIds.some((id) => id !== task.id && taskById.get(id)?.status === 'running'),
-          );
-          if (runningOverlap) continue;
+          for (const task of ready) {
+            if (this.closed) return;
+            if (availableSlots <= 0) break;
+            // Refuse to auto-start a task with an open high-severity ownership conflict against a running task
+            const openConflicts = this.db.listConflicts(projectId).filter(
+              (c) => c.status === 'open' && c.kind === 'file-ownership' && c.taskIds.includes(task.id),
+            );
+            const runningOverlap = openConflicts.some((c) =>
+              c.taskIds.some((id) => id !== task.id && taskById.get(id)?.status === 'running'),
+            );
+            if (runningOverlap) continue;
 
-          // Record latest merged prerequisite commit if this task depends on parent tasks
-          const depCheck = checkDependencies(task, taskById);
-          if (depCheck.prerequisiteCommit) {
-            task.prerequisiteCommit = depCheck.prerequisiteCommit;
+            // Record latest merged prerequisite commit if this task depends on parent tasks
+            const depCheck = checkDependencies(task, taskById);
+            if (depCheck.prerequisiteCommit) {
+              task.prerequisiteCommit = depCheck.prerequisiteCommit;
+            }
+
+            availableSlots -= 1;
+            try {
+              await this.startTaskExecution(project, mission, task);
+              if (this.closed) return;
+            } catch (err) {
+              if (this.closed) return;
+              task.status = 'blocked';
+              task.error = err instanceof Error ? err.message : 'Failed to start task execution.';
+              task.updatedAt = Date.now();
+              this.db.upsertTask(task);
+              this.notify(project.id, 'task-blocked');
+            }
           }
 
-          availableSlots -= 1;
-          try {
-            await this.startTaskExecution(project, mission, task);
-          } catch (err) {
-            task.status = 'blocked';
-            task.error = err instanceof Error ? err.message : 'Failed to start task execution.';
-            task.updatedAt = Date.now();
-            this.db.upsertTask(task);
-            this.notify(project.id, 'task-blocked');
+          if (this.closed) return;
+          // Check mission completion
+          const refreshed = this.db.listTasks(projectId).filter((t) => t.missionId === mission.id);
+          if (refreshed.length > 0 && refreshed.every((t) => t.status === 'done' || t.status === 'cancelled')) {
+            mission.status = 'completed';
+            mission.updatedAt = Date.now();
+            this.db.upsertMission(mission);
           }
         }
-
-        // Check mission completion
-        const refreshed = this.db.listTasks(projectId).filter((t) => t.missionId === mission.id);
-        if (refreshed.length > 0 && refreshed.every((t) => t.status === 'done' || t.status === 'cancelled')) {
-          mission.status = 'completed';
-          mission.updatedAt = Date.now();
-          this.db.upsertMission(mission);
+      } finally {
+        this.scheduling = false;
+        if (this.activeTickPromise) {
+          this.activeTickPromise = null;
+        }
+        if (!this.closed && this.pendingTickProjects.size > 0) {
+          const nextProjectId = this.pendingTickProjects.values().next().value;
+          if (nextProjectId) {
+            this.pendingTickProjects.delete(nextProjectId);
+            void this.tick(nextProjectId).catch(() => {});
+          }
         }
       }
-    } finally {
-      this.scheduling = false;
-      if (!this.closed && this.pendingTickProjects.size > 0) {
-        const nextProjectId = this.pendingTickProjects.values().next().value;
-        if (nextProjectId) {
-          this.pendingTickProjects.delete(nextProjectId);
-          void this.tick(nextProjectId);
-        }
-      }
-    }
+    })();
+    this.activeTickPromise = run;
+    await run;
   }
 
   async startTaskExecution(project: Project, mission: Mission | null, task: Task): Promise<AgentSession> {
@@ -855,6 +884,9 @@ export class OrchestrationService extends EventEmitter<{
     const wtName = task.worktreeName ?? `${slugify(task.title)}-${task.id.slice(0, 6)}`;
     const branchName = task.branchName ?? `forge/${wtName}`;
     const wt = await this.git.createWorktree(project.rootPath, wtName, branchName, project.defaultBranch);
+    if (this.closed) {
+      throw new Error('Orchestration service is closed');
+    }
 
     task.worktreeName = wt.worktreeName;
     task.worktreePath = wt.worktreePath;
