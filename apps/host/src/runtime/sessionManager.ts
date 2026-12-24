@@ -101,6 +101,16 @@ export class SessionManager extends EventEmitter<{
     };
 
     const isSim = provider.kind === 'simulator';
+    if (isSim) {
+      const simWait = process.env.FORGE_SIMULATOR_APPROVAL_WAIT_MS?.trim();
+      if (simWait && /^\d+$/.test(simWait)) {
+        extraEnv.FORGE_SIMULATOR_APPROVAL_WAIT_MS = simWait;
+      }
+      const demoHooks = process.env.FORGE_DEMO_HOOKS?.trim();
+      if (demoHooks === '0' || demoHooks === '1') {
+        extraEnv.FORGE_DEMO_HOOKS = demoHooks;
+      }
+    }
     // Strict allowlisting for every provider: only safe OS vars + provider-scoped API keys + scoped FORGE_* extraEnv.
     const env = buildAgentEnv(process.env, extraEnv, {
       allowKeys: provider.allowedEnvKeys ?? [],
