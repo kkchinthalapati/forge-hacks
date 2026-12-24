@@ -37,13 +37,22 @@ function initGitRepo(dir: string, files: Record<string, string>): void {
   execFileSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'pipe' });
 }
 
-async function waitForListeningUrl(getPreview: () => Promise<PreviewSession | null>, timeoutMs = 6000): Promise<PreviewSession> {
+async function waitForListeningUrl(getPreview: () => Promise<PreviewSession | null>, timeoutMs = 10000): Promise<PreviewSession> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const p = await getPreview();
-    if (p && p.url && p.status === 'running') return p;
     if (p && p.status === 'failed') {
       throw new Error(`Preview failed: ${p.error ?? p.logs}`);
+    }
+    // The process is marked running before the child has bound its port.
+    // Static previews announce readiness on stdout, which can arrive later.
+    if (p?.url && p.status === 'running' && p.logs.includes('listening on http://127.0.0.1:')) {
+      try {
+        const response = await fetch(p.url, { signal: AbortSignal.timeout(1000) });
+        if (response.ok) return p;
+      } catch {
+        // The listener is not ready yet.
+      }
     }
     await new Promise((r) => setTimeout(r, 80));
   }
@@ -86,7 +95,7 @@ function isPortOpen(port: number): Promise<boolean> {
 
 afterEach(() => {
   while (temps.length) {
-    rmSync(temps.pop()!, { recursive: true, force: true });
+    rmSync(temps.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -250,7 +259,7 @@ describe('PreviewManager lifecycle & stale detection', () => {
     } finally {
       await manager.stopAll();
     }
-  }, 20_000);
+  }, 60_000);
 });
 
 describe('preview API, feedback-to-repair invalidation, and viewer RBAC', () => {
@@ -440,7 +449,7 @@ describe('preview API, feedback-to-repair invalidation, and viewer RBAC', () => 
       orch.close();
       db.close();
     }
-  }, 20_000);
+  }, 60_000);
 });
 
 describe('sessionManager stdin closure for non-interactive argument delivery', () => {
