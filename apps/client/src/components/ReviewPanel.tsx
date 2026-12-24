@@ -78,7 +78,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
       <nav aria-label="Tasks to review" className="flex w-[200px] shrink-0 2xl:w-[244px] flex-col gap-4 overflow-y-auto max-md:w-full">
         {groups.map((g) => (
           <div key={g.key}>
-            <h3 className="mb-1 px-2 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">
+            <h3 className="mb-1 px-2 text-[11px] font-medium text-fg-faint">
               {g.label} <span className="ml-1 tabular-nums">{g.tasks.length}</span>
             </h3>
             <ul>
@@ -247,7 +247,7 @@ const TaskReview: React.FC<{
         <div className="flex flex-wrap items-start justify-between gap-4 px-4 py-3.5">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-[15px] font-semibold text-fg">{task.title}</h2>
+              <h2 className="headline truncate text-[17px] text-fg">{task.title}</h2>
               <StatusBadge meta={meta} />
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-subtle">

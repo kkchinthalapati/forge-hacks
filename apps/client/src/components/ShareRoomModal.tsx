@@ -205,7 +205,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
           {room && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-4 py-3">
               <div>
-                <div className="text-[11px] uppercase tracking-[0.06em] text-fg-faint">Room code</div>
+                <div className="text-[11px] text-fg-faint">Room code</div>
                 <div className="mt-0.5 mono text-[22px] font-semibold tracking-[0.14em] text-fg">{room.roomCode}</div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -408,7 +408,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
 
           {isHost && activeInvites.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Active invites</div>
+              <div className="text-[11px] font-medium text-fg-faint">Active invites</div>
               <ul className="divide-y divide-line rounded-lg border border-line bg-canvas">
                 {activeInvites.map((inv) => (
                   <li key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2 text-[12px]">

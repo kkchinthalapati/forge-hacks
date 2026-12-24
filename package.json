@@ -18,7 +18,7 @@
     "build": "npm run build -w @forge/client",
     "start": "npm run start -w @forge/host --",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test -w @forge/host",
+    "test": "npm run test -w @forge/host && npm run test -w @forge/client",
     "demo:sandbox": "node scripts/create-demo-repo.mjs",
     "security:scan": "node scripts/secret-scan.mjs"
   },

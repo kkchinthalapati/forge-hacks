@@ -1,33 +1,64 @@
 @import "tailwindcss";
 
+/* Bundled, so the app looks the same offline and never calls a font CDN. */
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/martian-mono/wdth.css";
+
 /*
- * FORGE design tokens — crisp dark slate utility palette (Amoeba x Orca).
- * Colour carries semantic meaning: status, role identity, and approval urgency.
+ * FORGE design tokens. See docs/BRAND.md.
+ * These are the "Temper" theme; lib/themeStore.ts overrides them at runtime, and
+ * a test keeps the two in step. Status colours always carry meaning: never use
+ * them as decoration, and never use brand to signal a state.
  */
-@theme {
-  --color-canvas: #09090b;
-  --color-surface: #111114;
-  --color-raised: #17171b;
-  --color-hover: #1e1e24;
-  --color-line: #232329;
-  --color-line-strong: #32323b;
+@theme static {
+  --color-canvas: #0f191e;
+  --color-surface: #152229;
+  --color-raised: #1b2b33;
+  --color-hover: #243741;
+  --color-line: #253944;
+  --color-line-strong: #3a5361;
+  --color-fg: #eef3f2;
+  --color-fg-muted: #c3d0d2;
+  --color-fg-subtle: #9db0b5;
+  --color-fg-faint: #8ba0a6;
+  --color-brand: #f3dfa2;
+  --color-ok: #5cc48b;
+  --color-run: #6fb2f2;
+  --color-warn: #e0ab4a;
+  --color-needs: #f2894a;
+  --color-bad: #f27b78;
+  --color-brand-hover: #f5e5b3;
+  --color-brand-light: #f3dfa2;
+  --color-on-brand: #0b1114;
+  --color-on-ok: #0b1114;
+  --color-on-needs: #0b1114;
+  --color-line-hover: #677b85;
+  --color-code-add: #b4e0c9;
+  --color-code-del: #f0c3c1;
+  --temper: linear-gradient(90deg, #f3dfa2, #cf9355, #a0587f, #4c74ad, #8ccbd6);
+  --temper-1: #f3dfa2;
+  --temper-2: #cf9355;
+  --temper-3: #a0587f;
+  --temper-4: #4c74ad;
+  --temper-5: #8ccbd6;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
 
-  --color-fg: #f0f0f3;
-  --color-fg-muted: #bcbcc4;
-  --color-fg-subtle: #8d8d98;
-  --color-fg-faint: #62626d;
+  --font-sans-default: "Archivo Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono-default: "Martian Mono Variable", "SFMono-Regular", "Cascadia Code", ui-monospace, Menlo, monospace;
+  --font-display-default: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-sans-default);
+  --font-mono: var(--font-mono-default);
+  --font-display: var(--font-display-default);
 
-  --color-ok: #3eb87a;
-  --color-run: #539bf5;
-  --color-warn: #dba344;
-  --color-needs: #eb8544;
-  --color-bad: #e5585f;
-
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", ui-monospace, Menlo, monospace;
+  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.45);
+  --shadow-dialog: 0 24px 64px -12px rgb(0 0 0 / 0.6);
 
   --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
   --animate-needs-ring: needs-ring 2s ease-in-out infinite;
+  --animate-strike: strike 420ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
 
   @keyframes pulse-soft {
     0%, 100% { opacity: 1; }
@@ -35,8 +66,15 @@
   }
 
   @keyframes needs-ring {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(235, 133, 68, 0.35); }
-    50% { box-shadow: 0 0 0 4px rgba(235, 133, 68, 0); }
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-needs) 40%, transparent); }
+    50% { box-shadow: 0 0 0 4px transparent; }
+  }
+
+  /* The touchmark being struck: used once, when a mission is complete. */
+  @keyframes strike {
+    0% { opacity: 0; transform: scale(1.7) rotate(-6deg); }
+    60% { opacity: 1; transform: scale(0.94); }
+    100% { opacity: 1; transform: none; }
   }
 }
 
@@ -61,7 +99,7 @@
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--color-run) 35%, transparent);
+    background: color-mix(in oklab, var(--color-brand-light) 32%, transparent);
   }
 
   button:not(:disabled),
@@ -72,19 +110,23 @@
   }
 
   :focus-visible {
-    outline: 2px solid color-mix(in oklab, var(--color-run) 75%, white);
+    outline: 2px solid var(--color-brand-light);
     outline-offset: 2px;
+  }
+
+  html {
+    color-scheme: dark;
   }
 
   input,
   textarea,
   select {
-    color-scheme: dark;
+    accent-color: var(--color-brand-light);
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2e2e36 transparent;
+    scrollbar-color: var(--color-line-strong) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -93,7 +135,7 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #2e2e36;
+    background-color: var(--color-line-strong);
     border-radius: 4px;
   }
 
@@ -108,13 +150,27 @@
 
 @utility mono {
   font-family: var(--font-mono);
+  font-stretch: 80%;
   font-feature-settings: "liga" 0, "calt" 0;
   font-variant-ligatures: none;
 }
 
+/* Headings: Archivo set wide, like letters cut into a steel stamp. */
+@utility headline {
+  font-family: var(--font-display);
+  font-stretch: 116%;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+}
+
+/* The temper band: progress, dialogs and the mark. Decoration only, never status. */
+@utility temper {
+  background-image: var(--temper);
+}
+
 @utility field {
   width: 100%;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-line-strong);
   background-color: var(--color-canvas);
   padding: 7px 10px;
@@ -125,11 +181,11 @@
     color: var(--color-fg-faint);
   }
   &:hover {
-    border-color: #40404a;
+    border-color: var(--color-line-hover);
   }
   &:focus {
     outline: none;
-    border-color: var(--color-fg-subtle);
+    border-color: var(--color-brand-light);
   }
   &:disabled {
     opacity: 0.55;
@@ -170,7 +226,7 @@
 
   &:hover::-webkit-slider-thumb {
     transform: scale(1.12);
-    background: #ffffff;
+    background: var(--color-brand-light);
   }
 
   &:focus-visible {

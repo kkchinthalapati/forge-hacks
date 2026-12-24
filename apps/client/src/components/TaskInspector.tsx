@@ -29,7 +29,7 @@ interface TaskInspectorProps {
 
 const Section: React.FC<{ label: string; children: React.ReactNode; className?: string }> = ({ label, children, className }) => (
   <section className={cx('border-t border-line px-4 py-3.5', className)}>
-    <h4 className="mb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">{label}</h4>
+    <h4 className="mb-2 text-[11px] font-medium text-fg-faint">{label}</h4>
     {children}
   </section>
 );

@@ -2,7 +2,9 @@ import React, { useRef, useState } from 'react';
 import type { Mission, Project, ProviderInfo } from '@forge/protocol';
 import { Check, FolderGit2 } from 'lucide-react';
 import { api, ApiError, type OnboardingRole, type OnboardingStatus, type OnboardingStep } from '../lib/api.ts';
-import { FormError, Wordmark } from './AuthGate.tsx';
+import { FormError } from './AuthGate.tsx';
+import { BrandScene } from './BrandScene.tsx';
+import { Wordmark } from './ForgeMark.tsx';
 import { EMPTY_MISSION, EXAMPLE_MISSION, MissionFields, ProjectFields, splitCriteria } from './Modals.tsx';
 import { Badge, Button, Field, cx } from './ui.tsx';
 
@@ -50,7 +52,7 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
   };
 
   return (
-    <main className="flex h-full overflow-y-auto p-6">
+    <BrandScene>
       <div className="m-auto w-full max-w-lg py-4">
         <Wordmark />
 
@@ -64,7 +66,7 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
                 aria-current={current ? 'step' : undefined}
                 className={cx(
                   'border-t-2 pt-2 text-[11.5px]',
-                  current ? 'border-fg text-fg' : done ? 'border-ok text-fg-subtle' : 'border-line-strong text-fg-subtle',
+                  current ? 'border-brand-light text-fg' : done ? 'border-ok text-fg-subtle' : 'border-line-strong text-fg-subtle',
                 )}
               >
                 <span className="flex items-center gap-1">
@@ -99,7 +101,7 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
           )}
         </div>
       </div>
-    </main>
+    </BrandScene>
   );
 };
 
@@ -139,7 +141,7 @@ const StepForm: React.FC<{
         if (canSubmit) void run('submit', onSubmit);
       }}
     >
-      <h1 className="text-[20px] font-semibold tracking-tight text-fg">{title}</h1>
+      <h1 className="headline text-[26px] leading-tight text-fg">{title}</h1>
       <p className="mt-1.5 text-[13px] leading-relaxed text-fg-subtle">{body}</p>
       <div className="mt-6 space-y-4">{children}</div>
       {error && (
@@ -267,7 +269,7 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
                 role === r.id ? 'border-fg-subtle bg-raised' : 'border-line-strong bg-surface hover:bg-raised',
               )}
             >
-              <input type="radio" name="role" className="mt-0.5 accent-[#f0f0f3]" checked={role === r.id} onChange={() => setRole(r.id)} />
+              <input type="radio" name="role" className="mt-0.5" checked={role === r.id} onChange={() => setRole(r.id)} />
               <span>
                 <span className="block text-[13px] font-medium text-fg">{r.label}</span>
                 <span className="mt-0.5 block text-[12px] text-fg-subtle">{r.body}</span>
@@ -285,7 +287,7 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
               <label key={p.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-raised">
                 <input
                   type="checkbox"
-                  className="accent-[#f0f0f3]"
+                 
                   checked={selected.includes(p.id)}
                   onChange={(e) => setPicked(e.target.checked ? [...selected, p.id] : selected.filter((id) => id !== p.id))}
                 />
@@ -328,7 +330,7 @@ const ProjectStep: React.FC<{ projects: Project[]; onProject: (p: Project) => vo
                 <input
                   type="radio"
                   name="existing-project"
-                  className="accent-[#f0f0f3]"
+                 
                   checked={existing?.id === p.id}
                   onChange={() => {
                     setExistingId(p.id);

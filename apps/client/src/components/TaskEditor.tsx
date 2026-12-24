@@ -235,7 +235,7 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
                 >
                   <input
                     type="checkbox"
-                    className="accent-[#ededef]"
+                   
                     checked={dependsOn.includes(o.id)}
                     disabled={wouldCycle}
                     onChange={() => toggleDep(o.id)}

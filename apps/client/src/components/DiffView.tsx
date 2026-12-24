@@ -227,7 +227,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 <td
                   className={cx(
                     'whitespace-pre pl-2 pr-4',
-                    r.kind === 'add' ? 'text-[#a6e3c3]' : r.kind === 'del' ? 'text-[#f2b3b6]' : 'text-fg-muted',
+                    r.kind === 'add' ? 'text-code-add' : r.kind === 'del' ? 'text-code-del' : 'text-fg-muted',
                   )}
                 >
                   <span className="inline-block w-3 select-none text-fg-faint">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ''}</span>
