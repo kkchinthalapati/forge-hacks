@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentSession, ProviderInfo, RoomParticipant, Task } from '@forge/protocol';
-import { ArrowDown, ArrowRightLeft, ChevronRight, Copy, Cpu, Send, Square, Terminal } from 'lucide-react';
+import { ArrowDown, ArrowRightLeft, ChevronRight, Copy, Cpu, RotateCcw, Send, Square, Terminal } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { copyText } from '../lib/clipboard.ts';
 import { stripAnsi } from '../lib/ansi.ts';
 import { buildMentionItems, mergeSessionOutput } from '../lib/mentions.ts';
-import { agentStateMeta, duration, relativeTime } from '../lib/status.ts';
+import { agentStateMeta, duration, isSimulatorProvider, providerReadinessMeta, relativeTime } from '../lib/status.ts';
 import { MentionInput } from './MentionInput.tsx';
-import { Badge, Button, Dot, EmptyState, IconButton, ParticipantAvatar, StatusBadge, cx } from './ui.tsx';
+import { Button, Dot, EmptyState, IconButton, ParticipantAvatar, ReadinessBadge, SimulatorBadge, StatusBadge, WorktreeNotice, cx } from './ui.tsx';
 
 interface FleetPanelProps {
   providers: ProviderInfo[];
@@ -73,6 +73,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-md:h-auto max-md:shrink-0">
       <ProviderStrip providers={providers} />
+      <WorktreeNotice className="shrink-0 py-1.5 text-[11px]" />
 
       {ordered.length === 0 ? (
         <EmptyState
@@ -129,6 +130,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
                           <span className={cx('min-w-0 flex-1 truncate text-[12.5px]', sel ? 'text-fg font-medium' : 'text-fg-muted')}>
                             {task?.title ?? s.name}
                           </span>
+                          {isSimulatorProvider(s.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[9px]" label="SIM" />}
                         </span>
                         <span className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
                           <span className="truncate">
@@ -151,6 +153,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
               session={active}
               task={active.taskId ? taskById.get(active.taskId) : undefined}
               providerName={providers.find((p) => p.id === active.providerId)?.name ?? active.providerId}
+              isSimulated={isSimulatorProvider(active.providerId, providers)}
               liveOutput={liveOutputs[active.id]}
               mentionItems={mentionItems}
               isViewer={isViewer}
@@ -171,6 +174,7 @@ const SessionTerminal: React.FC<{
   session: AgentSession;
   task: Task | undefined;
   providerName: string;
+  isSimulated: boolean;
   liveOutput: string | undefined;
   mentionItems: ReturnType<typeof buildMentionItems>;
   isViewer: boolean;
@@ -183,6 +187,7 @@ const SessionTerminal: React.FC<{
   session,
   task,
   providerName,
+  isSimulated,
   liveOutput,
   mentionItems,
   isViewer,
@@ -195,6 +200,7 @@ const SessionTerminal: React.FC<{
   const termRef = useRef<HTMLPreElement>(null);
   const [follow, setFollow] = useState(true);
   const [stopping, setStopping] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const [stdinDraft, setStdinDraft] = useState('');
   const st = agentStateMeta(session.state);
   const live = LIVE_STATES.has(session.state);
@@ -231,6 +237,19 @@ const SessionTerminal: React.FC<{
     }
   };
 
+  const recover = async () => {
+    setRecovering(true);
+    try {
+      const res = await api.recoverSession(session.id);
+      if (res.recovered) notify('ok', 'Session recovered.');
+      else notify('err', res.reason ?? 'Could not recover session automatically.');
+    } catch (e) {
+      notify('err', (e as Error).message);
+    } finally {
+      setRecovering(false);
+    }
+  };
+
   const submitStdin = () => {
     if (!stdinDraft.trim()) return;
     const ok = onSendStdin(session.id, `${stdinDraft.trim()}\n`);
@@ -247,6 +266,7 @@ const SessionTerminal: React.FC<{
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3.5 py-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <StatusBadge meta={st} />
+          {isSimulated && <SimulatorBadge />}
           {task ? (
             <button type="button" onClick={() => onSelectTask(task.id)} className="truncate text-[13px] font-medium text-fg hover:underline">
               {task.title}
@@ -274,6 +294,11 @@ const SessionTerminal: React.FC<{
           {live && !isViewer && (
             <Button size="sm" variant="danger" icon={<Square className="h-3 w-3" />} busy={stopping} onClick={stop}>
               Stop
+            </Button>
+          )}
+          {session.state === 'stopped' && !isViewer && (
+            <Button size="sm" variant="secondary" icon={<RotateCcw className="h-3 w-3" />} busy={recovering} onClick={recover}>
+              Recover session
             </Button>
           )}
         </div>
@@ -340,7 +365,10 @@ const SessionTerminal: React.FC<{
 };
 
 const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) => {
-  const installed = providers.filter((p) => p.installed);
+  const readyReal = providers.filter((p) => {
+    const rm = providerReadinessMeta(p);
+    return !rm.isSimulator && rm.readiness === 'ready';
+  });
   return (
     <details className="group shrink-0 rounded-lg border border-line bg-surface">
       <summary className="flex items-center gap-3 px-3.5 py-2.5 text-[12.5px]">
@@ -348,35 +376,36 @@ const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) =
         <Cpu className="h-3.5 w-3.5 shrink-0 text-fg-faint" />
         <span className="text-fg-muted">Agent providers</span>
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 max-md:hidden">
-          {providers.map((p) => (
-            <span key={p.id} className={cx('flex items-center gap-1.5 text-[12px]', p.installed ? 'text-fg-muted' : 'text-fg-faint')}>
-              <Dot tone={p.installed ? 'ok' : 'faint'} />
-              {p.name}
-            </span>
-          ))}
+          {providers.map((p) => {
+            const rm = providerReadinessMeta(p);
+            return (
+              <span key={p.id} className={cx('flex items-center gap-1.5 text-[12px]', rm.readiness === 'missing' ? 'text-fg-faint' : 'text-fg-muted')}>
+                <Dot tone={rm.tone} />
+                {p.name}
+                {rm.isSimulator && <span className="text-[10px] font-semibold text-warn">SIM</span>}
+              </span>
+            );
+          })}
         </span>
-        <span className="shrink-0 text-[11.5px] text-fg-faint max-md:ml-auto">
-          {installed.length}/{providers.length} available
+        <span className="shrink-0 text-[11.5px] text-fg-subtle max-md:ml-auto">
+          {readyReal.length} real provider{readyReal.length === 1 ? '' : 's'} ready
         </span>
       </summary>
       <ul className="grid gap-px border-t border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
-        {providers.map((p) => (
-          <li key={p.id} className="bg-surface px-3.5 py-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] font-medium text-fg">{p.name}</span>
-              {p.kind === 'simulator' ? (
-                <Badge tone="neutral">offline demo</Badge>
-              ) : p.installed ? (
-                <Badge tone="ok">{p.version ?? 'installed'}</Badge>
-              ) : (
-                <Badge tone="faint">not found</Badge>
-              )}
-            </div>
-            <p className="mt-1 truncate mono text-[11px] text-fg-faint" title={p.resolvedPath ?? p.installHint}>
-              {p.installed ? (p.resolvedPath ?? p.command) : p.installHint}
-            </p>
-          </li>
-        ))}
+        {providers.map((p) => {
+          const rm = providerReadinessMeta(p);
+          return (
+            <li key={p.id} className="bg-surface px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-medium text-fg">{p.name}</span>
+                <ReadinessBadge provider={p} />
+              </div>
+              <p className="mt-1 truncate mono text-[11px] text-fg-subtle" title={rm.hint}>
+                {p.installed ? (p.resolvedPath ?? p.command) : rm.hint}
+              </p>
+            </li>
+          );
+        })}
       </ul>
     </details>
   );

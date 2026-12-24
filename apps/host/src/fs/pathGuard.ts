@@ -1,5 +1,6 @@
-import { realpath } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import type { ScopedFileContent, ScopedFileEntry } from '@forge/protocol';
 
 export class PathError extends Error {
   readonly statusCode = 400;
@@ -62,4 +63,127 @@ export async function resolveInside(root: string, rel: unknown): Promise<string>
 
 export function normalizeRelPath(p: string): string {
   return p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').replace(/\/$/, '');
+}
+
+const DEFAULT_IGNORED_DIRS = new Set([
+  '.git',
+  'node_modules',
+  '.forge',
+  '.desktop-build',
+  'dist',
+  'out',
+  'artifacts',
+  'coverage',
+  '.next',
+  '.turbo',
+]);
+
+const MAX_SCOPED_ENTRIES = 1500;
+const MAX_PREVIEW_BYTES = 200_000;
+
+function isProbablyBinary(buf: Buffer): boolean {
+  const sample = buf.subarray(0, Math.min(buf.length, 4096));
+  for (let i = 0; i < sample.length; i++) {
+    if (sample[i] === 0) return true;
+  }
+  return false;
+}
+
+export async function listScopedFiles(
+  root: string,
+  opts: {
+    maxEntries?: number;
+    ignoreDirs?: ReadonlySet<string>;
+    isInScope?: (relPath: string) => boolean;
+    modifiedPaths?: ReadonlySet<string>;
+  } = {},
+): Promise<ScopedFileEntry[]> {
+  const maxEntries = opts.maxEntries ?? MAX_SCOPED_ENTRIES;
+  const ignoreDirs = opts.ignoreDirs ?? DEFAULT_IGNORED_DIRS;
+  const isInScope = opts.isInScope ?? (() => true);
+  const modifiedPaths = opts.modifiedPaths;
+  const realRoot = await realpath(root);
+  const results: ScopedFileEntry[] = [];
+
+  const walk = async (absDir: string): Promise<void> => {
+    if (results.length >= maxEntries) return;
+    let names: string[];
+    try {
+      names = await readdir(absDir);
+    } catch {
+      return;
+    }
+    names.sort((a, b) => a.localeCompare(b));
+    for (const name of names) {
+      if (results.length >= maxEntries) break;
+      if (ignoreDirs.has(name)) continue;
+      const abs = path.join(absDir, name);
+      let st;
+      try {
+        st = await lstat(abs);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (!isInside(realRoot, abs)) continue;
+      const rel = normalizeRelPath(path.relative(realRoot, abs));
+      if (!rel) continue;
+      if (st.isDirectory()) {
+        results.push({
+          path: rel,
+          name,
+          kind: 'dir',
+          size: 0,
+          inOwnedScope: isInScope(rel),
+        });
+        await walk(abs);
+      } else if (st.isFile()) {
+        results.push({
+          path: rel,
+          name,
+          kind: 'file',
+          size: st.size,
+          inOwnedScope: isInScope(rel),
+          modified: modifiedPaths ? modifiedPaths.has(rel) : undefined,
+        });
+      }
+    }
+  };
+
+  await walk(realRoot);
+  return results;
+}
+
+export async function readScopedFile(
+  root: string,
+  relPath: string,
+  opts: {
+    maxBytes?: number;
+    isInScope?: (relPath: string) => boolean;
+  } = {},
+): Promise<ScopedFileContent> {
+  const maxBytes = opts.maxBytes ?? MAX_PREVIEW_BYTES;
+  const segments = parseRelative(relPath);
+  if (segments.some((s) => s === '.git' || s === '.forge' || s === 'node_modules')) {
+    throw new PathError('Access to internal directory is not allowed');
+  }
+  const abs = await resolveInside(root, relPath);
+  const st = await lstat(abs);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new PathError('Requested path is not a regular file');
+  }
+  const rel = normalizeRelPath(segments.join('/'));
+  const inOwnedScope = opts.isInScope ? opts.isInScope(rel) : true;
+  const truncated = st.size > maxBytes;
+  const raw = await readFile(abs);
+  const slice = truncated ? raw.subarray(0, maxBytes) : raw;
+  const binary = isProbablyBinary(slice);
+  return {
+    path: rel,
+    content: binary ? '' : slice.toString('utf8'),
+    size: st.size,
+    truncated,
+    binary,
+    inOwnedScope,
+  };
 }

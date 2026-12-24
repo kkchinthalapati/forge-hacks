@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
 import type { ConflictRecord, ProviderInfo, Task } from '@forge/protocol';
 import { AlertTriangle, Network } from 'lucide-react';
-import { taskStatusMeta, toneClass } from '../lib/status.ts';
-import { Dot, EmptyState, cx } from './ui.tsx';
+import { isSimulatorProvider, taskStatusMeta, toneClass } from '../lib/status.ts';
+import { Dot, EmptyState, SimulatorBadge, cx } from './ui.tsx';
 
 interface TaskGraphProps {
   tasks: Task[];
@@ -65,7 +65,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
       for (const depId of t.dependsOn) {
         const dep = byId.get(depId);
         if (dep && pos.has(depId) && pos.has(t.id)) {
-          edges.push({ from: depId, to: t.id, satisfied: dep.status === 'review' || dep.status === 'done' });
+          edges.push({ from: depId, to: t.id, satisfied: dep.status === 'done' });
         }
       }
     }
@@ -184,11 +184,14 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
                     <Dot tone={meta.tone} live={meta.live} />
                     {meta.label}
                   </span>
-                  {hasConflict && (
-                    <span title="Open conflict">
-                      <AlertTriangle className="h-3.5 w-3.5 text-warn" />
-                    </span>
-                  )}
+                  <span className="flex items-center gap-1">
+                    {isSimulatorProvider(task.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[9px]" label="SIM" />}
+                    {hasConflict && (
+                      <span title="Open conflict">
+                        <AlertTriangle className="h-3.5 w-3.5 text-warn" />
+                      </span>
+                    )}
+                  </span>
                 </div>
                 <div className="line-clamp-2 text-[12.5px] font-medium leading-snug text-fg">{task.title}</div>
                 <div className="flex items-center justify-between gap-2 text-[11px] text-fg-faint">
@@ -215,7 +218,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
           <svg width="22" height="6" aria-hidden="true">
             <line x1="0" y1="3" x2="22" y2="3" stroke={EDGE.done} strokeWidth="1.5" />
           </svg>
-          dependency satisfied
+          dependency satisfied (parent merged)
         </span>
         <span className="flex items-center gap-1.5">
           <AlertTriangle className="h-3 w-3 text-warn" /> open conflict

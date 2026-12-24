@@ -3,10 +3,20 @@ import type { AgentMessage, AgentSession, CheckStatus, Mission, ProviderInfo, Ro
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, CircleDot, FileDiff, Pencil, RotateCcw, Send, Square, Terminal, X, XCircle } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { buildMentionItems } from '../lib/mentions.ts';
-import { checkStatusMeta, EDITABLE_TASK_STATUSES, relativeTime, shortId, taskStatusMeta } from '../lib/status.ts';
+import {
+  checkStatusMeta,
+  EDITABLE_TASK_STATUSES,
+  isSimulatorProvider,
+  providerReadinessMeta,
+  relativeTime,
+  shortId,
+  taskStatusMeta,
+  truncateHash,
+  verificationOverallMeta,
+} from '../lib/status.ts';
 import type { NavView } from '../lib/workflow.ts';
 import { MentionInput } from './MentionInput.tsx';
-import { Button, Dot, IconButton, PathChip, StatusBadge, cx } from './ui.tsx';
+import { Badge, Button, Dot, IconButton, PathChip, ReadinessBadge, SimulatorBadge, StatusBadge, cx } from './ui.tsx';
 
 interface TaskInspectorProps {
   task: Task;
@@ -64,15 +74,39 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
 
   const [msg, setMsg] = useState('');
   const [sending, setSending] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const meta = taskStatusMeta(task.status);
   const planMode = mission?.status === 'planning' || mission?.status === 'awaiting-approval';
   const editable = !isViewer && planMode && EDITABLE_TASK_STATUSES.has(task.status);
   const providerLocked = isViewer || ['running', 'verifying', 'repair', 'review', 'done'].includes(task.status);
+  const selectedProvider = providers.find((p) => p.id === task.providerId);
+  const isSim = isSimulatorProvider(task.providerId, providers);
+  const latestSession = sessions
+    .filter((s) => s.taskId === task.id || s.id === task.sessionId)
+    .sort((a, b) => b.startedAt - a.startedAt)[0];
+  const isStale = Boolean(task.verificationStale || report?.stale);
+  const overallMeta = report
+    ? verificationOverallMeta(report.overallStatus, { stale: isStale, signedOff: Boolean(report.manualSignedOffAt) })
+    : null;
   const deps = task.dependsOn.map((id) => allTasks.find((t) => t.id === id)).filter((t): t is Task => Boolean(t));
   const dependents = allTasks.filter((t) => t.dependsOn.includes(task.id));
   const taskMessages = messages.filter((m) => m.taskId === task.id).slice(-6).reverse();
   const canMessage = !isViewer && !['done', 'cancelled'].includes(task.status) && !planMode;
   const mentionItems = useMemo(() => buildMentionItems(sessions, participants, allTasks), [sessions, participants, allTasks]);
+
+  const recover = async () => {
+    if (!latestSession) return;
+    setRecovering(true);
+    try {
+      const res = await api.recoverSession(latestSession.id);
+      if (res.recovered) notify('ok', 'Session recovered.');
+      else notify('err', res.reason ?? 'Could not recover session automatically.');
+    } catch (err) {
+      notify('err', (err as Error).message);
+    } finally {
+      setRecovering(false);
+    }
+  };
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,8 +154,10 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
       <div className="flex-1 overflow-y-auto">
         <div className="px-4 pb-4">
           <h3 className="text-[14px] font-semibold leading-snug text-fg">{task.title}</h3>
-          <div className="mt-2 flex items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <StatusBadge meta={meta} />
+            {isSim && <SimulatorBadge />}
+            {isStale && <Badge tone="bad">Stale evidence</Badge>}
             {task.attempts > 0 && (
               <span className="mono text-[11px] text-fg-subtle">
                 attempt {task.attempts}/{task.maxAttempts}
@@ -180,6 +216,17 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
                 Stop
               </Button>
             )}
+            {!isViewer && latestSession?.state === 'stopped' && task.status !== 'done' && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<RotateCcw className="h-3 w-3" />}
+                busy={recovering}
+                onClick={recover}
+              >
+                Recover session
+              </Button>
+            )}
           </div>
         </div>
 
@@ -197,6 +244,10 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
         )}
 
         <Section label="Agent">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[12px] text-fg-muted">{selectedProvider?.name ?? task.providerId}</span>
+            <ReadinessBadge provider={selectedProvider} />
+          </div>
           <select
             aria-label="Agent provider"
             className="field h-8 py-1"
@@ -209,14 +260,21 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
                 .catch((err: Error) => notify('err', err.message))
             }
           >
-            {providers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-                {p.kind === 'simulator' ? ' (offline demo)' : p.installed ? '' : ' — not installed'}
-              </option>
-            ))}
+            {providers.map((p) => {
+              const rm = providerReadinessMeta(p);
+              return (
+                <option key={p.id} value={p.id}>
+                  {p.name} — {rm.label}
+                </option>
+              );
+            })}
           </select>
-          {providerLocked && <p className="mt-1.5 text-[11.5px] text-fg-faint">Locked once an agent has started work on this task.</p>}
+          {isSim && (
+            <p className="mt-1.5 text-[11.5px] text-warn">
+              SIMULATED provider — runs scripted demo output, not real AI execution.
+            </p>
+          )}
+          {providerLocked && <p className="mt-1.5 text-[11.5px] text-fg-subtle">Locked once an agent has started work on this task.</p>}
         </Section>
 
         <Section label="Owned files">
@@ -282,22 +340,21 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
           </Section>
         )}
 
-        {report && (
+        {report && overallMeta && (
           <Section label="Latest verification">
             <button
               type="button"
               onClick={() => onNavigate('review', task.id)}
-              className="flex w-full items-center justify-between rounded-md border border-line bg-canvas px-3 py-2 text-left text-[12.5px] hover:border-line-strong"
+              className="flex w-full flex-col gap-1.5 rounded-md border border-line bg-canvas px-3 py-2 text-left text-[12px] hover:border-line-strong"
             >
-              <span className="flex items-center gap-2">
-                {report.overallStatus === 'passed' ? (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-ok" />
-                ) : (
-                  <XCircle className="h-3.5 w-3.5 text-bad" />
-                )}
-                {report.checks.filter((c) => c.status === 'passed').length}/{report.checks.length} checks passed
-              </span>
-              <span className="text-[11px] text-fg-faint">{relativeTime(report.completedAt)}</span>
+              <div className="flex items-center justify-between gap-2">
+                <Badge tone={overallMeta.tone}>{overallMeta.label}</Badge>
+                <span className="text-[11px] text-fg-subtle">{relativeTime(report.completedAt)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 mono text-[11px] text-fg-subtle">
+                <span>{report.checks.filter((c) => c.status === 'passed').length}/{report.checks.length} passed</span>
+                {report.contentDigest && <span>digest {truncateHash(report.contentDigest, 8)}</span>}
+              </div>
             </button>
           </Section>
         )}

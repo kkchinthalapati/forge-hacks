@@ -218,7 +218,12 @@ export class RoomManager {
     const invite = this.db.findActiveRoomInviteByToken(trimmedToken);
     if (!invite) return null;
 
-    if (suppliedRoomCode && normalizeRoomCode(suppliedRoomCode) !== normalizeRoomCode(invite.roomCode)) {
+    // Enforce room boundary: an invite minted for room A can never join room B.
+    if (normalizeRoomCode(invite.roomCode) !== this.roomCode) {
+      return null;
+    }
+
+    if (suppliedRoomCode && normalizeRoomCode(suppliedRoomCode) !== this.roomCode) {
       return null;
     }
 

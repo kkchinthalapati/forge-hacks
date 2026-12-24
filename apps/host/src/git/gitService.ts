@@ -1,9 +1,20 @@
-import { appendFile, mkdir, readFile, realpath, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { appendFile, lstat, mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { GitDiffResult, GitFileChange, GitReview } from '@forge/protocol';
 import { normalizeRelPath, resolveInside } from '../fs/pathGuard.ts';
 import { parseNameStatus, parseNumstat, parseStatus } from './parse.ts';
 import { GitError, READ_ONLY_ARGS, SAFE_DIFF_ARGS, runGit } from './run.ts';
+
+export interface WorktreeSnapshot {
+  baseBranch: string;
+  baseCommit: string;
+  headCommit: string;
+  treeHash: string;
+  contentDigest: string;
+  cleanWorkingTree: boolean;
+  changedFiles: string[];
+}
 
 export const WORKTREE_DIR = '.forge/worktrees';
 const MAX_PATCH_BYTES = 250_000;
@@ -434,6 +445,101 @@ export class GitService {
       const head = await runGit(rootPath, ['rev-parse', '--short', 'HEAD']);
       return { merged: true, commitHash: head.stdout.trim(), conflicts: [], error: null };
     });
+  }
+
+  /**
+   * Computes a deterministic, read-only snapshot of a worktree WITHOUT mutating
+   * the index or working tree. Captures baseCommit, headCommit, treeHash (HEAD
+   * tree + staged/unstaged diff + untracked file hashes), and contentDigest.
+   */
+  async computeWorktreeSnapshot(worktreePath: string, baseBranch: string): Promise<WorktreeSnapshot> {
+    const safeBase = safeBranchName(baseBranch);
+    const [baseRes, headRes, headTreeRes, statusRes, diffRes, cachedDiffRes] = await Promise.all([
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', `refs/heads/${safeBase}`], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', 'HEAD'], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', 'HEAD^{tree}'], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.'], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--binary', 'HEAD'], { allowFailure: true }),
+      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--binary', '--cached'], { allowFailure: true }),
+    ]);
+
+    let baseCommit = baseRes.code === 0 ? baseRes.stdout.trim() : '';
+    if (!baseCommit) {
+      const fallbackBase = await runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', safeBase], { allowFailure: true });
+      baseCommit = fallbackBase.code === 0 ? fallbackBase.stdout.trim() : 'unknown';
+    }
+    const headCommit = headRes.code === 0 ? headRes.stdout.trim() : 'unknown';
+    const headTree = headTreeRes.code === 0 ? headTreeRes.stdout.trim() : 'unknown';
+
+    const statusFiles = statusRes.code === 0
+      ? parseStatus(statusRes.stdout).files
+          .map((f) => ({ ...f, normPath: normalizeRelPath(f.path) }))
+          .filter((f) => f.normPath && !f.normPath.startsWith('.forge/'))
+          .sort((a, b) => a.normPath.localeCompare(b.normPath))
+      : [];
+
+    const treeHasher = createHash('sha256');
+    treeHasher.update(`headTree:${headTree}\n`);
+    treeHasher.update(`status-count:${statusFiles.length}\n`);
+    for (const f of statusFiles) {
+      treeHasher.update(`${f.status}:${f.untracked ? 'u' : 't'}:${f.from ?? ''}:${f.normPath}\n`);
+    }
+    treeHasher.update('---cached-diff---\n');
+    treeHasher.update(cachedDiffRes.code === 0 ? cachedDiffRes.stdout : '');
+    treeHasher.update('---worktree-diff---\n');
+    treeHasher.update(diffRes.code === 0 ? diffRes.stdout : '');
+
+    // Include deterministic hashes of every non-.forge untracked file without staging it
+    for (const f of statusFiles) {
+      if (!f.untracked) continue;
+      treeHasher.update(`---untracked:${f.normPath}---\n`);
+      const full = await resolveInside(worktreePath, f.normPath).catch(() => null);
+      if (!full) {
+        treeHasher.update('unreadable\n');
+        continue;
+      }
+      const st = await lstat(full).catch(() => null);
+      if (!st) {
+        treeHasher.update('missing\n');
+      } else if (st.isSymbolicLink()) {
+        treeHasher.update(`symlink:${st.size}\n`);
+      } else if (st.isFile()) {
+        const buf = await readFile(full).catch(() => null);
+        if (buf) {
+          treeHasher.update(createHash('sha256').update(buf).digest('hex') + '\n');
+        } else {
+          treeHasher.update(`unreadable:${st.size}\n`);
+        }
+      } else {
+        treeHasher.update('other\n');
+      }
+    }
+
+    const treeHash = treeHasher.digest('hex');
+    const contentDigest = createHash('sha256')
+      .update(`head:${headCommit}\ntree:${treeHash}\n`)
+      .digest('hex');
+
+    const changedFiles = await this.changedFiles(worktreePath, safeBase);
+
+    return {
+      baseBranch: safeBase,
+      baseCommit,
+      headCommit,
+      treeHash,
+      contentDigest,
+      cleanWorkingTree: statusFiles.length === 0,
+      changedFiles,
+    };
+  }
+
+  /**
+   * Resolves a branch or commit ref to its full SHA, or null if it cannot be resolved.
+   */
+  async resolveCommit(rootPath: string, ref: string): Promise<string | null> {
+    const safeRef = safeBranchName(ref);
+    const res = await runGit(rootPath, [...READ_ONLY_ARGS, 'rev-parse', '--verify', `${safeRef}^{commit}`], { allowFailure: true });
+    return res.code === 0 ? res.stdout.trim() : null;
   }
 
   async removeWorktree(rootPath: string, worktreeName: string): Promise<void> {

@@ -840,8 +840,12 @@ export const App: React.FC = () => {
     body = (
       <MissionView
         mission={activeMission}
+        project={activeProject}
         tasks={missionTasks}
         providers={snapshot.providers}
+        sessions={missionSessions}
+        verifications={snapshot.verifications}
+        comments={projectComments}
         openConflicts={openConflicts}
         pausedTaskIds={pausedTaskIds}
         messages={missionMessages}
@@ -856,6 +860,8 @@ export const App: React.FC = () => {
         onApprove={approve}
         onNavigate={navigate}
         onFocusNeedsYou={focusNeedsYou}
+        onRefresh={() => void refresh()}
+        notify={notify}
       />
     );
   } else if (view === 'graph') {
@@ -897,15 +903,20 @@ export const App: React.FC = () => {
     body = (
       <ReviewPanel
         projectId={activeProject.id}
+        mission={activeMission}
         tasks={missionTasks}
+        providers={snapshot.providers}
+        sessions={missionSessions}
         verifications={snapshot.verifications}
         comments={projectComments}
+        handoffs={projectHandoffs}
         liveVerification={liveVerification}
         selectedTaskId={selectedTaskId}
         isViewer={isViewer}
         onSelectTask={setSelectedTaskId}
         onCommentAdded={handleCommentAdded}
         onCommentUpdated={handleCommentUpdated}
+        onRefresh={() => void refresh()}
         notify={notify}
       />
     );

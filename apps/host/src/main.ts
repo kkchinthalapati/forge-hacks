@@ -93,6 +93,7 @@ async function main() {
   }
 
   const shutdown = async () => {
+    orchestration.previews.stopAll();
     roomManager.close();
     orchestration.close();
     await server.close();

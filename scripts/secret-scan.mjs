@@ -4,7 +4,17 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const ROOT = process.cwd();
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', '.forge', '.demo-sandbox', 'coverage']);
+const IGNORE_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'out',
+  'artifacts',
+  '.desktop-build',
+  '.forge',
+  '.demo-sandbox',
+  'coverage',
+]);
 const FORBIDDEN_FILES = [/^\.env$/, /^\.env\.(?!example$)/, /^owner\.token$/, /\.sqlite$/, /\.db$/];
 
 const PATTERNS = [

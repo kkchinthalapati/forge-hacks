@@ -506,12 +506,12 @@ describe('CloudSyncClient', () => {
     expect(client.getNextAttemptAt()).toBeGreaterThan(0);
 
     fail = false;
-    const second = await client.flush();
+    const second = await client.flush({ ignoreBackoff: true });
     expect(second.flushed).toBe(3);
     expect(second.remaining).toBe(0);
     expect(client.getStatus().connected).toBe(true);
     expect(client.getStatus().syncedCount).toBe(3);
-    expect(client.getStatus().lastError).toBeUndefined();
+    expect(client.getStatus().lastError).toBeNull();
   });
 
   it('isApprovalExpired fails closed on missing, invalid, or past/current timestamps', () => {
@@ -646,6 +646,7 @@ describe('CloudSyncClient', () => {
       'x-forge-device-key': deviceKey,
       'x-forge-room-id': roomId,
       'x-forge-zero-code-retention': '1',
+      'x-forge-idempotency-key': expect.stringMatching(/^[a-f0-9]{64}$/),
     });
 
     expect(capturedBody).not.toBeNull();

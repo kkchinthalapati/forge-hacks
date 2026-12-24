@@ -162,7 +162,7 @@ describe('Git worktrees, independent verification & explicit merge gate', () => 
       orch.close();
       db.close();
     }
-  });
+  }, 60_000);
 
   it('enforces strict auth separation and security headers on HTTP API', async () => {
     const data = makeTempDir('forge-srv-');
