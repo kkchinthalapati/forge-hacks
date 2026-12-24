@@ -37,6 +37,8 @@ Built for **ForgeHacks 2026**.
 
 ## Quick Start
 
+For a standalone Windows installer and desktop setup, see [Windows desktop distribution](docs/DESKTOP.md). The installer includes Node.js and requires Git for worktrees.
+
 ```bash
 git clone https://github.com/kkchinthalapati/forge-hacks.git
 cd forge-hacks

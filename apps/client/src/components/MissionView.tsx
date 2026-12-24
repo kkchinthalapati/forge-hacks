@@ -218,8 +218,9 @@ const MissionBrief: React.FC<{ mission: Mission }> = ({ mission }) => {
   const [open, setOpen] = useState(false);
   const criteria = mission.acceptanceCriteria;
   return (
-    <div>
-      <p className="max-w-3xl text-[15px] leading-relaxed text-fg">{mission.objective}</p>
+    <div className="border-b border-line pb-4">
+      <div className="mb-1.5 text-[12px] font-medium text-brand-light">Mission brief</div>
+      <p className="max-w-3xl text-[16px] leading-relaxed text-fg">{mission.objective}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-subtle">
         {criteria.length > 0 && (
           <button

@@ -40,7 +40,7 @@ export const BrandScene: React.FC<{ children: React.ReactNode }> = ({ children }
         })}
       </svg>
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-surface from-65% to-transparent px-10 pb-10 pt-32">
-        <p className="headline max-w-[15ch] text-[40px] leading-[1.04] text-fg">Parallel agents, verified before they merge.</p>
+        <p className="headline max-w-[15ch] text-balance text-[40px] leading-[1.04] text-fg">Parallel agents, verified before they merge.</p>
         <p className="mt-4 flex items-center gap-2.5 text-[13.5px] text-fg-muted">
           <ForgeMark size={18} />
           Nothing reaches your branch until you approve it.

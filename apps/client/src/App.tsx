@@ -735,7 +735,7 @@ export const App: React.FC = () => {
     return (
       <JoinView
         onOpenDesktop={() => {
-          window.history.pushState(null, '', '/');
+          window.history.pushState(null, '', '/workspace');
           setAuth(getActiveAuth());
           setJoinMode(false);
         }}
