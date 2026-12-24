@@ -30,8 +30,8 @@ jobs:
           - runner: ubuntu-24.04
             arch: x64
             files: |
-              artifacts/FORGE-linux-x64.AppImage
-              artifacts/FORGE-linux-x64.deb
+              artifacts/FORGE-linux-x86_64.AppImage
+              artifacts/FORGE-linux-amd64.deb
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

@@ -67,7 +67,7 @@ export function LandingPage() {
         </div>
       </section>
       <section className="install-section" id="install"><div className="site-container install-layout"><div><div className="site-eyebrow"><span /> INSTALLATION</div><h2>Set up FORGE on your computer.</h2><p>Run the desktop app, check Git, and choose where to store your workspace data. Node.js is included.</p></div>
-        <div className="install-actions"><a className="download-button" href={download}><Download size={18} /> Windows installer</a><a href={`${releases}FORGE-mac-arm64.dmg`}>macOS · Apple silicon</a><a href={`${releases}FORGE-mac-x64.dmg`}>macOS · Intel</a><a href={`${releases}FORGE-linux-x64.AppImage`}>Linux · x64 AppImage</a><a href={`${releases}FORGE-linux-x64.deb`}>Linux · x64 Debian package</a><span><Check size={15} /> First-run setup included</span></div></div></section>
+        <div className="install-actions"><a className="download-button" href={download}><Download size={18} /> Windows installer</a><a href={`${releases}FORGE-mac-arm64.dmg`}>macOS · Apple silicon</a><a href={`${releases}FORGE-mac-x64.dmg`}>macOS · Intel</a><a href={`${releases}FORGE-linux-x86_64.AppImage`}>Linux · x64 AppImage</a><a href={`${releases}FORGE-linux-amd64.deb`}>Linux · x64 Debian package</a><span><Check size={15} /> First-run setup included</span></div></div></section>
     </main>
     <footer className="site-footer site-container"><a className="site-brand" href="/"><ForgeMark size={26} /> FORGE</a><a href="#workflow">Back to workflow <ChevronRight size={14} /></a></footer>
   </div>;
