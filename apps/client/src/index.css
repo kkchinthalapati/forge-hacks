@@ -5,17 +5,19 @@
  * Colour carries semantic meaning: status, role identity, and approval urgency.
  */
 @theme {
-  --color-canvas: #09090b;
-  --color-surface: #111114;
-  --color-raised: #17171b;
-  --color-hover: #1e1e24;
-  --color-line: #232329;
-  --color-line-strong: #32323b;
+  --color-canvas: #10131b;
+  --color-surface: #171b26;
+  --color-raised: #202535;
+  --color-hover: #282e40;
+  --color-line: #303647;
+  --color-line-strong: #41495e;
 
   --color-fg: #f0f0f3;
   --color-fg-muted: #bcbcc4;
   --color-fg-subtle: #8d8d98;
   --color-fg-faint: #62626d;
+  --color-brand: #3456d9;
+  --color-brand-light: #a6b7ff;
 
   --color-ok: #3eb87a;
   --color-run: #539bf5;

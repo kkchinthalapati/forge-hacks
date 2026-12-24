@@ -13,7 +13,7 @@ type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success' | 
 type ButtonSize = 'sm' | 'md';
 
 const variantClass: Record<ButtonVariant, string> = {
-  primary: 'bg-fg text-canvas hover:bg-white border border-transparent font-medium',
+  primary: 'bg-brand text-white hover:bg-[#4165ed] border border-[#5272eb] font-medium',
   secondary: 'bg-raised text-fg border border-line-strong hover:bg-hover hover:border-[#40404a]',
   ghost: 'text-fg-muted border border-transparent hover:bg-hover hover:text-fg',
   danger: 'bg-bad/12 text-bad border border-bad/30 hover:bg-bad/20',

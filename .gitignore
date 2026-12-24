@@ -45,3 +45,6 @@ AGY_START_HERE.md
 coverage/
 test-results/
 playwright-report/
+.desktop-build/
+artifacts/
+apps/client/public/downloads/

@@ -64,6 +64,7 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { NeedsYouBanner } from './components/NeedsYouBanner.tsx';
 import { JoinView } from './components/JoinView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
+import { ForgeMark } from './components/ForgeMark.tsx';
 import { Onboarding } from './components/Onboarding.tsx';
 import { MissionModal, ProjectModal } from './components/Modals.tsx';
 import {
@@ -731,7 +732,7 @@ export const App: React.FC = () => {
     return (
       <JoinView
         onOpenDesktop={() => {
-          window.history.pushState(null, '', '/');
+          window.history.pushState(null, '', '/workspace');
           setAuth(getActiveAuth());
           setJoinMode(false);
         }}
@@ -966,9 +967,7 @@ export const App: React.FC = () => {
         >
           <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-5 w-5 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas" aria-hidden="true">
-                F
-              </span>
+              <ForgeMark size={24} />
               <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1051,7 +1050,7 @@ export const App: React.FC = () => {
                           title={`${m.title} — ${meta.label}`}
                           className={cx(
                             'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                            sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
+                          sel ? 'bg-brand/20 text-brand-light' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
                           )}
                         >
                           <Dot tone={meta.tone} live={meta.live} />
@@ -1086,7 +1085,7 @@ export const App: React.FC = () => {
                             sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
                           )}
                         >
-                          <span className={sel ? 'text-fg' : 'text-fg-faint'}>{item.icon}</span>
+                          <span className={sel ? 'text-brand-light' : 'text-fg-faint'}>{item.icon}</span>
                           <span className="flex-1 text-left">{item.label}</span>
                           {badge && <Count value={badge.value} tone={badge.tone} />}
                         </button>

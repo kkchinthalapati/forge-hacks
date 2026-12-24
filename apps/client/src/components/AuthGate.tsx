@@ -2,12 +2,11 @@ import React, { useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { api } from '../lib/api.ts';
 import { Button, Field } from './ui.tsx';
+import { ForgeMark } from './ForgeMark.tsx';
 
 export const Wordmark: React.FC = () => (
   <div className="flex items-center gap-2.5">
-    <span className="flex h-6 w-6 items-center justify-center rounded bg-fg mono text-[12px] font-bold text-canvas" aria-hidden="true">
-      F
-    </span>
+    <ForgeMark size={26} />
     <span className="text-[14px] font-semibold tracking-[0.02em]">FORGE</span>
   </div>
 );
