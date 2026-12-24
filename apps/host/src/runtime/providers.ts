@@ -35,8 +35,9 @@ const SIMULATOR_SCRIPT = fileURLToPath(new URL('../agents/simulator.mjs', import
 const PROBE_TIMEOUT_MS = 4500;
 
 /**
- * Curated, verified provider set. No permission-bypass or auto-approve flags
- * are ever injected into any real CLI provider.
+ * Curated, verified provider set. Real CLI providers run in scoped non-interactive
+ * or workspace-write modes without bypassing sandbox boundaries (never using
+ * `--dangerously-bypass-approvals-and-sandbox`).
  */
 export const PROVIDERS: ProviderDef[] = [
   {
@@ -58,7 +59,12 @@ export const PROVIDERS: ProviderDef[] = [
     installHint: 'npm install -g @anthropic-ai/claude-code',
     supportsBriefArg: true,
     briefArgs: (prompt) => [prompt],
-    allowedEnvKeys: ['ANTHROPIC_API_KEY'],
+    allowedEnvKeys: [
+      'ANTHROPIC_API_KEY',
+      'ANTHROPIC_BASE_URL',
+      'ANTHROPIC_AUTH_TOKEN',
+      'ANTHROPIC_MODEL',
+    ],
     authProbeArgs: ['auth', 'status'],
     supportsResume: true,
     resumeHint: 'claude --resume <session-id>',
@@ -70,8 +76,13 @@ export const PROVIDERS: ProviderDef[] = [
     kind: 'cli',
     installHint: 'npm install -g @openai/codex',
     supportsBriefArg: true,
-    briefArgs: (prompt) => [prompt],
-    allowedEnvKeys: ['OPENAI_API_KEY'],
+    briefArgs: (prompt) => ['exec', '--sandbox', 'workspace-write', prompt],
+    allowedEnvKeys: [
+      'OPENAI_API_KEY',
+      'OPENAI_BASE_URL',
+      'OPENAI_ORG_ID',
+      'OPENAI_PROJECT',
+    ],
     authProbeArgs: ['login', 'status'],
     supportsResume: true,
     resumeHint: 'codex exec resume <session-id>',
@@ -84,7 +95,11 @@ export const PROVIDERS: ProviderDef[] = [
     installHint: 'npm install -g @google/gemini-cli',
     supportsBriefArg: true,
     briefArgs: (prompt) => ['--prompt-interactive', prompt],
-    allowedEnvKeys: ['GEMINI_API_KEY'],
+    allowedEnvKeys: [
+      'GEMINI_API_KEY',
+      'GEMINI_BASE_URL',
+      'GOOGLE_API_KEY',
+    ],
     supportsResume: false,
   },
   {
@@ -93,7 +108,8 @@ export const PROVIDERS: ProviderDef[] = [
     command: 'agy',
     kind: 'cli',
     installHint: 'Install the Antigravity CLI and ensure `agy` is on PATH.',
-    supportsBriefArg: false,
+    supportsBriefArg: true,
+    briefArgs: (prompt) => ['-p', prompt, '--mode', 'accept-edits', '--settings', '{"permissions":{"allow":["command(*)"]}}'],
     allowedEnvKeys: [],
     supportsResume: false,
   },
@@ -103,8 +119,15 @@ export const PROVIDERS: ProviderDef[] = [
     command: 'copilot',
     kind: 'cli',
     installHint: 'npm install -g @github/copilot',
-    supportsBriefArg: false,
-    allowedEnvKeys: [],
+    supportsBriefArg: true,
+    briefArgs: (prompt) => ['-p', prompt, '--allow-all-tools', '--no-ask-user', '--no-color'],
+    allowedEnvKeys: [
+      'COPILOT_GITHUB_TOKEN',
+      'GH_TOKEN',
+      'GITHUB_TOKEN',
+      'COPILOT_PROVIDER_BASE_URL',
+      'COPILOT_PROVIDER_API_KEY',
+    ],
     supportsResume: false,
   },
 ];
@@ -133,11 +156,15 @@ export function simulatorScriptPath(): string {
 export interface ProbeResult {
   ok: boolean;
   output: string;
+  stdout?: string;
+  stderr?: string;
   timedOut?: boolean;
 }
 
 const NEEDS_AUTH_RE = /not logged in|unauthenticated|login required|sign in|missing api key|no credentials|invalid api key|unauthorized|expired/i;
 const AUTH_OK_RE = /\blogged in\b|\bauthenticated\b|\bsigned in\b/i;
+const ANSI_ESCAPE_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
+const VERSION_TOKEN_RE = /\bv?\d+\.\d+(?:\.\d+)?(?:[-+][A-Za-z0-9.-]+)?\b/;
 
 function sanitizeProbeSnippet(text: string): string {
   // Never leak emails, org IDs, or API tokens into readinessDetail/UI/logs.
@@ -148,6 +175,22 @@ function sanitizeProbeSnippet(text: string): string {
     .map((s) => s.trim())
     .find(Boolean)
     ?.slice(0, 140) ?? '';
+}
+
+/**
+ * Extracts a clean, concise version string from combined CLI stdout/stderr.
+ * Prefers lines containing a semver-like version token; falls back to the first
+ * non-empty line only when `allowFallback` is true (i.e. exit code 0).
+ */
+export function extractVersionString(stdout: string, stderr: string, allowFallback = true): string | null {
+  const lines = [stdout, stderr]
+    .flatMap((chunk) => chunk.replace(ANSI_ESCAPE_RE, '').split(/\r?\n/))
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return null;
+  const versionLine = lines.find((line) => VERSION_TOKEN_RE.test(line));
+  const picked = versionLine ?? (allowFallback ? lines[0] : null);
+  return picked ? picked.replace(/[.,;:]+$/, '').trim().slice(0, 64) : null;
 }
 
 /**
@@ -254,25 +297,32 @@ function runBoundedProbe(resolvedPath: string, probeArgs: readonly string[], tim
     const isWinCmd = process.platform === 'win32' && spec.shell;
     const file = isWinCmd ? 'cmd.exe' : spec.file;
     const quotedArgs = probeArgs.map((a) => (/[\s"]/g.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)).join(' ');
-    const args = isWinCmd ? ['/d', '/s', '/c', `"${resolvedPath}" ${quotedArgs}`.trim()] : spec.args;
-    execFile(
-      file,
-      args,
-      { timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: isWinCmd },
-      (err, stdout, stderr) => {
-        const raw = `${String(stdout ?? '')}\n${String(stderr ?? '')}`.trim();
-        const timedOut = Boolean((err as { killed?: boolean } | null)?.killed);
-        resolve({ ok: !err, output: raw.slice(0, 2048), timedOut });
-      },
-    );
+    // Wrap the command in outer quotes for `cmd.exe /s /c` so paths containing spaces execute reliably.
+    const cmdLine = quotedArgs ? `""${resolvedPath}" ${quotedArgs}"` : `""${resolvedPath}""`;
+    const args = isWinCmd ? ['/d', '/s', '/c', cmdLine] : spec.args;
+    try {
+      execFile(
+        file,
+        args,
+        { timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: isWinCmd },
+        (err, stdout, stderr) => {
+          const out = typeof stdout === 'string' ? stdout : String(stdout ?? '');
+          const errOut = typeof stderr === 'string' ? stderr : String(stderr ?? '');
+          const raw = `${out}\n${errOut}`.trim();
+          const timedOut = Boolean((err as { killed?: boolean } | null)?.killed);
+          resolve({ ok: !err, output: raw.slice(0, 2048), stdout: out, stderr: errOut, timedOut });
+        },
+      );
+    } catch {
+      resolve({ ok: false, output: '', stdout: '', stderr: '', timedOut: false });
+    }
   });
 }
 
-async function probeVersion(resolvedPath: string): Promise<string | null> {
-  const res = await runBoundedProbe(resolvedPath, ['--version']);
-  if (!res.ok) return null;
-  const first = res.output.split(/\r?\n/).map((s) => s.trim()).find(Boolean) ?? null;
-  return first ? first.slice(0, 64) : null;
+export async function probeVersion(resolvedPath: string, timeoutMs = 8000): Promise<string | null> {
+  const res = await runBoundedProbe(resolvedPath, ['--version'], timeoutMs);
+  if (res.timedOut) return null;
+  return extractVersionString(res.stdout ?? res.output, res.stderr ?? '', res.ok);
 }
 
 /**

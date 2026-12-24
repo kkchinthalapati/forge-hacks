@@ -468,7 +468,13 @@ export class SessionManager extends EventEmitter<{
     this.history.set(sessionId, session);
     this.emit('state', { ...session });
 
-    const redactLiterals = [input.agentToken];
+    // Redact the scoped agent token plus any provider-scoped secret env values (e.g. BYOK *_TOKEN / *_API_KEY)
+    const redactLiterals: string[] = [input.agentToken];
+    for (const [k, v] of Object.entries(env)) {
+      if (v && v.length >= 8 && /(?:_TOKEN|_API_KEY|_SECRET|PASSWORD)$/i.test(k)) {
+        redactLiterals.push(v);
+      }
+    }
     const append = (chunk: Buffer | string) => {
       const text = redactText(String(chunk), redactLiterals);
       session.lastOutputAt = Date.now();

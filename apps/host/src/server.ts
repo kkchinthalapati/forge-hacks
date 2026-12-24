@@ -46,7 +46,7 @@ import {
   HookEngine,
   normalizeHookPayload,
 } from './hooks/index.ts';
-import { ForgeError, OrchestrationService } from './orchestration/orchestrationService.ts';
+import { ForgeError, OrchestrationService, type RecordHandoffInput } from './orchestration/orchestrationService.ts';
 import { PreviewError } from './preview/previewManager.ts';
 import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
@@ -861,7 +861,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   app.post('/api/handoffs', async (req, reply) => {
-    const body = req.body as CreateHandoffRequest;
+    const body = req.body as RecordHandoffInput;
     if (!body?.toName || !body?.summary) {
       throw new ForgeError(400, 'toName and summary are required');
     }
@@ -901,6 +901,18 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
       participants: roomManager.listParticipants(),
       room: roomManager.getRoomState(),
     };
+  });
+
+  app.get('/api/providers', { preHandler: requireRead }, async (req) => {
+    const q = (req.query as { refresh?: string } | undefined) ?? {};
+    const refresh = q.refresh === '1' || q.refresh === 'true';
+    const providers = await orchestration.getProviders(refresh);
+    return { providers };
+  });
+
+  app.post('/api/providers/refresh', { preHandler: requireEditor }, async () => {
+    const providers = await orchestration.refreshProviders();
+    return { providers };
   });
 
   app.post('/api/projects', { preHandler: requireHost }, async (req) => {
@@ -1043,7 +1055,11 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   app.post('/api/tasks/:id/retry', { preHandler: requireEditor }, async (req) => {
     const identity = getIdentity(req);
     const { id } = req.params as { id: string };
-    return orchestration.retryTask(id, identity.displayName);
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as { providerId?: unknown };
+    if (body.providerId !== undefined && typeof body.providerId !== 'string') {
+      throw new ForgeError(400, 'providerId must be a string');
+    }
+    return orchestration.retryTask(id, body.providerId, identity.displayName);
   });
 
   app.get('/api/tasks/:id/review', { preHandler: requireRead }, async (req) => {
@@ -1200,7 +1216,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   app.post('/api/agent/handoff', async (req, reply) => {
     const id = requireAgent(req, reply);
     if (!id) return;
-    const body = (req.body as Partial<CreateHandoffRequest> | undefined) ?? {};
+    const body = (req.body as Partial<RecordHandoffInput> | undefined) ?? {};
     if (!body.toName || !body.summary) {
       return reply.code(400).send({ error: 'toName and summary are required' });
     }
@@ -1216,6 +1232,9 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
         branchName: body.branchName ?? session?.branchName ?? null,
         worktreePath: body.worktreePath ?? session?.cwd ?? null,
         decisions: body.decisions ?? [],
+        switchHarness: body.switchHarness,
+        toProvider: body.toProvider,
+        toAgent: body.toAgent,
       },
       { name: session?.name ?? 'agent', kind: 'agent', sessionId: id.sessionId },
     );
