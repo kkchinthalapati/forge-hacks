@@ -142,6 +142,7 @@ export class OrchestrationService extends EventEmitter<{
   private readonly enableSimulator: boolean;
   private providersCache: ProviderInfo[] = [];
   private scheduling = false;
+  private pendingTickProjects = new Set<string>();
   private verifyingTasks = new Set<string>();
   private recoveryContextsByTask = new Map<string, string>();
   private previewFeedbackByTask = new Map<string, Array<{
@@ -772,7 +773,11 @@ export class OrchestrationService extends EventEmitter<{
 
   // ---- Scheduler & Execution ----
   async tick(projectId: string): Promise<void> {
-    if (this.closed || this.scheduling) return;
+    if (this.closed) return;
+    if (this.scheduling) {
+      this.pendingTickProjects.add(projectId);
+      return;
+    }
     this.scheduling = true;
     try {
       const project = this.db.getProject(projectId);
@@ -832,6 +837,13 @@ export class OrchestrationService extends EventEmitter<{
       }
     } finally {
       this.scheduling = false;
+      if (!this.closed && this.pendingTickProjects.size > 0) {
+        const nextProjectId = this.pendingTickProjects.values().next().value;
+        if (nextProjectId) {
+          this.pendingTickProjects.delete(nextProjectId);
+          void this.tick(nextProjectId);
+        }
+      }
     }
   }
 

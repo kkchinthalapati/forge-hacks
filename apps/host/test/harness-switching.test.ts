@@ -14,6 +14,7 @@ import {
   simulatorScriptPath,
 } from '../src/runtime/providers.ts';
 import { buildAgentEnv, redactText } from '../src/runtime/redact.ts';
+import { resolveExecutable } from '../src/runtime/resolveExecutable.ts';
 import { SessionManager, type StartSessionInput } from '../src/runtime/sessionManager.ts';
 import { ensureForgeShims } from '../src/runtime/shims.ts';
 import { createServer } from '../src/server.ts';
@@ -70,7 +71,42 @@ function createProviderStubBin(commandName: string, scriptBody: string): { binDi
   };
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 8000, intervalMs = 40): Promise<void> {
+const LONG_RUNNING_PROVIDER_STUB = [
+  'const args = process.argv.slice(2);',
+  "if (args.includes('--version')) { console.log('stub 1.0.0'); process.exit(0); }",
+  "if (args[0] === 'auth' || args[0] === 'login') { console.log('logged in'); process.exit(0); }",
+  'setInterval(() => {}, 1000);',
+  '',
+].join('\n');
+
+/**
+ * Isolates PATH to essential runtime tools (node, git, cmd.exe/taskkill) plus optional
+ * extra bin dirs so `createMission()` / `refreshProviders()` never stall probing global CLIs.
+ */
+function isolatePathForGitAndStubs(extraDirs: string[] = []): () => void {
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
+  const prevPath = process.env[pathKey];
+  const gitExe = resolveExecutable('git');
+  const dirs = [
+    ...extraDirs,
+    path.dirname(process.execPath),
+    ...(gitExe ? [path.dirname(gitExe)] : []),
+    ...(process.platform === 'win32'
+      ? [path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')]
+      : ['/usr/bin', '/bin']),
+  ];
+  const unique = [...new Set(dirs.filter(Boolean))];
+  process.env[pathKey] = unique.join(path.delimiter);
+  return () => {
+    if (prevPath === undefined) {
+      delete process.env[pathKey];
+    } else {
+      process.env[pathKey] = prevPath;
+    }
+  };
+}
+
+async function waitFor(predicate: () => boolean, timeoutMs = 15_000, intervalMs = 50): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
@@ -337,6 +373,7 @@ describe('PR 2 live provider refresh endpoints', () => {
 
 describe('PR 2 harness switching on retry and handoff', () => {
   it('switches provider on POST /api/tasks/:id/retry, logs switch note, rejects invalid providerId with 400, and supports empty body', async () => {
+    const restoreIsolatedPath = isolatePathForGitAndStubs();
     const h = await setupHost(true);
     try {
       const project = await h.orch.addProject({ rootPath: h.repoDir!, name: 'retry-switch' });
@@ -392,13 +429,15 @@ describe('PR 2 harness switching on retry and handoff', () => {
       expect((emptyRes.json() as { providerId: string; status: string }).status).toBe('queued');
     } finally {
       await h.cleanup();
+      restoreIsolatedPath();
     }
-  });
+  }, 45_000);
 
   it('keeps POST /api/handoffs record-only by default and performs live harness switch when switchHarness=true', async () => {
+    const restoreIsolatedPath = isolatePathForGitAndStubs();
     const h = await setupHost(true);
-    const claudeStub = createProviderStubBin('claude', 'setInterval(() => {}, 1000);\n');
-    const copilotStub = createProviderStubBin('copilot', 'setInterval(() => {}, 1000);\n');
+    const claudeStub = createProviderStubBin('claude', LONG_RUNNING_PROVIDER_STUB);
+    const copilotStub = createProviderStubBin('copilot', LONG_RUNNING_PROVIDER_STUB);
 
     try {
       const project = await h.orch.addProject({ rootPath: h.repoDir!, name: 'handoff-switch' });
@@ -551,6 +590,7 @@ describe('PR 2 harness switching on retry and handoff', () => {
       await h.cleanup();
       copilotStub.restorePath();
       claudeStub.restorePath();
+      restoreIsolatedPath();
     }
-  }, 20_000);
+  }, 45_000);
 });
