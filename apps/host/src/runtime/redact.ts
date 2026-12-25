@@ -29,7 +29,7 @@ export const EXTRA_SECRET_PATTERNS: readonly SecretPatternRule[] = [
   { name: 'Database URL with password', re: /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^\s:/@]+:[^\s/@]+@/ },
   {
     name: 'Generic secret assignment',
-    re: /\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|secret[_-]?key|password|passwd)\s*[:=]\s*(['"]?)(?!\[redacted\])(?=[A-Za-z0-9._~+/=-]*\d)(?=[A-Za-z0-9._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{16,}\1/i,
+    re: /\b(?:[A-Z0-9_]*_(?:API_KEY|AUTH_TOKEN|ACCESS_TOKEN|TOKEN|SECRET|SECRET_KEY)|api[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|secret[_-]?key|password|passwd)\s*[:=]\s*(['"]?)(?!\[redacted\])(?=[A-Za-z0-9._~+/=-]*\d)(?=[A-Za-z0-9._~+/=-]*[A-Za-z])[A-Za-z0-9._~+/=-]{16,}\1/i,
   },
 ];
 

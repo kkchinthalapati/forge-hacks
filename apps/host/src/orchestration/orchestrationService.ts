@@ -47,7 +47,7 @@ import { buildAgentBrief, buildOneLinePrompt, sessionBriefFileName } from '../ag
 import { ForgeDb, generateToken } from '../db/database.ts';
 import { listScopedFiles, readScopedFile } from '../fs/pathGuard.ts';
 import { GitService, pathMatchesScope } from '../git/gitService.ts';
-import { discoverProviders } from '../runtime/providers.ts';
+import { discoverProviders, findProvider } from '../runtime/providers.ts';
 import { SessionManager } from '../runtime/sessionManager.ts';
 import { computeConfigDigest, VerificationEngine } from '../verification/verificationEngine.ts';
 import { detectConflicts, reconcileConflicts } from './conflictDetector.ts';
@@ -98,6 +98,12 @@ export class ForgeError extends Error {
   }
 }
 
+export interface RecordHandoffInput extends CreateHandoffRequest {
+  switchHarness?: boolean;
+  toProvider?: string | null;
+  toAgent?: string | null;
+}
+
 function detectVerifyConfig(rootPath: string): VerifyConfig {
   const profile = inspectRepository(rootPath);
   return {
@@ -136,6 +142,8 @@ export class OrchestrationService extends EventEmitter<{
   private readonly enableSimulator: boolean;
   private providersCache: ProviderInfo[] = [];
   private scheduling = false;
+  private pendingTickProjects = new Set<string>();
+  private activeTickPromise: Promise<void> | null = null;
   private verifyingTasks = new Set<string>();
   private recoveryContextsByTask = new Map<string, string>();
   private previewFeedbackByTask = new Map<string, Array<{
@@ -192,14 +200,28 @@ export class OrchestrationService extends EventEmitter<{
 
   close(): void {
     this.closed = true;
+    this.pendingTickProjects.clear();
     this.previews.stopAll();
     this.sessions.stopAll();
   }
 
   async closeAndWait(timeoutMs = 3000): Promise<void> {
+    const deadline = Date.now() + Math.max(100, timeoutMs);
     this.closed = true;
+    this.pendingTickProjects.clear();
     this.previews.stopAll();
     await this.sessions.stopAllAndWait(timeoutMs);
+    const activeTick = this.activeTickPromise;
+    if (activeTick) {
+      const remainingMs = Math.max(100, deadline - Date.now());
+      await Promise.race([
+        activeTick.catch(() => {}),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, remainingMs);
+          timer.unref?.();
+        }),
+      ]);
+    }
   }
 
   private notify(projectId: string | null, reason: string): void {
@@ -219,14 +241,24 @@ export class OrchestrationService extends EventEmitter<{
     }
   }
 
-  async refreshProviders(): Promise<ProviderInfo[]> {
+  async refreshProviders(broadcast = true): Promise<ProviderInfo[]> {
     this.providersCache = await discoverProviders(this.enableSimulator);
+    if (broadcast) {
+      this.notify(null, 'providers-refreshed');
+    }
+    return this.providersCache;
+  }
+
+  async getProviders(refresh = false): Promise<ProviderInfo[]> {
+    if (refresh || !this.providersCache.length) {
+      return this.refreshProviders(refresh);
+    }
     return this.providersCache;
   }
 
   async snapshot(activeProjectId?: string | null): Promise<WorkspaceSnapshot> {
     if (!this.providersCache.length) {
-      await this.refreshProviders();
+      await this.refreshProviders(false);
     }
     const projects = this.db.listProjects();
     const resolvedProjectId = activeProjectId && projects.some((p) => p.id === activeProjectId)
@@ -665,6 +697,7 @@ export class OrchestrationService extends EventEmitter<{
 
   // ---- Conflict Detection & Resolution ----
   async scanConflicts(projectId: string, missionId: string | null = null): Promise<void> {
+    if (this.closed) return;
     const project = this.db.getProject(projectId);
     if (!project) return;
     const tasks = this.db.listTasks(projectId);
@@ -677,6 +710,7 @@ export class OrchestrationService extends EventEmitter<{
       }
     }
     const mainDirty = project.isGitRepo ? await this.git.workspaceDirtyFiles(project.rootPath).catch(() => []) : [];
+    if (this.closed) return;
     const existing = this.db.listConflicts(projectId);
     const existingOpenIds = new Set(existing.filter((c) => c.status === 'open').map((c) => c.id));
     const detected = detectConflicts(tasks, liveChanges, mainDirty);
@@ -756,67 +790,90 @@ export class OrchestrationService extends EventEmitter<{
 
   // ---- Scheduler & Execution ----
   async tick(projectId: string): Promise<void> {
-    if (this.closed || this.scheduling) return;
+    if (this.closed) return;
+    if (this.scheduling) {
+      this.pendingTickProjects.add(projectId);
+      return;
+    }
     this.scheduling = true;
-    try {
-      const project = this.db.getProject(projectId);
-      if (!project) return;
-      const missions = this.db.listMissions(projectId).filter((m) => m.status === 'active');
-      const allTasks = this.db.listTasks(projectId);
-      const taskById = new Map(allTasks.map((t) => [t.id, t]));
+    const run = (async () => {
+      try {
+        const project = this.db.getProject(projectId);
+        if (!project) return;
+        const missions = this.db.listMissions(projectId).filter((m) => m.status === 'active');
+        const allTasks = this.db.listTasks(projectId);
+        const taskById = new Map(allTasks.map((t) => [t.id, t]));
 
-      for (const mission of missions) {
-        const missionTasks = allTasks.filter((t) => t.missionId === mission.id);
-        const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
-        let availableSlots = Math.max(0, mission.maxConcurrent - activeCount);
+        for (const mission of missions) {
+          if (this.closed) return;
+          const missionTasks = allTasks.filter((t) => t.missionId === mission.id);
+          const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
+          let availableSlots = Math.max(0, mission.maxConcurrent - activeCount);
 
-        // Dependency integrity: a parent MUST be merged ('done' with mergedCommit) before a child starts
-        // so the child's worktree receives the parent's changes from defaultBranch.
-        const ready = missionTasks
-          .filter((t) => t.status === 'queued' || t.status === 'repair')
-          .filter((t) => checkDependencies(t, taskById).satisfied)
-          .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt - b.createdAt);
+          // Dependency integrity: a parent MUST be merged ('done' with mergedCommit) before a child starts
+          // so the child's worktree receives the parent's changes from defaultBranch.
+          const ready = missionTasks
+            .filter((t) => t.status === 'queued' || t.status === 'repair')
+            .filter((t) => checkDependencies(t, taskById).satisfied)
+            .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt - b.createdAt);
 
-        for (const task of ready) {
-          if (availableSlots <= 0) break;
-          // Refuse to auto-start a task with an open high-severity ownership conflict against a running task
-          const openConflicts = this.db.listConflicts(projectId).filter(
-            (c) => c.status === 'open' && c.kind === 'file-ownership' && c.taskIds.includes(task.id),
-          );
-          const runningOverlap = openConflicts.some((c) =>
-            c.taskIds.some((id) => id !== task.id && taskById.get(id)?.status === 'running'),
-          );
-          if (runningOverlap) continue;
+          for (const task of ready) {
+            if (this.closed) return;
+            if (availableSlots <= 0) break;
+            // Refuse to auto-start a task with an open high-severity ownership conflict against a running task
+            const openConflicts = this.db.listConflicts(projectId).filter(
+              (c) => c.status === 'open' && c.kind === 'file-ownership' && c.taskIds.includes(task.id),
+            );
+            const runningOverlap = openConflicts.some((c) =>
+              c.taskIds.some((id) => id !== task.id && taskById.get(id)?.status === 'running'),
+            );
+            if (runningOverlap) continue;
 
-          // Record latest merged prerequisite commit if this task depends on parent tasks
-          const depCheck = checkDependencies(task, taskById);
-          if (depCheck.prerequisiteCommit) {
-            task.prerequisiteCommit = depCheck.prerequisiteCommit;
+            // Record latest merged prerequisite commit if this task depends on parent tasks
+            const depCheck = checkDependencies(task, taskById);
+            if (depCheck.prerequisiteCommit) {
+              task.prerequisiteCommit = depCheck.prerequisiteCommit;
+            }
+
+            availableSlots -= 1;
+            try {
+              await this.startTaskExecution(project, mission, task);
+              if (this.closed) return;
+            } catch (err) {
+              if (this.closed) return;
+              task.status = 'blocked';
+              task.error = err instanceof Error ? err.message : 'Failed to start task execution.';
+              task.updatedAt = Date.now();
+              this.db.upsertTask(task);
+              this.notify(project.id, 'task-blocked');
+            }
           }
 
-          availableSlots -= 1;
-          try {
-            await this.startTaskExecution(project, mission, task);
-          } catch (err) {
-            task.status = 'blocked';
-            task.error = err instanceof Error ? err.message : 'Failed to start task execution.';
-            task.updatedAt = Date.now();
-            this.db.upsertTask(task);
-            this.notify(project.id, 'task-blocked');
+          if (this.closed) return;
+          // Check mission completion
+          const refreshed = this.db.listTasks(projectId).filter((t) => t.missionId === mission.id);
+          if (refreshed.length > 0 && refreshed.every((t) => t.status === 'done' || t.status === 'cancelled')) {
+            mission.status = 'completed';
+            mission.updatedAt = Date.now();
+            this.db.upsertMission(mission);
           }
         }
-
-        // Check mission completion
-        const refreshed = this.db.listTasks(projectId).filter((t) => t.missionId === mission.id);
-        if (refreshed.length > 0 && refreshed.every((t) => t.status === 'done' || t.status === 'cancelled')) {
-          mission.status = 'completed';
-          mission.updatedAt = Date.now();
-          this.db.upsertMission(mission);
+      } finally {
+        this.scheduling = false;
+        if (this.activeTickPromise) {
+          this.activeTickPromise = null;
+        }
+        if (!this.closed && this.pendingTickProjects.size > 0) {
+          const nextProjectId = this.pendingTickProjects.values().next().value;
+          if (nextProjectId) {
+            this.pendingTickProjects.delete(nextProjectId);
+            void this.tick(nextProjectId).catch(() => {});
+          }
         }
       }
-    } finally {
-      this.scheduling = false;
-    }
+    })();
+    this.activeTickPromise = run;
+    await run;
   }
 
   async startTaskExecution(project: Project, mission: Mission | null, task: Task): Promise<AgentSession> {
@@ -827,6 +884,9 @@ export class OrchestrationService extends EventEmitter<{
     const wtName = task.worktreeName ?? `${slugify(task.title)}-${task.id.slice(0, 6)}`;
     const branchName = task.branchName ?? `forge/${wtName}`;
     const wt = await this.git.createWorktree(project.rootPath, wtName, branchName, project.defaultBranch);
+    if (this.closed) {
+      throw new Error('Orchestration service is closed');
+    }
 
     task.worktreeName = wt.worktreeName;
     task.worktreePath = wt.worktreePath;
@@ -932,14 +992,45 @@ export class OrchestrationService extends EventEmitter<{
     return task;
   }
 
-  async retryTask(taskId: string, actor = 'human'): Promise<Task> {
+  async retryTask(taskId: string, providerId?: string, actor = 'human'): Promise<Task> {
     const task = this.db.getTask(taskId);
     if (!task) throw new ForgeError(404, 'Task not found');
+
+    let switchedDetail = '';
+    if (providerId !== undefined) {
+      const trimmed = providerId.trim();
+      const target = trimmed ? findProvider(trimmed) : undefined;
+      if (!target) {
+        throw new ForgeError(400, `Unknown provider: ${providerId}`);
+      }
+      if (target.id === 'simulator' && !this.enableSimulator) {
+        throw new ForgeError(400, 'Simulator provider is disabled');
+      }
+      if (target.id !== task.providerId) {
+        const prevProvider = task.providerId;
+        task.providerId = target.id;
+        switchedDetail = `${prevProvider} -> ${target.id}`;
+        this.db.addMessage({
+          id: randomUUID(),
+          projectId: task.projectId,
+          missionId: task.missionId,
+          taskId: task.id,
+          fromKind: 'forge',
+          fromId: 'orchestrator',
+          fromName: 'FORGE',
+          toTarget: 'all',
+          kind: 'message',
+          body: `Switched harness for "${task.title}": ${prevProvider} -> ${target.id} (by ${actor})`,
+          createdAt: Date.now(),
+        });
+      }
+    }
+
     task.status = task.latestVerificationId ? 'repair' : 'queued';
     task.error = null;
     task.updatedAt = Date.now();
     this.db.upsertTask(task);
-    this.db.audit(task.projectId, actor, 'task.retry', task.title);
+    this.db.audit(task.projectId, actor, 'task.retry', task.title, switchedDetail);
     this.notify(task.projectId, 'task-retried');
     void this.tick(task.projectId);
     return task;
@@ -1536,11 +1627,33 @@ export class OrchestrationService extends EventEmitter<{
     return { task, ownedPaths: task.ownedPaths, siblingTasks };
   }
 
-  recordHandoff(
-    input: CreateHandoffRequest,
+  async recordHandoff(
+    input: RecordHandoffInput,
     from: { name: string; kind: ParticipantKind; sessionId?: string | null },
-  ): HandoffRecord {
+  ): Promise<HandoffRecord> {
     const task = input.taskId ? this.db.getTask(input.taskId) : null;
+    const shouldSwitch = input.switchHarness === true;
+
+    let targetProviderId: string | null = null;
+    if (shouldSwitch) {
+      if (!input.taskId) {
+        throw new ForgeError(400, 'taskId is required when switchHarness is true');
+      }
+      if (!task) {
+        throw new ForgeError(404, 'Task not found');
+      }
+      const explicitCandidate = (input.toProvider ?? input.toAgent ?? '').trim();
+      const rawCandidate = (explicitCandidate || input.toName.trim()).toLowerCase();
+      const targetProvider = rawCandidate ? findProvider(rawCandidate) : undefined;
+      if (!targetProvider) {
+        throw new ForgeError(400, `Unknown target provider for harness switch: ${explicitCandidate || input.toName}`);
+      }
+      if (targetProvider.id === 'simulator' && !this.enableSimulator) {
+        throw new ForgeError(400, 'Simulator provider is disabled');
+      }
+      targetProviderId = targetProvider.id;
+    }
+
     const now = Date.now();
     const handoff: HandoffRecord = {
       id: randomUUID(),
@@ -1559,6 +1672,7 @@ export class OrchestrationService extends EventEmitter<{
     };
     this.db.addHandoff(handoff);
 
+    const decisionsSuffix = handoff.decisions.length ? ` Decisions: ${handoff.decisions.join('; ')}` : '';
     // Emit handoff message in room feed
     this.db.addMessage({
       id: randomUUID(),
@@ -1570,7 +1684,7 @@ export class OrchestrationService extends EventEmitter<{
       fromName: from.name,
       toTarget: 'all',
       kind: 'handoff',
-      body: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}${handoff.branchName ? ` (branch: ${handoff.branchName})` : ''}`.slice(0, 4000),
+      body: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}${decisionsSuffix}${handoff.branchName ? ` (branch: ${handoff.branchName})` : ''}`.slice(0, 4000),
       createdAt: now,
     });
 
@@ -1588,7 +1702,14 @@ export class OrchestrationService extends EventEmitter<{
       summary: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}`.slice(0, 500),
       decision: 'allow',
       approvalId: null,
-      payloadJson: JSON.stringify({ handoffId: handoff.id, toName: handoff.toName, toKind: handoff.toKind, branchName: handoff.branchName }),
+      payloadJson: JSON.stringify({
+        handoffId: handoff.id,
+        toName: handoff.toName,
+        toKind: handoff.toKind,
+        branchName: handoff.branchName,
+        switchHarness: shouldSwitch,
+        targetProviderId,
+      }),
       durationMs: 0,
       createdAt: now,
     });
@@ -1598,6 +1719,26 @@ export class OrchestrationService extends EventEmitter<{
       this.emit('handoffCreated', handoff);
     }
     this.notify(handoff.projectId, 'handoff-created');
+
+    if (shouldSwitch && task && targetProviderId) {
+      const prevProvider = task.providerId;
+      const activeSessionId = task.sessionId ?? from.sessionId ?? null;
+      // Transition to queued before stopping the previous session so handleSessionExit does not mark the task failed.
+      task.providerId = targetProviderId;
+      task.status = 'queued';
+      task.error = null;
+      task.updatedAt = Date.now();
+      this.db.upsertTask(task);
+
+      if (activeSessionId && this.sessions.isRunning(activeSessionId)) {
+        await this.sessions.stopAndWait(activeSessionId, 3000);
+      }
+
+      this.db.audit(task.projectId, from.name, 'task.switch-harness', task.title, `${prevProvider} -> ${targetProviderId}`);
+      this.notify(task.projectId, 'harness-switched');
+      void this.tick(task.projectId);
+    }
+
     return handoff;
   }
 
