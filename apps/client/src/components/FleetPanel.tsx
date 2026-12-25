@@ -121,7 +121,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
                       <ParticipantAvatar
                         name={s.name}
                         kind="agent"
-                        color={s.state === 'waiting-approval' ? '#eb8544' : '#539bf5'}
+                        color={s.state === 'waiting-approval' ? 'var(--color-needs)' : 'var(--color-run)'}
                         status={pStatus}
                         size="sm"
                       />

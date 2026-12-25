@@ -480,7 +480,7 @@ export const HooksReplay: React.FC<HooksReplayProps> = ({
         {/* Linked handoffs near this moment */}
         {linkedHandoffs.length > 0 && (
           <div className="space-y-1.5 border-t border-line pt-2.5">
-            <div className="text-[10.5px] font-medium uppercase tracking-[0.06em] text-fg-faint">Linked handoffs</div>
+            <div className="text-[10.5px] font-medium text-fg-faint">Linked handoffs</div>
             {linkedHandoffs.map((h) => (
               <div key={h.id} className="flex items-start gap-2 rounded-md border border-run/25 bg-run/[0.04] px-2.5 py-2 text-[12px]">
                 <ArrowRightLeft className="mt-0.5 h-3.5 w-3.5 shrink-0 text-run" />

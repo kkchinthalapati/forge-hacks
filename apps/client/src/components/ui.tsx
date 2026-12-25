@@ -13,12 +13,12 @@ type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success' | 
 type ButtonSize = 'sm' | 'md';
 
 const variantClass: Record<ButtonVariant, string> = {
-  primary: 'bg-brand text-white hover:bg-[#4165ed] border border-[#5272eb] font-medium',
-  secondary: 'bg-raised text-fg border border-line-strong hover:bg-hover hover:border-[#40404a]',
+  primary: 'bg-brand text-on-brand hover:bg-brand-hover border border-transparent font-semibold',
+  secondary: 'bg-raised text-fg border border-line-strong hover:bg-hover hover:border-line-hover',
   ghost: 'text-fg-muted border border-transparent hover:bg-hover hover:text-fg',
   danger: 'bg-bad/12 text-bad border border-bad/30 hover:bg-bad/20',
-  success: 'bg-ok text-[#05140c] border border-transparent hover:bg-[#49c988] font-medium',
-  needs: 'bg-needs text-[#170c04] border border-transparent hover:bg-[#f29558] font-medium',
+  success: 'bg-ok text-on-ok border border-transparent hover:bg-ok/85 font-semibold',
+  needs: 'bg-needs text-on-needs border border-transparent hover:bg-needs/85 font-semibold',
 };
 
 const sizeClass: Record<ButtonSize, string> = {
@@ -197,7 +197,7 @@ export const ParticipantAvatar: React.FC<{
   size?: 'sm' | 'md';
   title?: string;
   className?: string;
-}> = ({ name, kind, color = '#539bf5', status, size = 'md', title, className }) => {
+}> = ({ name, kind, color = 'var(--color-run)', status, size = 'md', title, className }) => {
   const dim = size === 'sm' ? 'h-6 w-6 text-[10px]' : 'h-7 w-7 text-[10.5px]';
   const dotTone = status ? participantStatusTone(status) : null;
   const isLive = status === 'working' || status === 'waiting';
@@ -213,7 +213,7 @@ export const ParticipantAvatar: React.FC<{
           : 'rounded-md border border-line-strong bg-raised text-fg-muted',
         className,
       )}
-      style={kind === 'human' ? { backgroundColor: color } : { borderColor: `${color}66` }}
+      style={kind === 'human' ? { backgroundColor: color } : { borderColor: `color-mix(in oklab, ${color} 45%, transparent)` }}
     >
       {kind === 'human' ? (
         initials(name)
@@ -290,7 +290,7 @@ export const PageHeader: React.FC<{ title: string; description?: React.ReactNode
 }) => (
   <div className="flex flex-wrap items-end justify-between gap-3">
     <div className="min-w-0">
-      <h2 className="text-[15px] font-semibold tracking-tight text-fg">{title}</h2>
+      <h2 className="headline text-[19px] leading-tight text-fg">{title}</h2>
       {description && <p className="mt-0.5 max-w-2xl text-[12.5px] leading-relaxed text-fg-subtle">{description}</p>}
     </div>
     {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
@@ -306,7 +306,7 @@ export const EmptyState: React.FC<{
 }> = ({ icon, title, body, action, className }) => (
   <div className={cx('flex flex-col items-center justify-center rounded-lg border border-dashed border-line-strong px-6 py-12 text-center', className)}>
     {icon && <div className="mb-3 text-fg-faint">{icon}</div>}
-    <p className="text-[13px] font-medium text-fg">{title}</p>
+    <p className="headline text-[16px] text-fg">{title}</p>
     {body && <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-fg-subtle">{body}</p>}
     {action && <div className="mt-4">{action}</div>}
   </div>
@@ -460,14 +460,17 @@ export const Modal: React.FC<{
         aria-modal="true"
         aria-labelledby={titleId}
         className={cx(
-          'w-full rounded-xl border border-line-strong bg-surface shadow-[0_24px_64px_-12px_rgba(0,0,0,0.65)]',
+          'relative w-full rounded-xl border border-line-strong bg-surface shadow-dialog',
           width === 'xl' ? 'max-w-3xl' : width === 'lg' ? 'max-w-2xl' : 'max-w-md',
         )}
       >
-        <Body onSubmit={onSubmit} className="flex flex-col">
-          <div className="flex items-start justify-between gap-4 px-5 pt-4">
+        <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]" aria-hidden="true">
+          <div className="temper h-1" />
+        </div>
+        <Body onSubmit={onSubmit} className="relative flex flex-col">
+          <div className="flex items-start justify-between gap-4 px-5 pt-5">
             <div>
-              <h2 id={titleId} className="text-[14px] font-semibold text-fg">
+              <h2 id={titleId} className="headline text-[17px] leading-tight text-fg">
                 {title}
               </h2>
               {description && <p className="mt-1 text-[12.5px] leading-relaxed text-fg-subtle">{description}</p>}

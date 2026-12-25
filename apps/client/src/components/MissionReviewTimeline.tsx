@@ -825,7 +825,7 @@ const TimelineTaskCard: React.FC<{
                       <label key={c.id} className="flex cursor-pointer items-center gap-2 text-[12px] text-fg-muted">
                         <input
                           type="checkbox"
-                          className="accent-[#eb8544]"
+                          className="accent-needs"
                           checked={waivedIds.includes(c.id)}
                           onChange={() => toggleWaiver(c.id)}
                         />

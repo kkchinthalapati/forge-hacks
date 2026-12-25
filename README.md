@@ -66,10 +66,14 @@ For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 ```bash
 npm run dev            # Run Fastify host + Vite client concurrently
 npm run typecheck      # Strict TypeScript check across all workspaces
-npm test               # Host unit, Git worktree, verification & auth tests
+npm test               # Host unit, Git worktree, verification & auth tests, plus client theme tests
 npm run build          # Production build of Mission Control client
 npm run security:scan  # Zero-dependency secret & forbidden-file check
 ```
+
+## Themes
+
+Seven built-in themes, plus import for your own or any VS Code colour theme. Open **Appearance** from the sidebar. See [docs/BRAND.md](docs/BRAND.md) for the theme format and brand rules.
 
 ## Architecture
 

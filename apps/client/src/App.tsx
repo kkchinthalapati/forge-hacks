@@ -26,6 +26,7 @@ import {
   LogOut,
   Menu,
   Network,
+  Palette,
   Plus,
   Search,
   Share2,
@@ -64,7 +65,8 @@ import { CommandPalette } from './components/CommandPalette.tsx';
 import { NeedsYouBanner } from './components/NeedsYouBanner.tsx';
 import { JoinView } from './components/JoinView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
-import { ForgeMark } from './components/ForgeMark.tsx';
+import { AppearanceModal } from './components/AppearanceModal.tsx';
+import { Wordmark } from './components/ForgeMark.tsx';
 import { Onboarding } from './components/Onboarding.tsx';
 import { MissionModal, ProjectModal } from './components/Modals.tsx';
 import {
@@ -144,6 +146,7 @@ export const App: React.FC = () => {
   const [showMissionModal, setShowMissionModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [showAppearance, setShowAppearance] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [handoffState, setHandoffState] = useState<HandoffState>(null);
   const [editor, setEditor] = useState<EditorState>(null);
@@ -708,7 +711,7 @@ export const App: React.FC = () => {
       const emptyInspectorField = t instanceof HTMLInputElement && !t.value && t.closest('[data-inspector]');
       if (e.defaultPrevented) return;
       if (t && !(e.key === 'Escape' && emptyInspectorField) && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-      if (showPalette || showProjectModal || showMissionModal || showShareModal || handoffState || editor) return;
+      if (showPalette || showProjectModal || showMissionModal || showShareModal || showAppearance || handoffState || editor) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const idx = Number(e.key) - 1;
       if (idx >= 0 && idx < NAV.length && activeProject) {
@@ -724,7 +727,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [joinMode, auth.token, onboardingActive, showPalette, showProjectModal, showMissionModal, showShareModal, handoffState, editor, mobileNavOpen, activeProject]);
+  }, [joinMode, auth.token, onboardingActive, showPalette, showProjectModal, showMissionModal, showShareModal, showAppearance, handoffState, editor, mobileNavOpen, activeProject]);
 
   /* ---------- /join Mobile Companion Route ---------- */
 
@@ -977,10 +980,7 @@ export const App: React.FC = () => {
           aria-label="Navigation"
         >
           <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-            <div className="flex items-center gap-2.5">
-              <ForgeMark size={24} />
-              <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
-            </div>
+            <Wordmark size="sm" />
             <div className="flex items-center gap-1.5">
               {isViewer && <RoleBadge role="viewer" />}
               <IconButton label="Close navigation" className="md:hidden" onClick={() => setMobileNavOpen(false)}>
@@ -1036,7 +1036,7 @@ export const App: React.FC = () => {
             {activeProject && (
               <>
                 <div className="flex items-center justify-between px-4 pb-1 pt-3">
-                  <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Missions</span>
+                  <span className="text-[11px] font-medium text-fg-faint">Missions</span>
                   {!isViewer && (
                     <IconButton label="New mission" className="-mr-1.5 h-6 w-6" onClick={() => setShowMissionModal(true)}>
                       <Plus className="h-3.5 w-3.5" />
@@ -1061,7 +1061,7 @@ export const App: React.FC = () => {
                           title={`${m.title} — ${meta.label}`}
                           className={cx(
                             'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                          sel ? 'bg-brand/20 text-brand-light' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
+                            sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
                           )}
                         >
                           <Dot tone={meta.tone} live={meta.live} />
@@ -1073,7 +1073,7 @@ export const App: React.FC = () => {
                   {projectMissions.length === 0 && <li className="px-2 py-1.5 text-[12px] text-fg-faint">No missions yet</li>}
                 </ul>
 
-                <div className="px-4 pb-1 pt-5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Views</div>
+                <div className="px-4 pb-1 pt-5 text-[11px] font-medium text-fg-faint">Views</div>
                 <ul className="px-2 pb-3">
                   {NAV.map((item, i) => {
                     const badge = badges[item.id];
@@ -1121,10 +1121,13 @@ export const App: React.FC = () => {
                     ? 'Disconnected (4003)'
                     : 'Host offline — retrying'}
             </span>
+            <IconButton label="Appearance" className="-my-1 ml-auto shrink-0" onClick={() => setShowAppearance(true)}>
+              <Palette className="h-3.5 w-3.5" />
+            </IconButton>
             {onboarding?.account ? (
               <IconButton
                 label={`Log out ${onboarding.account.name}`}
-                className="-my-1 -mr-2 ml-auto shrink-0"
+                className="-my-1 -mr-2 shrink-0"
                 onClick={() => {
                   setLoginEmail(onboarding.account!.email);
                   signOut(null);
@@ -1139,7 +1142,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={resumeOnboarding}
-                  className="ml-auto shrink-0 text-[11px] font-medium text-fg-subtle underline decoration-line-strong underline-offset-2 hover:text-fg"
+                  className="shrink-0 text-[11px] font-medium text-fg-subtle underline decoration-line-strong underline-offset-2 hover:text-fg"
                 >
                   Account
                 </button>
@@ -1158,7 +1161,7 @@ export const App: React.FC = () => {
               {activeProject && (
                 <span className="hidden shrink-0 text-[12.5px] text-fg-faint lg:inline">{activeProject.name} /</span>
               )}
-              <h1 className="truncate text-[13px] font-semibold text-fg sm:text-[13.5px]">
+              <h1 className="headline truncate text-[14px] text-fg sm:text-[15px]">
                 {view === 'context'
                   ? 'Project context'
                   : view === 'hooks'
@@ -1177,7 +1180,7 @@ export const App: React.FC = () => {
                 onClick={() => setShowPalette(true)}
                 aria-label="Open command palette"
                 title={`Command palette (${kbdHint})`}
-                className="inline-flex h-7 shrink-0 items-center gap-2 rounded-md border border-line-strong bg-canvas px-2 text-[12px] text-fg-subtle transition-colors hover:border-[#40404a] hover:bg-raised hover:text-fg"
+                className="inline-flex h-7 shrink-0 items-center gap-2 rounded-md border border-line-strong bg-canvas px-2 text-[12px] text-fg-subtle transition-colors hover:border-line-hover hover:bg-raised hover:text-fg"
               >
                 <Search className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden xl:inline">Search…</span>
@@ -1311,6 +1314,8 @@ export const App: React.FC = () => {
         />
       )}
 
+      {showAppearance && <AppearanceModal onClose={() => setShowAppearance(false)} notify={notify} />}
+
       {handoffState && activeProject && (
         <HandoffModal
           projectId={activeProject.id}
@@ -1362,6 +1367,7 @@ export const App: React.FC = () => {
         onSelectTask={selectTask}
         onFollowParticipant={followParticipant}
         onOpenShare={() => setShowShareModal(true)}
+        onOpenAppearance={() => setShowAppearance(true)}
         onOpenNewMission={() => setShowMissionModal(true)}
         onOpenNewTask={() => setEditor({ mode: 'add' })}
         onOpenNewProject={() => setShowProjectModal(true)}
@@ -1385,7 +1391,7 @@ export const App: React.FC = () => {
           <div
             key={t.id}
             role={t.kind === 'err' ? 'alert' : 'status'}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[12.5px] text-fg shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)]"
+            className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[12.5px] text-fg shadow-pop"
           >
             {t.kind === 'ok' ? (
               <CheckCircle2 className="mt-px h-4 w-4 shrink-0 text-ok" />
@@ -1419,7 +1425,7 @@ const Welcome: React.FC<{ isViewer: boolean; onOpen: () => void }> = ({ isViewer
   ];
   return (
     <div className="mx-auto mt-[8vh] max-w-lg">
-      <h2 className="text-[20px] font-semibold tracking-tight text-fg">Parallel agents, verified before they merge.</h2>
+      <h2 className="headline text-[30px] leading-[1.08] text-fg">Parallel agents, verified before they merge.</h2>
       <p className="mt-2 text-[13px] leading-relaxed text-fg-subtle">
         FORGE splits a goal into isolated tasks, runs coding agents side by side, and checks every change independently before it reaches your branch.
       </p>

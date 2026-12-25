@@ -3,6 +3,8 @@
   --muted: #4b5466;
   --paper: #f6f5f0;
   --blue: #3456d9;
+  --color-brand: #3456d9;
+  --color-on-brand: #fff;
   height: 100%;
   overflow-x: hidden;
   overflow-y: auto;

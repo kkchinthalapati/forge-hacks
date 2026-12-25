@@ -83,7 +83,7 @@ export const CommentComposer: React.FC<{
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-fg-muted">
-          <input type="checkbox" checked={sendToAgent} onChange={(e) => setSendToAgent(e.target.checked)} className="accent-[#f0f0f3]" />
+          <input type="checkbox" checked={sendToAgent} onChange={(e) => setSendToAgent(e.target.checked)} />
           Send to agent
         </label>
         <div className="flex items-center gap-1.5">

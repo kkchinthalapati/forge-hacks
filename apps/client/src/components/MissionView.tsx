@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { agentStateMeta, EDITABLE_TASK_STATUSES, isSimulatorProvider, providerReadinessMeta, relativeTime, taskStatusMeta } from '../lib/status.ts';
 import { nextAction, pipelineCounts, type NavView } from '../lib/workflow.ts';
+import { ForgeMark } from './ForgeMark.tsx';
 import { MissionReviewTimeline } from './MissionReviewTimeline.tsx';
 import { PlanPreviewPanel } from './PlanPreviewPanel.tsx';
 import { Badge, Button, Dot, EmptyState, IconButton, Panel, Segmented, SimulatorBadge, StatusBadge, WorktreeNotice, cx } from './ui.tsx';
@@ -200,7 +201,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
                         selected ? 'bg-raised' : 'hover:bg-raised/60',
                       )}
                     >
-                      {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-fg" aria-hidden="true" />}
+                      {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-brand-light" aria-hidden="true" />}
                       <button
                         type="button"
                         onClick={() => onSelectTask(t.id)}
@@ -308,7 +309,7 @@ const MissionBrief: React.FC<{ mission: Mission }> = ({ mission }) => {
   const criteria = mission.acceptanceCriteria;
   return (
     <div className="border-b border-line pb-4">
-      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-brand-light">Mission brief</div>
+      <div className="mb-1.5 text-[12px] font-medium text-brand-light">Mission brief</div>
       <p className="max-w-3xl text-[16px] leading-relaxed text-fg">{mission.objective}</p>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-subtle">
         {criteria.length > 0 && (
@@ -358,16 +359,16 @@ const NextStep: React.FC<{
 }> = ({ action, approving, canAddTask, isViewer, onApprove, onAddTask, onNavigate, onSelectTask, onFocusNeedsYou }) => {
   const accent =
     action.kind === 'needs'
-      ? 'border-l-needs'
+      ? 'border-needs/45 bg-[color-mix(in_oklab,var(--color-needs)_9%,var(--color-surface))]'
       : action.kind === 'approve' || action.kind === 'conflicts'
-      ? 'border-l-warn'
-      : action.kind === 'merge' || action.kind === 'done'
-        ? 'border-l-ok'
-        : action.kind === 'attention'
-          ? 'border-l-bad'
-          : action.kind === 'watch'
-            ? 'border-l-run'
-            : 'border-l-line-strong';
+        ? 'border-warn/40 bg-[color-mix(in_oklab,var(--color-warn)_9%,var(--color-surface))]'
+        : action.kind === 'merge' || action.kind === 'done'
+          ? 'border-ok/40 bg-[color-mix(in_oklab,var(--color-ok)_9%,var(--color-surface))]'
+          : action.kind === 'attention'
+            ? 'border-bad/40 bg-[color-mix(in_oklab,var(--color-bad)_9%,var(--color-surface))]'
+            : action.kind === 'watch'
+              ? 'border-run/40 bg-[color-mix(in_oklab,var(--color-run)_9%,var(--color-surface))]'
+              : 'border-line bg-surface';
 
   let cta: React.ReactNode = null;
   switch (action.kind) {
@@ -434,11 +435,12 @@ const NextStep: React.FC<{
   }
 
   return (
-    <div className={cx('flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line border-l-2 bg-surface px-4 py-3.5', accent)}>
-      <div className="min-w-0 max-w-2xl">
-        <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Next step</div>
-        <h3 className="mt-0.5 text-[14px] font-semibold text-fg">{action.title}</h3>
-        <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg-subtle">{action.body}</p>
+    <div className={cx('flex flex-wrap items-center justify-between gap-4 rounded-lg border px-5 py-4', accent)}>
+      {action.kind === 'done' && <ForgeMark size={56} variant="temper" className="animate-strike" />}
+      <div className="min-w-0 flex-1 basis-64">
+        <div className="text-[12px] font-medium text-fg-subtle">{action.kind === 'done' ? 'Verified and merged' : 'Next step'}</div>
+        <h3 className="headline mt-0.5 text-[20px] leading-tight text-fg">{action.title}</h3>
+        <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-fg-muted">{action.body}</p>
       </div>
       {cta && <div className="flex shrink-0 items-center gap-2">{cta}</div>}
     </div>
@@ -475,13 +477,13 @@ const Pipeline: React.FC<{ counts: ReturnType<typeof pipelineCounts>; onNavigate
               <Dot tone={s.value ? s.tone : 'faint'} live={s.live} />
               {s.label}
             </span>
-            <span className={cx('mono text-[18px] font-medium tabular-nums', s.value ? 'text-fg' : 'text-fg-faint')}>{s.value}</span>
+            <span className={cx('headline text-[26px] leading-none tabular-nums', s.value ? 'text-fg' : 'text-fg-faint')}>{s.value}</span>
           </button>
         ))}
       </div>
       <div className="flex items-center gap-3 border-t border-line px-4 py-2">
-        <div className="h-1 flex-1 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Merged">
-          <div className="h-full rounded-full bg-ok transition-[width] duration-500" style={{ width: `${pct}%` }} />
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Merged">
+          <div className="temper h-full rounded-full transition-[clip-path] duration-500" style={{ clipPath: `inset(0 ${100 - pct}% 0 0 round 99px)` }} />
         </div>
         <span className="mono text-[11px] tabular-nums text-fg-subtle">
           {done}/{counts.total} merged
