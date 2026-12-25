@@ -20,18 +20,29 @@ jobs:
         include:
           - runner: windows-latest
             arch: x64
-            files: artifacts/FORGE-Setup.exe
+            platform_id: win32
+            files: |
+              artifacts/FORGE-Setup.exe
+              artifacts/SHA256SUMS-win32-x64.txt
           - runner: macos-15
             arch: arm64
-            files: artifacts/FORGE-mac-arm64.dmg
+            platform_id: darwin
+            files: |
+              artifacts/FORGE-mac-arm64.dmg
+              artifacts/SHA256SUMS-darwin-arm64.txt
           - runner: macos-15-intel
             arch: x64
-            files: artifacts/FORGE-mac-x64.dmg
+            platform_id: darwin
+            files: |
+              artifacts/FORGE-mac-x64.dmg
+              artifacts/SHA256SUMS-darwin-x64.txt
           - runner: ubuntu-24.04
             arch: x64
+            platform_id: linux
             files: |
               artifacts/FORGE-linux-x86_64.AppImage
               artifacts/FORGE-linux-amd64.deb
+              artifacts/SHA256SUMS-linux-x64.txt
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -42,14 +53,60 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm run desktop:build
+
+      - name: Build desktop package
+        run: npm run desktop:build
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          # Optional code-signing and macOS notarization secrets (configure in repository Settings -> Secrets).
+          # When absent, builds safely default to unsigned (Windows) / ad-hoc (macOS) with discovery disabled.
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ (secrets.CSC_LINK != '' || secrets.WIN_CSC_LINK != '') && 'true' || 'false' }}
+
+      - name: Verify artifact integrity and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUMS="artifacts/SHA256SUMS-${{ matrix.platform_id }}-${{ matrix.arch }}.txt"
+          test -s "$SUMS"
+          cat "$SUMS"
+          cd artifacts
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -c "$(basename "$SUMS")"
+          else
+            shasum -a 256 -c "$(basename "$SUMS")"
+          fi
+          while read -r _hash file; do
+            size=$(wc -c < "$file")
+            echo "Verified $file ($size bytes)"
+            test "$size" -gt 1048576
+          done < "$(basename "$SUMS")"
+
+      - name: Platform package smoke check (non-GUI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.platform_id }}" = "linux" ]; then
+            chmod +x artifacts/FORGE-linux-x86_64.AppImage
+            dpkg-deb --info artifacts/FORGE-linux-amd64.deb
+          elif [ "${{ matrix.platform_id }}" = "darwin" ]; then
+            hdiutil verify "artifacts/FORGE-mac-${{ matrix.arch }}.dmg"
+          else
+            node -e "const fs=require('node:fs');const fd=fs.openSync('artifacts/FORGE-Setup.exe','r');const b=Buffer.alloc(2);fs.readSync(fd,b,0,2,0);fs.closeSync(fd);if(b.toString('ascii')!=='MZ')throw new Error('Invalid PE header');console.log('Windows PE header MZ verified.');"
+          fi
+          echo "Note: CI verifies packaging and checksums only; clean-machine GUI install and signing remain manual checks."
+
       - uses: actions/upload-artifact@v4
         with:
           name: FORGE-${{ matrix.runner }}-${{ matrix.arch }}
           path: ${{ matrix.files }}
           if-no-files-found: error
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
@@ -61,10 +118,18 @@ jobs:
         with:
           path: packages
           merge-multiple: true
-      - name: Attach packages to release
+      - name: Merge SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd packages
+          cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Attach packages and checksums to release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --title "FORGE $GITHUB_REF_NAME" --generate-notes
+          NOTES="Desktop packages built from $GITHUB_REF_NAME. Verify downloads against SHA256SUMS.txt. Note: Windows builds are unsigned and macOS builds are ad-hoc signed unless signing/notarization secrets were configured in CI."
+          gh release view "$GITHUB_REF_NAME" || gh release create "$GITHUB_REF_NAME" --title "FORGE $GITHUB_REF_NAME" --notes "$NOTES" --generate-notes
           gh release upload "$GITHUB_REF_NAME" packages/* --clobber

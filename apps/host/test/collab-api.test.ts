@@ -339,8 +339,8 @@ describe('Orchestration hardening', () => {
       // Indirect cycle: A -> C -> B -> A
       await expect(h.orch.updateTask(a.id, { dependsOn: [c.id] })).rejects.toThrow(/cycle/i);
 
-      // Non-editable statuses
-      for (const status of ['running', 'verifying', 'review', 'done'] as const) {
+      // Non-editable statuses (review is intentionally editable so scope edits can invalidate evidence)
+      for (const status of ['running', 'verifying', 'done'] as const) {
         h.db.upsertTask({ ...a, status });
         await expect(h.orch.updateTask(a.id, { title: 'Nope' })).rejects.toThrow(/cannot be edited/i);
       }

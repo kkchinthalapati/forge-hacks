@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Bot, X } from 'lucide-react';
-import type { ParticipantKind, ParticipantStatus, RoomRole } from '@forge/protocol';
+import { Bot, FlaskConical, ShieldAlert, X } from 'lucide-react';
+import type { ParticipantKind, ParticipantStatus, ProviderInfo, RoomRole } from '@forge/protocol';
 import { initials } from '../lib/mentions.ts';
-import { participantStatusTone, roleLabel, roleTone, toneClass, type StatusMeta, type Tone } from '../lib/status.ts';
+import { participantStatusTone, providerReadinessMeta, roleLabel, roleTone, toneClass, type StatusMeta, type Tone } from '../lib/status.ts';
 
 const cx = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' ');
 export { cx };
@@ -143,6 +143,37 @@ export const RoleBadge: React.FC<{ role: RoomRole | 'agent'; className?: string 
   <Badge tone={roleTone(role)} className={cx('h-[18px] px-1 text-[10px] uppercase tracking-[0.04em]', className)}>
     {roleLabel(role)}
   </Badge>
+);
+
+export const SimulatorBadge: React.FC<{ className?: string; label?: string }> = ({ className, label = 'SIMULATED' }) => (
+  <Badge
+    tone="warn"
+    className={cx('h-[18px] px-1.5 text-[10px] font-semibold uppercase tracking-[0.05em]', className)}
+    title="Offline simulator provider — generates scripted demo changes, not real AI execution."
+  >
+    <FlaskConical className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+    {label}
+  </Badge>
+);
+
+export const ReadinessBadge: React.FC<{ provider: ProviderInfo | undefined | null; className?: string }> = ({ provider, className }) => {
+  const meta = providerReadinessMeta(provider);
+  if (meta.isSimulator) return <SimulatorBadge className={className} />;
+  return (
+    <Badge tone={meta.tone} className={cx('h-[18px] px-1.5 text-[10px]', className)} title={meta.hint}>
+      <Dot tone={meta.tone} />
+      {meta.label}
+    </Badge>
+  );
+};
+
+export const WorktreeNotice: React.FC<{ className?: string }> = ({ className }) => (
+  <p className={cx('flex items-start gap-2 rounded-md border border-line bg-surface/70 px-3 py-2 text-[11.5px] leading-relaxed text-fg-subtle', className)}>
+    <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-faint" aria-hidden="true" />
+    <span>
+      Isolation notice: Git worktrees isolate branches and working copies, not OS processes, network access, or external filesystem paths.
+    </span>
+  </p>
 );
 
 export const Count: React.FC<{ value: number; tone?: Tone }> = ({ value, tone = 'neutral' }) => (

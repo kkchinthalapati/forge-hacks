@@ -1,5 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import type { AgentMessage, ConflictRecord, HandoffRecord, Mission, ProviderInfo, Task } from '@forge/protocol';
+import type {
+  AgentMessage,
+  AgentSession,
+  AnchoredComment,
+  ConflictRecord,
+  HandoffRecord,
+  Mission,
+  Project,
+  ProviderInfo,
+  Task,
+  VerificationReport,
+} from '@forge/protocol';
 import {
   AlertTriangle,
   ArrowRight,
@@ -14,15 +25,21 @@ import {
   Plus,
   Terminal,
 } from 'lucide-react';
-import { agentStateMeta, EDITABLE_TASK_STATUSES, relativeTime, taskStatusMeta } from '../lib/status.ts';
+import { agentStateMeta, EDITABLE_TASK_STATUSES, isSimulatorProvider, providerReadinessMeta, relativeTime, taskStatusMeta } from '../lib/status.ts';
 import { nextAction, pipelineCounts, type NavView } from '../lib/workflow.ts';
 import { ForgeMark } from './ForgeMark.tsx';
-import { Badge, Button, Dot, EmptyState, IconButton, Panel, StatusBadge, cx } from './ui.tsx';
+import { MissionReviewTimeline } from './MissionReviewTimeline.tsx';
+import { PlanPreviewPanel } from './PlanPreviewPanel.tsx';
+import { Badge, Button, Dot, EmptyState, IconButton, Panel, Segmented, SimulatorBadge, StatusBadge, WorktreeNotice, cx } from './ui.tsx';
 
 interface MissionViewProps {
   mission: Mission;
+  project?: Project | null;
   tasks: Task[];
   providers: ProviderInfo[];
+  sessions?: AgentSession[];
+  verifications?: VerificationReport[];
+  comments?: AnchoredComment[];
   openConflicts: ConflictRecord[];
   /** Tasks whose agent is paused on an approval. */
   pausedTaskIds: ReadonlySet<string>;
@@ -38,12 +55,18 @@ interface MissionViewProps {
   onApprove: () => void;
   onNavigate: (view: NavView, taskId?: string) => void;
   onFocusNeedsYou: () => void;
+  onRefresh?: () => void;
+  notify?: (kind: 'ok' | 'err', text: string) => void;
 }
 
 export const MissionView: React.FC<MissionViewProps> = ({
   mission,
+  project = null,
   tasks,
   providers,
+  sessions = [],
+  verifications = [],
+  comments = [],
   openConflicts,
   pausedTaskIds,
   messages,
@@ -58,7 +81,10 @@ export const MissionView: React.FC<MissionViewProps> = ({
   onApprove,
   onNavigate,
   onFocusNeedsYou,
+  onRefresh,
+  notify,
 }) => {
+  const [missionTab, setMissionTab] = useState<'overview' | 'timeline'>('overview');
   const action = nextAction(mission, tasks, openConflicts, tasks.filter((t) => pausedTaskIds.has(t.id)).length);
   const counts = pipelineCounts(tasks);
   const planMode = mission.status === 'planning' || mission.status === 'awaiting-approval';
@@ -85,129 +111,193 @@ export const MissionView: React.FC<MissionViewProps> = ({
         onFocusNeedsYou={onFocusNeedsYou}
       />
 
-      {/* Pipeline */}
-      {!planMode && tasks.length > 0 && <Pipeline counts={counts} onNavigate={onNavigate} />}
+      {/* Safe Plan Preview when planning / awaiting approval */}
+      {planMode && tasks.length > 0 && (
+        <PlanPreviewPanel
+          mission={mission}
+          project={project}
+          tasks={tasks}
+          providers={providers}
+          isViewer={isViewer}
+          onSelectTask={onSelectTask}
+          onEditTask={onEditTask}
+          onNavigate={onNavigate}
+        />
+      )}
 
-      {/* Tasks */}
-      <Panel
-        title={
-          <>
-            <ListChecks className="h-3.5 w-3.5 text-fg-faint" />
-            {planMode ? 'Proposed plan' : 'Tasks'}
-            <span className="text-fg-faint">{tasks.length}</span>
-          </>
-        }
-      >
-        {tasks.length === 0 ? (
-          <div className="p-4">
-            <EmptyState
-              title="No tasks yet"
-              body="Add a task to describe a unit of work, the files it owns, and which agent should do it."
-              action={
-                <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={onAddTask}>
-                  Add task
-                </Button>
-              }
-            />
-          </div>
-        ) : (
-          <ol className="divide-y divide-line">
-            {tasks.map((t, i) => {
-              const meta = taskStatusMeta(t.status);
-              const editable = planMode && EDITABLE_TASK_STATUSES.has(t.status);
-              const selected = selectedTaskId === t.id;
-              const deps = t.dependsOn.map((d) => byId.get(d)).filter((d): d is Task => Boolean(d));
-              const conflicted = conflictTaskIds.has(t.id);
-              return (
-                <li
-                  key={t.id}
-                  className={cx(
-                    'group relative flex items-stretch transition-colors',
-                    selected ? 'bg-raised' : 'hover:bg-raised/60',
-                  )}
-                >
-                  {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-brand-light" aria-hidden="true" />}
-                  <button
-                    type="button"
-                    onClick={() => onSelectTask(t.id)}
-                    aria-pressed={selected}
-                    className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left"
-                  >
-                    <span className="mt-px w-4 shrink-0 text-right mono text-[11px] tabular-nums text-fg-faint">{i + 1}</span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[13px] font-medium text-fg">{t.title}</span>
-                        {t.priority !== 'normal' && t.priority !== 'low' && (
-                          <Badge tone={t.priority === 'urgent' ? 'bad' : 'warn'} className="h-4 px-1 text-[10px]">
-                            {t.priority}
-                          </Badge>
-                        )}
-                        {conflicted && (
-                          <span title="Involved in an open conflict" className="text-warn">
-                            <AlertTriangle className="h-3.5 w-3.5" />
-                          </span>
-                        )}
-                      </div>
-                      {planMode && t.description && t.description !== t.title && (
-                        <p className="mt-0.5 line-clamp-1 text-[12px] text-fg-subtle">{t.description}</p>
-                      )}
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-fg-subtle">
-                        <span className="mono text-[11px] text-fg-muted">
-                          {t.ownedPaths.length ? t.ownedPaths.join('  ') : <span className="text-warn">no file scope</span>}
-                        </span>
-                        {deps.length > 0 && (
-                          <span className="flex items-center gap-1">
-                            <span className="text-fg-faint">after</span>
-                            {deps.map((d) => d.title).join(', ')}
-                          </span>
-                        )}
-                        {!planMode && t.attempts > 1 && (
-                          <span className="text-warn">attempt {t.attempts}/{t.maxAttempts}</span>
-                        )}
-                        {t.status === 'done' && t.mergedCommit && (
-                          <span className="mono text-[11px] text-ok">{t.mergedCommit.slice(0, 7)}</span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      {!planMode && <StatusBadge meta={pausedTaskIds.has(t.id) ? agentStateMeta('waiting-approval') : meta} />}
-                      <span className="text-[11px] text-fg-faint">{providerName(t.providerId)}</span>
-                    </div>
-                  </button>
-                  <div className="flex items-start gap-0.5 py-2.5 pr-3">
-                    {!isViewer && (
-                      <IconButton
-                        label={`Hand off ${t.title}`}
-                        className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-                        onClick={() => onHandoffTask(t)}
-                      >
-                        <ArrowRightLeft className="h-3.5 w-3.5" />
-                      </IconButton>
-                    )}
-                    {editable && !isViewer && (
-                      <IconButton label={`Edit ${t.title}`} onClick={() => onEditTask(t)}>
-                        <Pencil className="h-3.5 w-3.5" />
-                      </IconButton>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        )}
-        {canAddTask && tasks.length > 0 && (
-          <button
-            type="button"
-            onClick={onAddTask}
-            className="flex w-full items-center gap-2 border-t border-line px-4 py-2.5 text-left text-[12.5px] text-fg-subtle transition-colors hover:bg-raised/60 hover:text-fg"
+      {/* Mode toggle once mission is running/completed */}
+      {!planMode && tasks.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Segmented
+            label="Mission view"
+            value={missionTab}
+            onChange={setMissionTab}
+            options={[
+              { value: 'overview', label: 'Pipeline & tasks' },
+              { value: 'timeline', label: 'Review timeline' },
+            ]}
+          />
+        </div>
+      )}
+
+      {!planMode && missionTab === 'timeline' ? (
+        <MissionReviewTimeline
+          mission={mission}
+          tasks={tasks}
+          providers={providers}
+          sessions={sessions}
+          verifications={verifications}
+          comments={comments}
+          handoffs={handoffs}
+          isViewer={isViewer}
+          onSelectTask={onSelectTask}
+          onNavigate={onNavigate}
+          onRefresh={onRefresh}
+          notify={notify ?? (() => {})}
+        />
+      ) : (
+        <>
+          {/* Pipeline */}
+          {!planMode && tasks.length > 0 && <Pipeline counts={counts} onNavigate={onNavigate} />}
+
+          {/* Tasks */}
+          <Panel
+            title={
+              <>
+                <ListChecks className="h-3.5 w-3.5 text-fg-faint" />
+                {planMode ? 'Proposed plan' : 'Tasks'}
+                <span className="text-fg-faint">{tasks.length}</span>
+              </>
+            }
           >
-            <Plus className="h-3.5 w-3.5" />
-            Add a task to this mission
-          </button>
-        )}
-      </Panel>
+            {tasks.length === 0 ? (
+              <div className="p-4">
+                <EmptyState
+                  title="No tasks yet"
+                  body="Add a task to describe a unit of work, the files it owns, and which agent should do it."
+                  action={
+                    <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={onAddTask}>
+                      Add task
+                    </Button>
+                  }
+                />
+              </div>
+            ) : (
+              <ol className="divide-y divide-line">
+                {tasks.map((t, i) => {
+                  const meta = taskStatusMeta(t.status);
+                  const editable = planMode && EDITABLE_TASK_STATUSES.has(t.status);
+                  const selected = selectedTaskId === t.id;
+                  const deps = t.dependsOn.map((d) => byId.get(d)).filter((d): d is Task => Boolean(d));
+                  const conflicted = conflictTaskIds.has(t.id);
+                  const isSim = isSimulatorProvider(t.providerId, providers);
+                  const provMeta = providerReadinessMeta(providers.find((p) => p.id === t.providerId));
+                  const unmergedParentCount = deps.filter((d) => d.status !== 'done').length;
+                  return (
+                    <li
+                      key={t.id}
+                      className={cx(
+                        'group relative flex items-stretch transition-colors',
+                        selected ? 'bg-raised' : 'hover:bg-raised/60',
+                      )}
+                    >
+                      {selected && <span className="absolute inset-y-0 left-0 w-0.5 bg-brand-light" aria-hidden="true" />}
+                      <button
+                        type="button"
+                        onClick={() => onSelectTask(t.id)}
+                        aria-pressed={selected}
+                        className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left"
+                      >
+                        <span className="mt-px w-4 shrink-0 text-right mono text-[11px] tabular-nums text-fg-faint">{i + 1}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-[13px] font-medium text-fg">{t.title}</span>
+                            {isSim && <SimulatorBadge />}
+                            {!isSim && provMeta.readiness === 'needs-auth' && (
+                              <Badge tone="needs" className="h-4 px-1 text-[10px]">Needs auth</Badge>
+                            )}
+                            {t.verificationStale && <Badge tone="bad" className="h-4 px-1 text-[10px]">Stale</Badge>}
+                            {t.manualApprovalRequired && <Badge tone="needs" className="h-4 px-1 text-[10px]">Sign-off</Badge>}
+                            {!planMode && unmergedParentCount > 0 && t.status !== 'done' && (
+                              <Badge tone="warn" className="h-4 px-1 text-[10px]">
+                                Waits for {unmergedParentCount} merge{unmergedParentCount === 1 ? '' : 's'}
+                              </Badge>
+                            )}
+                            {t.priority !== 'normal' && t.priority !== 'low' && (
+                              <Badge tone={t.priority === 'urgent' ? 'bad' : 'warn'} className="h-4 px-1 text-[10px]">
+                                {t.priority}
+                              </Badge>
+                            )}
+                            {conflicted && (
+                              <span title="Involved in an open conflict" className="text-warn">
+                                <AlertTriangle className="h-3.5 w-3.5" />
+                              </span>
+                            )}
+                          </div>
+                          {planMode && t.description && t.description !== t.title && (
+                            <p className="mt-0.5 line-clamp-1 text-[12px] text-fg-subtle">{t.description}</p>
+                          )}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-fg-subtle">
+                            <span className="mono text-[11px] text-fg-muted">
+                              {t.ownedPaths.length ? t.ownedPaths.join('  ') : <span className="text-warn">no file scope</span>}
+                            </span>
+                            {deps.length > 0 && (
+                              <span className="flex items-center gap-1">
+                                <span className="text-fg-faint">after merge of</span>
+                                {deps.map((d) => d.title).join(', ')}
+                              </span>
+                            )}
+                            {!planMode && t.attempts > 1 && (
+                              <span className="text-warn">attempt {t.attempts}/{t.maxAttempts}</span>
+                            )}
+                            {t.status === 'done' && t.mergedCommit && (
+                              <span className="mono text-[11px] text-ok">{t.mergedCommit.slice(0, 7)}</span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1.5">
+                          {!planMode && <StatusBadge meta={pausedTaskIds.has(t.id) ? agentStateMeta('waiting-approval') : meta} />}
+                          <span className="text-[11px] text-fg-subtle">{providerName(t.providerId)}</span>
+                        </div>
+                      </button>
+                      <div className="flex items-start gap-0.5 py-2.5 pr-3">
+                        {!isViewer && (
+                          <IconButton
+                            label={`Hand off ${t.title}`}
+                            className="opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                            onClick={() => onHandoffTask(t)}
+                          >
+                            <ArrowRightLeft className="h-3.5 w-3.5" />
+                          </IconButton>
+                        )}
+                        {editable && !isViewer && (
+                          <IconButton label={`Edit ${t.title}`} onClick={() => onEditTask(t)}>
+                            <Pencil className="h-3.5 w-3.5" />
+                          </IconButton>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            {canAddTask && tasks.length > 0 && (
+              <button
+                type="button"
+                onClick={onAddTask}
+                className="flex w-full items-center gap-2 border-t border-line px-4 py-2.5 text-left text-[12.5px] text-fg-subtle transition-colors hover:bg-raised/60 hover:text-fg"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add a task to this mission
+              </button>
+            )}
+          </Panel>
 
-      <ActivityFeed messages={messages} handoffs={handoffs} byId={byId} onSelectTask={onSelectTask} />
+          <WorktreeNotice />
+
+          <ActivityFeed messages={messages} handoffs={handoffs} byId={byId} onSelectTask={onSelectTask} />
+        </>
+      )}
     </div>
   );
 };

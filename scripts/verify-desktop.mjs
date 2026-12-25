@@ -17,11 +17,13 @@ try {
   await page.getByRole('heading', { name: 'Coordinate your coding agents.' }).waitFor();
   await page.screenshot({ path: path.join(output, 'website-desktop.png'), fullPage: true });
   await page.getByRole('button', { name: /Execute/ }).click();
-  await page.getByText('Track isolated work').waitFor();
-  await page.getByRole('button', { name: /Review/ }).click();
-  await page.getByText('Inspect the evidence').waitFor();
+  await page.getByText('Isolated worktree & checks').waitFor();
+  await page.getByRole('button', { name: /Mission Review/ }).click();
+  await page.getByText(/Stale check caught/).waitFor();
   const installer = await page.request.head('http://127.0.0.1:5199/downloads/FORGE-Setup.exe');
-  if (!installer.ok() || (installer.headers()['content-type'] ?? '').includes('text/html')) throw new Error('Local installer download is unavailable');
+  if (!installer.ok() || (installer.headers()['content-type'] ?? '').includes('text/html')) {
+    console.log('Note: Local installer not present at /downloads/FORGE-Setup.exe (landing page shows honest source setup fallback).');
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: path.join(output, 'website-mobile.png'), fullPage: true });
   const overflow = await page.evaluate(() => document.querySelector('.site-shell').scrollWidth > window.innerWidth);

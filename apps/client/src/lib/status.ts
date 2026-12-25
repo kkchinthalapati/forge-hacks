@@ -6,8 +6,12 @@ import type {
   HookEventType,
   MissionStatus,
   ParticipantStatus,
+  ProviderInfo,
+  ProviderReadiness,
   RoomRole,
+  Task,
   TaskStatus,
+  VerificationOverallStatus,
 } from '@forge/protocol';
 
 export type Tone = 'ok' | 'run' | 'warn' | 'needs' | 'bad' | 'neutral' | 'faint';
@@ -37,7 +41,7 @@ export function taskStatusMeta(status: TaskStatus): StatusMeta {
     case 'done':
       return { label: 'Merged', tone: 'ok', hint: 'Merged into the base branch.' };
     case 'review':
-      return { label: 'Ready to merge', tone: 'ok', hint: 'Independent verification passed. Review the diff and merge.' };
+      return { label: 'Ready to review', tone: 'ok', hint: 'Verification completed. Confirm checks, diff, and snapshot before merging.' };
     case 'running':
       return { label: 'Running', tone: 'run', live: true, hint: 'An agent is working in an isolated worktree.' };
     case 'verifying':
@@ -99,21 +103,154 @@ export function agentStateMeta(state: AgentState): StatusMeta {
   }
 }
 
-export function checkStatusMeta(status: CheckStatus | 'running' | 'pending'): { label: string; tone: Tone } {
+export function checkStatusMeta(status: CheckStatus | 'running' | 'pending'): { label: string; tone: Tone; hint: string } {
   switch (status) {
     case 'passed':
-      return { label: 'Pass', tone: 'ok' };
+      return { label: 'Passed', tone: 'ok', hint: 'Check ran and succeeded.' };
     case 'failed':
-      return { label: 'Fail', tone: 'bad' };
+      return { label: 'Failed', tone: 'bad', hint: 'Check failed and blocks merge.' };
+    case 'incomplete':
+      return { label: 'Incomplete', tone: 'needs', hint: 'Not automatically verified — requires configuration or manual sign-off.' };
     case 'warning':
-      return { label: 'Warn', tone: 'warn' };
+      return { label: 'Warning', tone: 'warn', hint: 'Needs human awareness before merging.' };
     case 'running':
-      return { label: 'Running', tone: 'run' };
+      return { label: 'Running', tone: 'run', hint: 'Check is currently executing.' };
     case 'skipped':
-      return { label: 'Skipped', tone: 'faint' };
+      return { label: 'Skipped', tone: 'faint', hint: 'Check was skipped and did not run.' };
     default:
-      return { label: 'Pending', tone: 'faint' };
+      return { label: 'Pending', tone: 'faint', hint: 'Waiting to run.' };
   }
+}
+
+export function verificationOverallMeta(
+  status: VerificationOverallStatus,
+  opts?: { stale?: boolean; signedOff?: boolean },
+): { label: string; tone: Tone; hint: string } {
+  if (opts?.stale) {
+    return {
+      label: 'Stale evidence',
+      tone: 'bad',
+      hint: 'Files, base branch, or task scope changed after this verification ran. Re-run verification before merging.',
+    };
+  }
+  switch (status) {
+    case 'passed':
+      return { label: 'Passed', tone: 'ok', hint: 'All automated checks passed on the bound snapshot.' };
+    case 'incomplete':
+      return opts?.signedOff
+        ? { label: 'Incomplete · Signed off', tone: 'ok', hint: 'Incomplete checks were explicitly signed off for this exact content digest.' }
+        : { label: 'Incomplete', tone: 'needs', hint: 'Some checks were unconfigured, skipped, or manual. Explicit sign-off required before merge.' };
+    case 'failed':
+      return { label: 'Failed', tone: 'bad', hint: 'One or more checks failed. Repair and re-verify before merging.' };
+  }
+}
+
+export function providerReadinessMeta(provider: ProviderInfo | undefined | null): {
+  readiness: ProviderReadiness;
+  label: string;
+  tone: Tone;
+  hint: string;
+  isSimulator: boolean;
+} {
+  if (!provider) {
+    return { readiness: 'unknown', label: 'Unknown', tone: 'faint', hint: 'Provider metadata unavailable.', isSimulator: false };
+  }
+  const isSimulator = Boolean(provider.isSimulator || provider.kind === 'simulator');
+  if (isSimulator) {
+    return {
+      readiness: 'simulator',
+      label: 'SIMULATED',
+      tone: 'warn',
+      hint: provider.readinessDetail ?? 'Offline simulator provider — generates scripted demo changes, not real AI execution.',
+      isSimulator: true,
+    };
+  }
+  const readiness: ProviderReadiness = provider.readiness ?? (provider.installed ? 'ready' : 'missing');
+  switch (readiness) {
+    case 'ready':
+      return {
+        readiness,
+        label: provider.version ? `Ready · ${provider.version}` : 'Ready',
+        tone: 'ok',
+        hint: provider.readinessDetail ?? 'CLI detected and ready to run.',
+        isSimulator: false,
+      };
+    case 'needs-auth':
+      return {
+        readiness,
+        label: 'Needs auth',
+        tone: 'needs',
+        hint: provider.readinessDetail ?? 'Installed, but sign-in or API credentials are required.',
+        isSimulator: false,
+      };
+    case 'missing':
+      return {
+        readiness,
+        label: 'Missing',
+        tone: 'faint',
+        hint: provider.readinessDetail ?? provider.installHint ?? 'CLI executable not found on PATH.',
+        isSimulator: false,
+      };
+    case 'simulator':
+      return {
+        readiness,
+        label: 'SIMULATED',
+        tone: 'warn',
+        hint: provider.readinessDetail ?? 'Offline simulator provider — not real AI execution.',
+        isSimulator: true,
+      };
+    default:
+      return {
+        readiness: 'unknown',
+        label: 'Unknown',
+        tone: 'neutral',
+        hint: provider.readinessDetail ?? 'Readiness could not be determined.',
+        isSimulator: false,
+      };
+  }
+}
+
+export function isSimulatorProvider(providerId: string, providers: ProviderInfo[]): boolean {
+  const p = providers.find((item) => item.id === providerId);
+  return Boolean(p?.isSimulator || p?.kind === 'simulator' || providerId === 'simulator');
+}
+
+export function truncateHash(hash: string | null | undefined, len = 10): string {
+  if (!hash) return '—';
+  const clean = hash.replace(/^sha256:/i, '');
+  return clean.length > len ? clean.slice(0, len) : clean;
+}
+
+export interface PlanDeltaItem {
+  field: string;
+  before: string;
+  after: string;
+}
+
+export function taskPlanDeltas(task: Task): PlanDeltaItem[] {
+  const base = task.planBaseline;
+  if (!base) return [];
+  const deltas: PlanDeltaItem[] = [];
+  if (base.title !== task.title) {
+    deltas.push({ field: 'Title', before: base.title, after: task.title });
+  }
+  if (base.description !== task.description) {
+    deltas.push({ field: 'Instructions', before: base.description || '—', after: task.description || '—' });
+  }
+  if (base.providerId !== task.providerId) {
+    deltas.push({ field: 'Provider', before: base.providerId, after: task.providerId });
+  }
+  const basePaths = base.ownedPaths.slice().sort().join(', ');
+  const curPaths = task.ownedPaths.slice().sort().join(', ');
+  if (basePaths !== curPaths) {
+    deltas.push({ field: 'Owned scope', before: basePaths || 'none', after: curPaths || 'none' });
+  }
+  const baseDeps = base.dependsOn.slice().sort().join(', ');
+  const curDeps = task.dependsOn.slice().sort().join(', ');
+  if (baseDeps !== curDeps) {
+    deltas.push({ field: 'Dependencies', before: baseDeps || 'none', after: curDeps || 'none' });
+  }
+  return deltas;
 }
 
 export function conflictKindLabel(kind: ConflictKind): string {

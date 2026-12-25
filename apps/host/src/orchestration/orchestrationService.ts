@@ -20,11 +20,22 @@ import type {
   HookEvent,
   Mission,
   ParticipantKind,
+  PlanPreview,
+  PreviewCommandDiscovery,
+  PreviewFeedbackRequest,
+  PreviewFeedbackResponse,
+  PreviewSession,
   Project,
   ProviderInfo,
+  RecoverSessionResponse,
+  RepoProfile,
   ResolveConflictRequest,
   RoomRole,
+  ScopedFileContent,
+  ScopedFileEntry,
   SendMessageRequest,
+  SignOffVerificationRequest,
+  StartPreviewRequest,
   Task,
   UpdateCommentRequest,
   UpdateTaskPlanRequest,
@@ -32,17 +43,21 @@ import type {
   VerifyConfig,
   WorkspaceSnapshot,
 } from '@forge/protocol';
-import { buildAgentBrief, buildOneLinePrompt } from '../agents/brief.ts';
+import { buildAgentBrief, buildOneLinePrompt, sessionBriefFileName } from '../agents/brief.ts';
 import { ForgeDb, generateToken } from '../db/database.ts';
-import { GitService } from '../git/gitService.ts';
-import { discoverProviders } from '../runtime/providers.ts';
+import { listScopedFiles, readScopedFile } from '../fs/pathGuard.ts';
+import { GitService, pathMatchesScope } from '../git/gitService.ts';
+import { discoverProviders, findProvider } from '../runtime/providers.ts';
 import { SessionManager } from '../runtime/sessionManager.ts';
-import { VerificationEngine } from '../verification/verificationEngine.ts';
+import { computeConfigDigest, VerificationEngine } from '../verification/verificationEngine.ts';
 import { detectConflicts, reconcileConflicts } from './conflictDetector.ts';
-import { proposeTaskPlan } from './planner.ts';
+import { planMission } from './planner.ts';
+import { buildPlanPreview } from './planPreview.ts';
+import { inspectRepository } from './repoInspector.ts';
+import { checkDependencies } from './scheduler.ts';
+import { PreviewError, PreviewManager } from '../preview/previewManager.ts';
 
 const PRIORITY_RANK = { urgent: 0, high: 1, normal: 2, low: 3 } as const;
-const DEP_SATISFIED = new Set<Task['status']>(['review', 'done']);
 const EDITABLE_TASK_STATUSES = new Set<Task['status']>([
   'draft',
   'pending-approval',
@@ -50,6 +65,7 @@ const EDITABLE_TASK_STATUSES = new Set<Task['status']>([
   'blocked',
   'failed',
   'repair',
+  'review',
   'cancelled',
 ]);
 
@@ -82,27 +98,19 @@ export class ForgeError extends Error {
   }
 }
 
+export interface RecordHandoffInput extends CreateHandoffRequest {
+  switchHarness?: boolean;
+  toProvider?: string | null;
+  toAgent?: string | null;
+}
+
 function detectVerifyConfig(rootPath: string): VerifyConfig {
-  const pkgPath = path.join(rootPath, 'package.json');
-  let typecheckCmd: string | null = null;
-  let testCmd: string | null = null;
-  let buildCmd: string | null = null;
-  if (existsSync(pkgPath)) {
-    try {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { scripts?: Record<string, string> };
-      const scripts = pkg.scripts ?? {};
-      if (scripts.typecheck) typecheckCmd = 'npm run typecheck';
-      if (scripts.test) testCmd = 'npm test';
-      if (scripts.build) buildCmd = 'npm run build';
-    } catch {
-      // ignore invalid package.json
-    }
-  }
+  const profile = inspectRepository(rootPath);
   return {
-    typecheckCmd,
-    testCmd,
-    buildCmd,
-    regressionCmd: null,
+    typecheckCmd: profile.detectedCommands.typecheckCmd,
+    testCmd: profile.detectedCommands.testCmd,
+    buildCmd: profile.detectedCommands.buildCmd,
+    regressionCmd: profile.detectedCommands.regressionCmd,
     autoVerify: true,
     autoRepair: true,
     maxRepairAttempts: 2,
@@ -116,7 +124,7 @@ function slugify(value: string): string {
 export class OrchestrationService extends EventEmitter<{
   changed: [projectId: string | null, reason: string];
   output: [sessionId: string, chunk: string, seq: number];
-  verificationProgress: [taskId: string, checkName: string, status: 'passed' | 'failed' | 'skipped' | 'warning' | 'running'];
+  verificationProgress: [taskId: string, checkName: string, status: 'passed' | 'failed' | 'incomplete' | 'skipped' | 'warning' | 'running'];
   hookEvent: [event: HookEvent];
   commentAdded: [comment: AnchoredComment];
   commentUpdated: [comment: AnchoredComment];
@@ -128,12 +136,24 @@ export class OrchestrationService extends EventEmitter<{
   readonly git: GitService;
   readonly sessions: SessionManager;
   readonly verifier: VerificationEngine;
+  readonly previews: PreviewManager;
   private readonly binDir: string;
   private readonly apiUrl: string;
   private readonly enableSimulator: boolean;
   private providersCache: ProviderInfo[] = [];
   private scheduling = false;
+  private pendingTickProjects = new Set<string>();
+  private activeTickPromise: Promise<void> | null = null;
   private verifyingTasks = new Set<string>();
+  private recoveryContextsByTask = new Map<string, string>();
+  private previewFeedbackByTask = new Map<string, Array<{
+    note: string;
+    route?: string | null;
+    selector?: string | null;
+    contentDigest?: string | null;
+    previewUrl?: string | null;
+    createdAt?: number;
+  }>>();
   private closed = false;
 
   constructor(opts: {
@@ -141,6 +161,7 @@ export class OrchestrationService extends EventEmitter<{
     git: GitService;
     sessions: SessionManager;
     verifier: VerificationEngine;
+    previews?: PreviewManager;
     binDir: string;
     apiUrl: string;
     enableSimulator: boolean;
@@ -150,6 +171,9 @@ export class OrchestrationService extends EventEmitter<{
     this.git = opts.git;
     this.sessions = opts.sessions;
     this.verifier = opts.verifier;
+    this.previews = opts.previews ?? new PreviewManager(this.git, {
+      onChange: (projectId, reason) => this.notify(projectId, reason),
+    });
     this.binDir = opts.binDir;
     this.apiUrl = opts.apiUrl;
     this.enableSimulator = opts.enableSimulator;
@@ -176,7 +200,28 @@ export class OrchestrationService extends EventEmitter<{
 
   close(): void {
     this.closed = true;
+    this.pendingTickProjects.clear();
+    this.previews.stopAll();
     this.sessions.stopAll();
+  }
+
+  async closeAndWait(timeoutMs = 3000): Promise<void> {
+    const deadline = Date.now() + Math.max(100, timeoutMs);
+    this.closed = true;
+    this.pendingTickProjects.clear();
+    this.previews.stopAll();
+    await this.sessions.stopAllAndWait(timeoutMs);
+    const activeTick = this.activeTickPromise;
+    if (activeTick) {
+      const remainingMs = Math.max(100, deadline - Date.now());
+      await Promise.race([
+        activeTick.catch(() => {}),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, remainingMs);
+          timer.unref?.();
+        }),
+      ]);
+    }
   }
 
   private notify(projectId: string | null, reason: string): void {
@@ -196,14 +241,24 @@ export class OrchestrationService extends EventEmitter<{
     }
   }
 
-  async refreshProviders(): Promise<ProviderInfo[]> {
+  async refreshProviders(broadcast = true): Promise<ProviderInfo[]> {
     this.providersCache = await discoverProviders(this.enableSimulator);
+    if (broadcast) {
+      this.notify(null, 'providers-refreshed');
+    }
+    return this.providersCache;
+  }
+
+  async getProviders(refresh = false): Promise<ProviderInfo[]> {
+    if (refresh || !this.providersCache.length) {
+      return this.refreshProviders(refresh);
+    }
     return this.providersCache;
   }
 
   async snapshot(activeProjectId?: string | null): Promise<WorkspaceSnapshot> {
     if (!this.providersCache.length) {
-      await this.refreshProviders();
+      await this.refreshProviders(false);
     }
     const projects = this.db.listProjects();
     const resolvedProjectId = activeProjectId && projects.some((p) => p.id === activeProjectId)
@@ -305,10 +360,24 @@ export class OrchestrationService extends EventEmitter<{
     };
     this.db.upsertMission(mission);
 
-    const tasks = input.autoPropose === false ? [] : proposeTaskPlan(mission, this.providersCache, this.enableSimulator);
+    const repoProfile = inspectRepository(project.rootPath);
+    const planResult = input.autoPropose === false
+      ? null
+      : planMission(mission, this.providersCache, {
+          preferSimulator: false,
+          repoProfile,
+          rootPath: project.rootPath,
+        });
+    const tasks = planResult ? planResult.tasks : [];
     for (const t of tasks) this.db.upsertTask(t);
 
     if (tasks.length) {
+      const simNote = planResult?.providerSelection.isSimulator
+        ? ' Note: simulator provider selected — simulated output only.'
+        : '';
+      const warningNote = planResult?.warnings.length
+        ? ` Warnings: ${planResult.warnings.join(' ')}`
+        : '';
       const approval: ApprovalRequest = {
         id: randomUUID(),
         projectId: project.id,
@@ -317,7 +386,7 @@ export class OrchestrationService extends EventEmitter<{
         sessionId: null,
         kind: 'plan',
         title: `Approve mission plan: ${mission.title}`,
-        description: `${tasks.length} task(s) proposed across isolated Git worktrees. Review file ownership and dependencies before execution begins.`,
+        description: `${tasks.length} task(s) proposed across isolated Git worktrees. Review file ownership and dependencies before execution begins.${simNote}${warningNote}`,
         status: 'pending',
         requestedBy: 'FORGE Planner',
         decidedBy: null,
@@ -354,7 +423,9 @@ export class OrchestrationService extends EventEmitter<{
       description: input.description?.trim() || input.title.trim(),
       status: mission.status === 'active' ? 'queued' : 'pending-approval',
       priority: input.priority ?? 'normal',
-      providerId: input.providerId || (this.enableSimulator ? 'simulator' : 'claude'),
+      providerId: input.providerId
+        || this.providersCache.find((p) => p.installed && p.kind === 'cli' && !p.isSimulator)?.id
+        || 'claude',
       dependsOn: input.dependsOn ?? [],
       ownedPaths: (input.ownedPaths ?? []).map((p) => p.trim()).filter(Boolean),
       acceptanceCriteria: (input.acceptanceCriteria ?? []).map((c) => ({
@@ -401,6 +472,16 @@ export class OrchestrationService extends EventEmitter<{
       }
       patch = { ...patch, dependsOn: uniqueDeps };
     }
+    const scopeOrPlanChanged =
+      (patch.title !== undefined && patch.title.trim() !== task.title) ||
+      (patch.description !== undefined && patch.description !== task.description) ||
+      (patch.providerId !== undefined && patch.providerId !== task.providerId) ||
+      (patch.dependsOn !== undefined && JSON.stringify([...patch.dependsOn].sort()) !== JSON.stringify([...task.dependsOn].sort())) ||
+      (patch.ownedPaths !== undefined &&
+        JSON.stringify(patch.ownedPaths.map((p) => p.trim()).filter(Boolean).sort()) !== JSON.stringify([...task.ownedPaths].sort())) ||
+      patch.acceptanceCriteria !== undefined;
+
+    const now = Date.now();
     const updated: Task = {
       ...task,
       title: patch.title !== undefined ? patch.title.trim() : task.title,
@@ -419,13 +500,58 @@ export class OrchestrationService extends EventEmitter<{
             evidence: null,
           }))
         : task.acceptanceCriteria,
-      updatedAt: Date.now(),
+      updatedAt: now,
     };
+
+    // Editing scope/criteria/plan after approval or verification invalidates prior evidence
+    if (scopeOrPlanChanged && task.latestVerificationId) {
+      const reason = 'Task scope, criteria, or plan was edited after verification.';
+      this.markVerificationStale(task.latestVerificationId, reason);
+      updated.verificationStale = true;
+      updated.manualApprovalRequired = false;
+      if (task.status === 'review') {
+        updated.status = 'blocked';
+        updated.error = `${reason} Re-verify before merging.`;
+      }
+    }
+
     this.db.upsertTask(updated);
     await this.scanConflicts(task.projectId, task.missionId);
-    this.db.audit(task.projectId, actor, 'task.update', updated.title);
+    this.db.audit(task.projectId, actor, 'task.update', updated.title, scopeOrPlanChanged && task.latestVerificationId ? 'verification invalidated' : '');
     this.notify(task.projectId, 'task-updated');
     return updated;
+  }
+
+  private markVerificationStale(verificationId: string, reason: string): VerificationReport | null {
+    const report = this.db.getVerification(verificationId);
+    if (!report) return null;
+    report.stale = true;
+    report.staleReason = reason;
+    report.manualSignedOffBy = null;
+    report.manualSignedOffAt = null;
+    report.manualSignOffNote = null;
+    report.waivedChecks = [];
+    this.db.saveVerification(report);
+    return report;
+  }
+
+  invalidateTask(taskId: string, reason = 'Task invalidated manually — re-verification required.', actor = 'human'): { task: Task; verification: VerificationReport | null } {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const verification = task.latestVerificationId
+      ? this.markVerificationStale(task.latestVerificationId, reason)
+      : null;
+    task.verificationStale = Boolean(verification);
+    task.manualApprovalRequired = false;
+    if (task.status === 'review') {
+      task.status = 'blocked';
+      task.error = reason;
+    }
+    task.updatedAt = Date.now();
+    this.db.upsertTask(task);
+    this.db.audit(task.projectId, actor, 'task.invalidate', task.title, reason.slice(0, 200));
+    this.notify(task.projectId, 'task-invalidated');
+    return { task, verification };
   }
 
   async approveMission(missionId: string, actor = 'human', note?: string): Promise<Mission> {
@@ -455,9 +581,18 @@ export class OrchestrationService extends EventEmitter<{
       }
     }
 
-    // Move pending tasks to queued
+    // Move pending tasks to queued and capture planBaseline on first approval
     for (const t of this.db.listTasks(mission.projectId)) {
       if (t.missionId === missionId && (t.status === 'pending-approval' || t.status === 'draft')) {
+        if (!t.planBaseline) {
+          t.planBaseline = {
+            title: t.title,
+            description: t.description,
+            ownedPaths: [...t.ownedPaths],
+            dependsOn: [...t.dependsOn],
+            providerId: t.providerId,
+          };
+        }
         t.status = 'queued';
         t.updatedAt = now;
         this.db.upsertTask(t);
@@ -470,8 +605,99 @@ export class OrchestrationService extends EventEmitter<{
     return mission;
   }
 
+  // ---- Repository Profile, Plan Preview & Session Recovery ----
+  getRepoProfile(projectId: string): RepoProfile {
+    const project = this.db.getProject(projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    return inspectRepository(project.rootPath);
+  }
+
+  async getMissionPlanPreview(missionId: string): Promise<PlanPreview> {
+    const mission = this.db.getMission(missionId);
+    if (!mission) throw new ForgeError(404, 'Mission not found');
+    const project = this.db.getProject(mission.projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    if (!this.providersCache.length) await this.refreshProviders();
+    const tasks = this.db.listTasks(project.id).filter((t) => t.missionId === mission.id);
+    const repoProfile = inspectRepository(project.rootPath);
+    return buildPlanPreview({
+      mission,
+      tasks,
+      providers: this.providersCache,
+      repoProfile,
+      verifyConfig: project.verifyConfig,
+    });
+  }
+
+  async recoverSession(sessionId: string, actor = 'human', relaunch = false): Promise<RecoverSessionResponse> {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      throw new ForgeError(404, 'Session not found');
+    }
+    if (this.sessions.isRunning(sessionId)) {
+      return {
+        recovered: false,
+        session,
+        reason: 'Session is already running.',
+        recoveryContext: null,
+      };
+    }
+    const ctx = this.sessions.prepareRecoveryContext(sessionId);
+    if (!ctx) {
+      return {
+        recovered: false,
+        session,
+        reason: 'Unable to prepare recovery context for this session.',
+        recoveryContext: null,
+      };
+    }
+
+    if (ctx.taskId) {
+      this.recoveryContextsByTask.set(ctx.taskId, ctx.summaryMarkdown);
+      const task = this.db.getTask(ctx.taskId);
+      if (task) {
+        this.db.addMessage({
+          id: randomUUID(),
+          projectId: task.projectId,
+          missionId: task.missionId,
+          taskId: task.id,
+          fromKind: 'forge',
+          fromId: 'session-recovery',
+          fromName: 'Session Recovery',
+          toTarget: 'human',
+          kind: 'discovery',
+          body: `Prepared honest recovery context for stopped session ${sessionId.slice(0, 8)} (${ctx.interruptedReason}). Process is not running; relaunch to continue.`,
+          createdAt: Date.now(),
+        });
+        this.db.audit(task.projectId, actor, 'session.recover', sessionId, ctx.interruptedReason.slice(0, 200));
+        this.notify(task.projectId, 'session-recovered');
+        if (relaunch && (task.status === 'blocked' || task.status === 'failed' || task.status === 'cancelled')) {
+          const project = this.db.getProject(task.projectId);
+          const mission = this.db.getMission(task.missionId);
+          if (project) {
+            const newSession = await this.startTaskExecution(project, mission, task);
+            return {
+              recovered: true,
+              session: newSession,
+              reason: `Relaunched task in new session ${newSession.id.slice(0, 8)} with recovery context.`,
+              recoveryContext: ctx.summaryMarkdown,
+            };
+          }
+        }
+      }
+    }
+
+    return {
+      recovered: true,
+      session,
+      reason: ctx.interruptedReason,
+      recoveryContext: ctx.summaryMarkdown,
+    };
+  }
+
   // ---- Conflict Detection & Resolution ----
   async scanConflicts(projectId: string, missionId: string | null = null): Promise<void> {
+    if (this.closed) return;
     const project = this.db.getProject(projectId);
     if (!project) return;
     const tasks = this.db.listTasks(projectId);
@@ -484,6 +710,7 @@ export class OrchestrationService extends EventEmitter<{
       }
     }
     const mainDirty = project.isGitRepo ? await this.git.workspaceDirtyFiles(project.rootPath).catch(() => []) : [];
+    if (this.closed) return;
     const existing = this.db.listConflicts(projectId);
     const existingOpenIds = new Set(existing.filter((c) => c.status === 'open').map((c) => c.id));
     const detected = detectConflicts(tasks, liveChanges, mainDirty);
@@ -563,61 +790,103 @@ export class OrchestrationService extends EventEmitter<{
 
   // ---- Scheduler & Execution ----
   async tick(projectId: string): Promise<void> {
-    if (this.closed || this.scheduling) return;
+    if (this.closed) return;
+    if (this.scheduling) {
+      this.pendingTickProjects.add(projectId);
+      return;
+    }
     this.scheduling = true;
-    try {
-      const project = this.db.getProject(projectId);
-      if (!project) return;
-      const missions = this.db.listMissions(projectId).filter((m) => m.status === 'active');
-      const allTasks = this.db.listTasks(projectId);
-      const taskById = new Map(allTasks.map((t) => [t.id, t]));
+    const run = (async () => {
+      try {
+        const project = this.db.getProject(projectId);
+        if (!project) return;
+        const missions = this.db.listMissions(projectId).filter((m) => m.status === 'active');
+        const allTasks = this.db.listTasks(projectId);
+        const taskById = new Map(allTasks.map((t) => [t.id, t]));
 
-      for (const mission of missions) {
-        const missionTasks = allTasks.filter((t) => t.missionId === mission.id);
-        const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
-        let availableSlots = Math.max(0, mission.maxConcurrent - activeCount);
+        for (const mission of missions) {
+          if (this.closed) return;
+          const missionTasks = allTasks.filter((t) => t.missionId === mission.id);
+          const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
+          let availableSlots = Math.max(0, mission.maxConcurrent - activeCount);
 
-        const ready = missionTasks
-          .filter((t) => t.status === 'queued' || t.status === 'repair')
-          .filter((t) => t.dependsOn.every((depId) => {
-            const dep = taskById.get(depId);
-            return dep && DEP_SATISFIED.has(dep.status);
-          }))
-          .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt - b.createdAt);
+          // Dependency integrity: a parent MUST be merged ('done' with mergedCommit) before a child starts
+          // so the child's worktree receives the parent's changes from defaultBranch.
+          const ready = missionTasks
+            .filter((t) => t.status === 'queued' || t.status === 'repair')
+            .filter((t) => checkDependencies(t, taskById).satisfied)
+            .sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt - b.createdAt);
 
-        for (const task of ready) {
-          if (availableSlots <= 0) break;
-          // Refuse to auto-start a task with an open high-severity ownership conflict against a running task
-          const openConflicts = this.db.listConflicts(projectId).filter(
-            (c) => c.status === 'open' && c.kind === 'file-ownership' && c.taskIds.includes(task.id),
-          );
-          const runningOverlap = openConflicts.some((c) =>
-            c.taskIds.some((id) => id !== task.id && taskById.get(id)?.status === 'running'),
-          );
-          if (runningOverlap) continue;
+          for (const task of ready) {
+            if (this.closed) return;
+            if (availableSlots <= 0) break;
+            // Refuse to auto-start a task with an open high-severity ownership conflict against a running task
+            const openConflicts = this.db.listConflicts(projectId).filter(
+              (c) => c.status === 'open' && c.kind === 'file-ownership' && c.taskIds.includes(task.id),
+            );
+            const runningOverlap = openConflicts.some((c) =>
+              c.taskIds.some((id) => id !== task.id && taskById.get(id)?.status === 'running'),
+            );
+            if (runningOverlap) continue;
 
-          availableSlots -= 1;
-          await this.startTaskExecution(project, mission, task);
+            // Record latest merged prerequisite commit if this task depends on parent tasks
+            const depCheck = checkDependencies(task, taskById);
+            if (depCheck.prerequisiteCommit) {
+              task.prerequisiteCommit = depCheck.prerequisiteCommit;
+            }
+
+            availableSlots -= 1;
+            try {
+              await this.startTaskExecution(project, mission, task);
+              if (this.closed) return;
+            } catch (err) {
+              if (this.closed) return;
+              task.status = 'blocked';
+              task.error = err instanceof Error ? err.message : 'Failed to start task execution.';
+              task.updatedAt = Date.now();
+              this.db.upsertTask(task);
+              this.notify(project.id, 'task-blocked');
+            }
+          }
+
+          if (this.closed) return;
+          // Check mission completion
+          const refreshed = this.db.listTasks(projectId).filter((t) => t.missionId === mission.id);
+          if (refreshed.length > 0 && refreshed.every((t) => t.status === 'done' || t.status === 'cancelled')) {
+            mission.status = 'completed';
+            mission.updatedAt = Date.now();
+            this.db.upsertMission(mission);
+          }
         }
-
-        // Check mission completion
-        const refreshed = this.db.listTasks(projectId).filter((t) => t.missionId === mission.id);
-        if (refreshed.length > 0 && refreshed.every((t) => t.status === 'done' || t.status === 'cancelled')) {
-          mission.status = 'completed';
-          mission.updatedAt = Date.now();
-          this.db.upsertMission(mission);
+      } finally {
+        this.scheduling = false;
+        if (this.activeTickPromise) {
+          this.activeTickPromise = null;
+        }
+        if (!this.closed && this.pendingTickProjects.size > 0) {
+          const nextProjectId = this.pendingTickProjects.values().next().value;
+          if (nextProjectId) {
+            this.pendingTickProjects.delete(nextProjectId);
+            void this.tick(nextProjectId).catch(() => {});
+          }
         }
       }
-    } finally {
-      this.scheduling = false;
-    }
+    })();
+    this.activeTickPromise = run;
+    await run;
   }
 
   async startTaskExecution(project: Project, mission: Mission | null, task: Task): Promise<AgentSession> {
+    if (!task.providerId || task.providerId === 'unassigned') {
+      throw new ForgeError(409, 'Task has no assigned provider. Choose an installed CLI provider or explicitly opt into the simulator before launching.');
+    }
     const repair = task.status === 'repair';
     const wtName = task.worktreeName ?? `${slugify(task.title)}-${task.id.slice(0, 6)}`;
     const branchName = task.branchName ?? `forge/${wtName}`;
     const wt = await this.git.createWorktree(project.rootPath, wtName, branchName, project.defaultBranch);
+    if (this.closed) {
+      throw new Error('Orchestration service is closed');
+    }
 
     task.worktreeName = wt.worktreeName;
     task.worktreePath = wt.worktreePath;
@@ -632,18 +901,41 @@ export class OrchestrationService extends EventEmitter<{
       ? this.db.listVerifications(project.id).find((v) => v.id === task.latestVerificationId) ?? null
       : null;
 
+    const missionTasks = this.db.listTasks(project.id).filter((t) => t.missionId === task.missionId);
+    const prerequisiteCommits = task.dependsOn
+      .map((depId) => missionTasks.find((t) => t.id === depId))
+      .filter((dep): dep is Task => Boolean(dep && dep.mergedCommit))
+      .map((dep) => ({
+        taskId: dep.id,
+        title: dep.title,
+        mergedCommit: dep.mergedCommit!,
+        summary: dep.summary,
+      }));
+    const recoveryContextMarkdown = this.recoveryContextsByTask.get(task.id) ?? null;
+    if (recoveryContextMarkdown) this.recoveryContextsByTask.delete(task.id);
+
+    const sessionId = randomUUID();
+    const briefRelPath = `.forge/agents/${sessionBriefFileName(sessionId)}`;
+    const hookUrl = `${this.apiUrl.replace(/\/+$/, '')}/api/hooks`;
+
     const briefMarkdown = buildAgentBrief({
       project,
       mission,
       task,
-      allTasks: this.db.listTasks(project.id).filter((t) => t.missionId === task.missionId),
+      allTasks: missionTasks,
       context: this.db.listContext(project.id),
       messages: this.db.listMessages(project.id).filter((m) => !m.taskId || m.taskId === task.id),
       lastVerification,
+      prerequisiteCommits,
+      recoveryContextMarkdown,
+      previewFeedback: this.previewFeedbackByTask.get(task.id) ?? [],
+      sessionId,
+      hookUrl,
     });
 
     const token = generateToken('fa');
     const session = this.sessions.start({
+      sessionId,
       projectId: project.id,
       missionId: task.missionId,
       taskId: task.id,
@@ -653,7 +945,7 @@ export class OrchestrationService extends EventEmitter<{
       worktreeName: wt.worktreeName,
       branchName: wt.branchName,
       briefMarkdown,
-      oneLinePrompt: buildOneLinePrompt(task, `.forge/agents/brief.md`, repair),
+      oneLinePrompt: buildOneLinePrompt(task, briefRelPath, repair),
       agentToken: token,
       apiUrl: this.apiUrl,
       binDir: this.binDir,
@@ -700,14 +992,45 @@ export class OrchestrationService extends EventEmitter<{
     return task;
   }
 
-  async retryTask(taskId: string, actor = 'human'): Promise<Task> {
+  async retryTask(taskId: string, providerId?: string, actor = 'human'): Promise<Task> {
     const task = this.db.getTask(taskId);
     if (!task) throw new ForgeError(404, 'Task not found');
+
+    let switchedDetail = '';
+    if (providerId !== undefined) {
+      const trimmed = providerId.trim();
+      const target = trimmed ? findProvider(trimmed) : undefined;
+      if (!target) {
+        throw new ForgeError(400, `Unknown provider: ${providerId}`);
+      }
+      if (target.id === 'simulator' && !this.enableSimulator) {
+        throw new ForgeError(400, 'Simulator provider is disabled');
+      }
+      if (target.id !== task.providerId) {
+        const prevProvider = task.providerId;
+        task.providerId = target.id;
+        switchedDetail = `${prevProvider} -> ${target.id}`;
+        this.db.addMessage({
+          id: randomUUID(),
+          projectId: task.projectId,
+          missionId: task.missionId,
+          taskId: task.id,
+          fromKind: 'forge',
+          fromId: 'orchestrator',
+          fromName: 'FORGE',
+          toTarget: 'all',
+          kind: 'message',
+          body: `Switched harness for "${task.title}": ${prevProvider} -> ${target.id} (by ${actor})`,
+          createdAt: Date.now(),
+        });
+      }
+    }
+
     task.status = task.latestVerificationId ? 'repair' : 'queued';
     task.error = null;
     task.updatedAt = Date.now();
     this.db.upsertTask(task);
-    this.db.audit(task.projectId, actor, 'task.retry', task.title);
+    this.db.audit(task.projectId, actor, 'task.retry', task.title, switchedDetail);
     this.notify(task.projectId, 'task-retried');
     void this.tick(task.projectId);
     return task;
@@ -749,6 +1072,7 @@ export class OrchestrationService extends EventEmitter<{
 
       // Record verification message in task feed
       const failedChecks = report.checks.filter((c) => c.status === 'failed');
+      const incompleteReasons = report.incompleteReasons ?? [];
       this.db.addMessage({
         id: randomUUID(),
         projectId: project.id,
@@ -761,19 +1085,39 @@ export class OrchestrationService extends EventEmitter<{
         kind: 'verification',
         body: report.overallStatus === 'passed'
           ? `Verification PASSED (attempt ${report.attempt}): ${report.changedFiles.length} file(s), +${report.insertions}/-${report.deletions}. Ready for human diff review.`
-          : `Verification FAILED (attempt ${report.attempt}): ${failedChecks.map((c) => c.name).join(', ')}.`,
+          : report.overallStatus === 'incomplete'
+            ? `Verification INCOMPLETE (attempt ${report.attempt}): ${incompleteReasons.join(' ') || 'Requires manual sign-off.'} Explicit human sign-off tied to content digest ${report.contentDigest?.slice(0, 12) ?? 'n/a'} is required before merging.`
+            : `Verification FAILED (attempt ${report.attempt}): ${failedChecks.map((c) => c.name).join(', ')}.`,
         createdAt: Date.now(),
       });
 
       if (report.overallStatus === 'passed') {
         task.status = 'review';
+        task.verificationStale = false;
+        task.manualApprovalRequired = false;
         task.error = null;
         if (task.sessionId) this.sessions.setState(task.sessionId, 'completed');
+      } else if (report.overallStatus === 'incomplete') {
+        task.status = 'review';
+        task.verificationStale = Boolean(report.stale);
+        task.manualApprovalRequired = true;
+        task.error = null;
+        if (task.sessionId) this.sessions.setState(task.sessionId, 'completed');
+      } else if (report.mutatedDuringVerification) {
+        task.status = 'failed';
+        task.verificationStale = true;
+        task.manualApprovalRequired = false;
+        task.error = report.staleReason ?? 'Worktree mutated during verification.';
+        if (task.sessionId) this.sessions.setState(task.sessionId, 'failed');
       } else if (project.verifyConfig.autoRepair && task.attempts < Math.min(task.maxAttempts, project.verifyConfig.maxRepairAttempts)) {
         task.status = 'repair';
+        task.verificationStale = false;
+        task.manualApprovalRequired = false;
         task.error = `Verification failed: ${failedChecks.map((c) => c.name).join(', ')}. Returning to agent for repair.`;
       } else {
         task.status = 'failed';
+        task.verificationStale = false;
+        task.manualApprovalRequired = false;
         task.error = `Verification failed after ${task.attempts} attempt(s): ${failedChecks.map((c) => c.name).join(', ')}.`;
         if (task.sessionId) this.sessions.setState(task.sessionId, 'failed');
       }
@@ -793,11 +1137,14 @@ export class OrchestrationService extends EventEmitter<{
         targetPath: task.ownedPaths[0] ?? null,
         command: null,
         summary: `Verification ${report.overallStatus.toUpperCase()} (attempt ${report.attempt}): ${report.changedFiles.length} file(s), +${report.insertions}/-${report.deletions}`,
-        decision: report.overallStatus === 'passed' ? 'allow' : 'deny',
+        decision: report.overallStatus === 'passed' ? 'allow' : report.overallStatus === 'incomplete' ? 'ask' : 'deny',
         approvalId: null,
         payloadJson: JSON.stringify({
           verificationId: report.id,
           overallStatus: report.overallStatus,
+          contentDigest: report.contentDigest,
+          baseCommit: report.baseCommit,
+          incompleteReasons: report.incompleteReasons,
           scopeViolations: report.scopeViolations,
           secretFindings: report.secretFindings,
         }),
@@ -811,6 +1158,252 @@ export class OrchestrationService extends EventEmitter<{
     } finally {
       this.verifyingTasks.delete(taskId);
     }
+  }
+
+  async signOffVerification(
+    taskId: string,
+    req: SignOffVerificationRequest,
+    actor = 'human',
+  ): Promise<VerificationReport> {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const project = this.db.getProject(task.projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    if (!task.latestVerificationId) {
+      throw new ForgeError(409, 'Task has no verification report to sign off.');
+    }
+    const report = this.db.getVerification(task.latestVerificationId);
+    if (!report) throw new ForgeError(409, 'Latest verification report not found.');
+    if (report.stale || task.verificationStale) {
+      throw new ForgeError(409, `Verification evidence is stale (${report.staleReason ?? 're-verify required'}). Cannot sign off stale evidence.`);
+    }
+    if (report.overallStatus === 'failed') {
+      throw new ForgeError(409, 'Failed verification cannot be manually signed off. Fix failures and re-verify.');
+    }
+    if (!req.contentDigest || !report.contentDigest || req.contentDigest !== report.contentDigest) {
+      throw new ForgeError(400, 'Sign-off must specify the exact contentDigest of the verification report.');
+    }
+    if (!task.worktreePath) {
+      throw new ForgeError(409, 'Task has no worktree to validate snapshot against.');
+    }
+
+    const live = await this.git.computeWorktreeSnapshot(task.worktreePath, project.defaultBranch);
+    if (live.contentDigest !== report.contentDigest) {
+      this.markVerificationStale(report.id, 'Worktree content changed after verification.');
+      task.verificationStale = true;
+      task.manualApprovalRequired = false;
+      task.updatedAt = Date.now();
+      this.db.upsertTask(task);
+      this.notify(project.id, 'verification-stale');
+      throw new ForgeError(409, 'Worktree content changed since verification. Re-verify before signing off.');
+    }
+    if (report.baseCommit && live.baseCommit !== report.baseCommit) {
+      this.markVerificationStale(report.id, `Base branch '${project.defaultBranch}' moved after verification.`);
+      task.verificationStale = true;
+      task.manualApprovalRequired = false;
+      task.updatedAt = Date.now();
+      this.db.upsertTask(task);
+      this.notify(project.id, 'verification-stale');
+      throw new ForgeError(409, `Base branch '${project.defaultBranch}' moved since verification. Re-verify before signing off.`);
+    }
+
+    const now = Date.now();
+    const note = req.note?.trim() || 'Explicit manual sign-off for incomplete verification checks.';
+    const waivedIds = req.waivedCheckIds?.length
+      ? new Set(req.waivedCheckIds)
+      : new Set(report.checks.filter((c) => c.status === 'incomplete').map((c) => c.id));
+    report.manualSignedOffBy = actor;
+    report.manualSignedOffAt = now;
+    report.manualSignOffNote = note;
+    report.waivedChecks = report.checks
+      .filter((c) => c.status === 'incomplete' && waivedIds.has(c.id))
+      .map((c) => ({ checkId: c.id, waivedBy: actor, waivedAt: now, reason: note }));
+    this.db.saveVerification(report);
+
+    task.manualApprovalRequired = false;
+    task.updatedAt = now;
+    this.db.upsertTask(task);
+    this.db.audit(project.id, actor, 'verify.sign-off', task.title, `digest=${report.contentDigest.slice(0, 12)}`);
+    this.notify(project.id, 'verification-signed-off');
+    return report;
+  }
+
+  // ---- Scoped Read-Only File Browsing ----
+  async listProjectFiles(projectId: string): Promise<ScopedFileEntry[]> {
+    const project = this.db.getProject(projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    const modified = project.isGitRepo
+      ? new Set(await this.git.workspaceDirtyFiles(project.rootPath).catch(() => []))
+      : undefined;
+    return listScopedFiles(project.rootPath, { modifiedPaths: modified });
+  }
+
+  async listTaskFiles(taskId: string): Promise<ScopedFileEntry[]> {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const project = this.db.getProject(task.projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    const root = task.worktreePath ?? project.rootPath;
+    const modified = task.worktreePath && project.isGitRepo
+      ? new Set(await this.git.changedFiles(task.worktreePath, project.defaultBranch).catch(() => []))
+      : undefined;
+    return listScopedFiles(root, {
+      isInScope: (rel) => pathMatchesScope(rel, task.ownedPaths),
+      modifiedPaths: modified,
+    });
+  }
+
+  async readTaskFile(taskId: string, relPath: string): Promise<ScopedFileContent> {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const project = this.db.getProject(task.projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    const root = task.worktreePath ?? project.rootPath;
+    return readScopedFile(root, relPath, {
+      isInScope: (rel) => pathMatchesScope(rel, task.ownedPaths),
+    });
+  }
+
+  // ---- Mission-Aware Guarded Localhost Preview ----
+  detectTaskPreviewCommands(taskId: string): PreviewCommandDiscovery {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const project = this.db.getProject(task.projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    const root = task.worktreePath ?? project.rootPath;
+    return this.previews.detectCommands(root);
+  }
+
+  async getTaskPreview(taskId: string): Promise<PreviewSession | null> {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    return this.previews.getPreview(taskId);
+  }
+
+  async listPreviews(): Promise<PreviewSession[]> {
+    return this.previews.listPreviews();
+  }
+
+  async startTaskPreview(taskId: string, req: StartPreviewRequest, actor = 'human'): Promise<PreviewSession> {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const project = this.db.getProject(task.projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    const root = task.worktreePath ?? project.rootPath;
+    const session = await this.previews.startPreview(task, root, project.defaultBranch, req);
+    this.db.audit(project.id, actor, 'preview.start', task.title, `${session.command} ${session.args.join(' ')} @ ${session.url ?? 'unknown'}`.slice(0, 200));
+    return session;
+  }
+
+  async stopTaskPreview(taskId: string, actor = 'human'): Promise<PreviewSession | null> {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const stopped = await this.previews.stopPreview(taskId);
+    if (stopped) {
+      this.db.audit(task.projectId, actor, 'preview.stop', task.title, stopped.id);
+    }
+    return stopped;
+  }
+
+  async restartTaskPreview(taskId: string, actor = 'human'): Promise<PreviewSession> {
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const project = this.db.getProject(task.projectId);
+    if (!project) throw new ForgeError(404, 'Project not found');
+    const root = task.worktreePath ?? project.rootPath;
+    const restarted = await this.previews.restartPreview(task, root, project.defaultBranch);
+    this.db.audit(project.id, actor, 'preview.restart', task.title, restarted.url ?? '');
+    return restarted;
+  }
+
+  async submitPreviewFeedback(
+    taskId: string,
+    req: PreviewFeedbackRequest,
+    author: { id: string; name: string; role: RoomRole },
+  ): Promise<PreviewFeedbackResponse> {
+    const note = req.note?.trim();
+    if (!note) throw new ForgeError(400, 'Preview feedback note is required.');
+    const task = this.db.getTask(taskId);
+    if (!task) throw new ForgeError(404, 'Task not found');
+    const preview = await this.previews.getPreview(taskId);
+    const now = Date.now();
+    const digest = preview?.contentDigest ?? null;
+    const previewUrl = preview?.url ?? null;
+
+    const metaParts: string[] = [];
+    if (req.route?.trim()) metaParts.push(`route=${req.route.trim()}`);
+    if (req.selector?.trim()) metaParts.push(`selector=${req.selector.trim()}`);
+    if (previewUrl) metaParts.push(`url=${previewUrl}`);
+    if (digest) metaParts.push(`digest=${digest.slice(0, 12)}`);
+    const fullBody = metaParts.length
+      ? `[Preview Feedback · ${metaParts.join(' · ')}] ${note}`
+      : `[Preview Feedback] ${note}`;
+
+    const comment = this.addComment(
+      {
+        projectId: task.projectId,
+        missionId: task.missionId,
+        taskId: task.id,
+        targetType: 'task',
+        targetId: task.id,
+        filePath: req.route?.trim() || null,
+        body: fullBody,
+        sendToAgent: false,
+      },
+      { id: author.id, name: author.name, role: author.role },
+    );
+
+    const msg = this.sendMessage(
+      {
+        projectId: task.projectId,
+        missionId: task.missionId,
+        taskId: task.id,
+        toTarget: task.sessionId ?? task.id,
+        kind: 'message',
+        body: fullBody,
+      },
+      { kind: 'human', id: author.id, name: author.name },
+    );
+
+    const existingList = this.previewFeedbackByTask.get(task.id) ?? [];
+    existingList.push({
+      note,
+      route: req.route?.trim() || null,
+      selector: req.selector?.trim() || null,
+      contentDigest: digest,
+      previewUrl,
+      createdAt: now,
+    });
+    this.previewFeedbackByTask.set(task.id, existingList.slice(-20));
+
+    let verificationInvalidated = false;
+    let repairTriggered = false;
+    if (req.triggerRepair) {
+      if (task.latestVerificationId) {
+        this.markVerificationStale(task.latestVerificationId, `Invalidated by preview feedback from ${author.name}: ${note.slice(0, 160)}`);
+        verificationInvalidated = true;
+      }
+      task.verificationStale = verificationInvalidated || Boolean(task.verificationStale);
+      task.manualApprovalRequired = false;
+      task.status = 'repair';
+      task.error = `Preview feedback repair requested: ${note.slice(0, 300)}${req.route?.trim() ? ` (route: ${req.route.trim()})` : ''}${req.selector?.trim() ? ` (selector: ${req.selector.trim()})` : ''}`;
+      task.updatedAt = now;
+      this.db.upsertTask(task);
+      repairTriggered = true;
+      this.db.audit(task.projectId, author.name, 'preview.feedback-repair', task.title, fullBody.slice(0, 200));
+    } else {
+      this.db.audit(task.projectId, author.name, 'preview.feedback', task.title, fullBody.slice(0, 200));
+    }
+
+    this.notify(task.projectId, repairTriggered ? 'preview-feedback-repair' : 'preview-feedback');
+    return {
+      commentId: comment.id,
+      messageId: msg.id,
+      preview,
+      verificationInvalidated,
+      repairTriggered,
+      taskStatus: task.status,
+    };
   }
 
   // ---- Review & Explicit Human Merge ----
@@ -832,7 +1425,18 @@ export class OrchestrationService extends EventEmitter<{
     return this.git.diffWorktreeFile(project.rootPath, task.worktreeName, project.defaultBranch, filePath, task.mergedCommit);
   }
 
-  async mergeTask(taskId: string, confirm: boolean, commitMessage?: string, actor = 'human'): Promise<{ task: Task; commitHash: string }> {
+  async mergeTask(
+    taskId: string,
+    confirm: boolean,
+    commitMessage?: string,
+    actor = 'human',
+    opts?: {
+      expectedContentDigest?: string;
+      expectedBaseCommit?: string;
+      manualSignOff?: boolean;
+      signOffNote?: string;
+    },
+  ): Promise<{ task: Task; commitHash: string }> {
     if (confirm !== true) {
       throw new ForgeError(400, 'Explicit human confirmation (confirm: true) is required before merging.');
     }
@@ -846,8 +1450,86 @@ export class OrchestrationService extends EventEmitter<{
     if (task.status !== 'review') {
       throw new ForgeError(409, `Task must pass verification and be in "review" state before merging (current: ${task.status}).`);
     }
+    if (!task.latestVerificationId) {
+      throw new ForgeError(409, 'Task has no verification report. Run verification before merging.');
+    }
+    const report = this.db.getVerification(task.latestVerificationId);
+    if (!report) {
+      throw new ForgeError(409, 'Latest verification report not found. Re-verify before merging.');
+    }
+    if (report.stale || task.verificationStale) {
+      throw new ForgeError(409, `Verification evidence is stale: ${report.staleReason ?? 're-verify required before merging.'}`);
+    }
+    if (report.overallStatus === 'failed') {
+      throw new ForgeError(409, 'Verification failed; fix issues and re-verify before merging.');
+    }
+    if (!report.contentDigest) {
+      throw new ForgeError(409, 'Verification report is missing contentDigest binding. Re-verify before merging.');
+    }
 
-    await this.git.commitAllInWorktree(task.worktreePath, `forge(${task.id.slice(0, 8)}): ${task.title}`);
+    // Recompute exact live snapshot of the worktree & base branch BEFORE merging (never commit unverified files!)
+    const live = await this.git.computeWorktreeSnapshot(task.worktreePath, project.defaultBranch);
+    if (live.contentDigest !== report.contentDigest) {
+      this.markVerificationStale(report.id, 'Worktree content changed after verification (added, modified, or deleted file).');
+      task.verificationStale = true;
+      task.manualApprovalRequired = false;
+      task.updatedAt = Date.now();
+      this.db.upsertTask(task);
+      this.notify(project.id, 'verification-stale');
+      throw new ForgeError(
+        409,
+        `Worktree content changed since verification (expected ${report.contentDigest.slice(0, 12)}, got ${live.contentDigest.slice(0, 12)}). Re-verify before merging.`,
+      );
+    }
+    if (report.baseCommit && live.baseCommit !== report.baseCommit) {
+      this.markVerificationStale(report.id, `Base branch '${project.defaultBranch}' moved since verification.`);
+      task.verificationStale = true;
+      task.manualApprovalRequired = false;
+      task.updatedAt = Date.now();
+      this.db.upsertTask(task);
+      this.notify(project.id, 'verification-stale');
+      throw new ForgeError(
+        409,
+        `Base branch '${project.defaultBranch}' moved since verification (expected ${report.baseCommit.slice(0, 12)}, got ${live.baseCommit.slice(0, 12)}). Re-verify against the current base before merging.`,
+      );
+    }
+    if (report.configDigest && report.configDigest !== computeConfigDigest(project, task)) {
+      this.markVerificationStale(report.id, 'Task scope, criteria, or verification config changed since verification.');
+      task.verificationStale = true;
+      task.manualApprovalRequired = false;
+      task.updatedAt = Date.now();
+      this.db.upsertTask(task);
+      this.notify(project.id, 'verification-stale');
+      throw new ForgeError(409, 'Task scope, criteria, or verification config changed since verification. Re-verify before merging.');
+    }
+    if (opts?.expectedContentDigest && opts.expectedContentDigest !== live.contentDigest) {
+      throw new ForgeError(409, 'expectedContentDigest does not match the current worktree snapshot.');
+    }
+    if (opts?.expectedBaseCommit && opts.expectedBaseCommit !== live.baseCommit) {
+      throw new ForgeError(409, 'expectedBaseCommit does not match the current base branch commit.');
+    }
+
+    if (report.overallStatus === 'incomplete') {
+      const signedOff = Boolean(report.manualSignedOffBy && report.manualSignedOffAt);
+      if (!signedOff) {
+        if (opts?.manualSignOff === true && opts?.expectedContentDigest === live.contentDigest) {
+          await this.signOffVerification(
+            taskId,
+            { contentDigest: live.contentDigest, note: opts.signOffNote },
+            actor,
+          );
+        } else {
+          throw new ForgeError(
+            409,
+            `Verification is incomplete and requires explicit manual sign-off for contentDigest ${report.contentDigest.slice(0, 12)} before merging.`,
+          );
+        }
+      }
+    }
+
+    if (!live.cleanWorkingTree) {
+      await this.git.commitAllInWorktree(task.worktreePath, `forge(${task.id.slice(0, 8)}): ${task.title}`);
+    }
     const message = commitMessage?.trim() || `merge(forge): ${task.title} [${task.id.slice(0, 8)}]`;
     const res = await this.git.mergeBranch(project.rootPath, task.branchName, project.defaultBranch, message);
     if (!res.merged || !res.commitHash) {
@@ -858,9 +1540,11 @@ export class OrchestrationService extends EventEmitter<{
     task.status = 'done';
     task.mergedAt = now;
     task.mergedCommit = res.commitHash;
+    task.verificationStale = false;
+    task.manualApprovalRequired = false;
     task.updatedAt = now;
     this.db.upsertTask(task);
-    this.db.audit(project.id, actor, 'task.merge', task.title, `commit=${res.commitHash}`);
+    this.db.audit(project.id, actor, 'task.merge', task.title, `commit=${res.commitHash} digest=${live.contentDigest.slice(0, 12)}`);
     await this.scanConflicts(project.id, task.missionId);
     this.notify(project.id, 'task-merged');
     void this.tick(project.id);
@@ -943,11 +1627,33 @@ export class OrchestrationService extends EventEmitter<{
     return { task, ownedPaths: task.ownedPaths, siblingTasks };
   }
 
-  recordHandoff(
-    input: CreateHandoffRequest,
+  async recordHandoff(
+    input: RecordHandoffInput,
     from: { name: string; kind: ParticipantKind; sessionId?: string | null },
-  ): HandoffRecord {
+  ): Promise<HandoffRecord> {
     const task = input.taskId ? this.db.getTask(input.taskId) : null;
+    const shouldSwitch = input.switchHarness === true;
+
+    let targetProviderId: string | null = null;
+    if (shouldSwitch) {
+      if (!input.taskId) {
+        throw new ForgeError(400, 'taskId is required when switchHarness is true');
+      }
+      if (!task) {
+        throw new ForgeError(404, 'Task not found');
+      }
+      const explicitCandidate = (input.toProvider ?? input.toAgent ?? '').trim();
+      const rawCandidate = (explicitCandidate || input.toName.trim()).toLowerCase();
+      const targetProvider = rawCandidate ? findProvider(rawCandidate) : undefined;
+      if (!targetProvider) {
+        throw new ForgeError(400, `Unknown target provider for harness switch: ${explicitCandidate || input.toName}`);
+      }
+      if (targetProvider.id === 'simulator' && !this.enableSimulator) {
+        throw new ForgeError(400, 'Simulator provider is disabled');
+      }
+      targetProviderId = targetProvider.id;
+    }
+
     const now = Date.now();
     const handoff: HandoffRecord = {
       id: randomUUID(),
@@ -966,6 +1672,7 @@ export class OrchestrationService extends EventEmitter<{
     };
     this.db.addHandoff(handoff);
 
+    const decisionsSuffix = handoff.decisions.length ? ` Decisions: ${handoff.decisions.join('; ')}` : '';
     // Emit handoff message in room feed
     this.db.addMessage({
       id: randomUUID(),
@@ -977,7 +1684,7 @@ export class OrchestrationService extends EventEmitter<{
       fromName: from.name,
       toTarget: 'all',
       kind: 'handoff',
-      body: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}${handoff.branchName ? ` (branch: ${handoff.branchName})` : ''}`.slice(0, 4000),
+      body: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}${decisionsSuffix}${handoff.branchName ? ` (branch: ${handoff.branchName})` : ''}`.slice(0, 4000),
       createdAt: now,
     });
 
@@ -995,7 +1702,14 @@ export class OrchestrationService extends EventEmitter<{
       summary: `Handoff ${handoff.fromName} → ${handoff.toName}: ${handoff.summary}`.slice(0, 500),
       decision: 'allow',
       approvalId: null,
-      payloadJson: JSON.stringify({ handoffId: handoff.id, toName: handoff.toName, toKind: handoff.toKind, branchName: handoff.branchName }),
+      payloadJson: JSON.stringify({
+        handoffId: handoff.id,
+        toName: handoff.toName,
+        toKind: handoff.toKind,
+        branchName: handoff.branchName,
+        switchHarness: shouldSwitch,
+        targetProviderId,
+      }),
       durationMs: 0,
       createdAt: now,
     });
@@ -1005,6 +1719,26 @@ export class OrchestrationService extends EventEmitter<{
       this.emit('handoffCreated', handoff);
     }
     this.notify(handoff.projectId, 'handoff-created');
+
+    if (shouldSwitch && task && targetProviderId) {
+      const prevProvider = task.providerId;
+      const activeSessionId = task.sessionId ?? from.sessionId ?? null;
+      // Transition to queued before stopping the previous session so handleSessionExit does not mark the task failed.
+      task.providerId = targetProviderId;
+      task.status = 'queued';
+      task.error = null;
+      task.updatedAt = Date.now();
+      this.db.upsertTask(task);
+
+      if (activeSessionId && this.sessions.isRunning(activeSessionId)) {
+        await this.sessions.stopAndWait(activeSessionId, 3000);
+      }
+
+      this.db.audit(task.projectId, from.name, 'task.switch-harness', task.title, `${prevProvider} -> ${targetProviderId}`);
+      this.notify(task.projectId, 'harness-switched');
+      void this.tick(task.projectId);
+    }
+
     return handoff;
   }
 

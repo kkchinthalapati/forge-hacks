@@ -2,9 +2,9 @@ import React, { useMemo, useState } from 'react';
 import type { Mission, ProviderInfo, Task, TaskPriority } from '@forge/protocol';
 import { AlertTriangle } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { taskStatusMeta } from '../lib/status.ts';
+import { isSimulatorProvider, providerReadinessMeta, taskStatusMeta } from '../lib/status.ts';
 import { dependents, pathsOverlap } from '../lib/workflow.ts';
-import { Button, Dot, Field, Modal, Segmented, cx } from './ui.tsx';
+import { Button, Dot, Field, Modal, Segmented, SimulatorBadge, cx } from './ui.tsx';
 
 interface TaskEditorProps {
   mission: Mission;
@@ -170,14 +170,24 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Agent">
           {(id) => (
-            <select id={id} className="field" value={providerId} onChange={(e) => setProviderId(e.target.value)}>
-              {providers.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.kind === 'simulator' ? ' (offline demo)' : p.installed ? '' : ' — not installed'}
-                </option>
-              ))}
-            </select>
+            <div className="space-y-1.5">
+              <select id={id} className="field" value={providerId} onChange={(e) => setProviderId(e.target.value)}>
+                {providers.map((p) => {
+                  const rm = providerReadinessMeta(p);
+                  return (
+                    <option key={p.id} value={p.id}>
+                      {p.name} — {rm.label}
+                    </option>
+                  );
+                })}
+              </select>
+              {isSimulatorProvider(providerId, providers) && (
+                <div className="flex items-center gap-2 text-[11.5px] text-warn">
+                  <SimulatorBadge />
+                  <span>Offline demo output — not real AI execution.</span>
+                </div>
+              )}
+            </div>
           )}
         </Field>
         <div>
@@ -185,6 +195,13 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
           <Segmented label="Priority" value={priority} options={PRIORITIES} onChange={setPriority} />
         </div>
       </div>
+
+      {!isNew && task?.latestVerificationId && (
+        <div className="flex items-start gap-2 rounded-md border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[12px] text-fg-muted">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
+          <span>Editing scope, criteria, dependencies, or provider after verification marks existing evidence stale and clears manual sign-off.</span>
+        </div>
+      )}
 
       <Field
         label="Owned files"
