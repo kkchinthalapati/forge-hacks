@@ -51,6 +51,12 @@ import { PreviewError } from './preview/previewManager.ts';
 import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
 import { OnboardingError, type OnboardingStore } from './verification/onboarding.ts';
+import { createAgentsAutoServices, registerAgentsAutoRoutes } from './automation/agentsAutoRoutes.ts';
+import { registerCollabIdeRoutes } from './collab/collabIdeRoutes.ts';
+import { CollabIdeService } from './collab/collabIdeStore.ts';
+import { DesignFeedbackService } from './preview/designFeedbackStore.ts';
+import { registerPreviewDesignRoutes } from './preview/previewDesignRoutes.ts';
+import { registerWorkbenchRoutes, type WorkbenchRouteHandle } from './workbench/workbenchRoutes.ts';
 
 const CSP = [
   "default-src 'self'",
@@ -1274,6 +1280,128 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   // Static client bundle (production)
+  // ---- Wave 1 Expansion Modules (Collab IDE, Workbench, Agents/Auto, Design Browser) ----
+  const rawDb = orchestration.db.rawDb();
+
+  const collabIdeService = new CollabIdeService(rawDb, {
+    onReviewedContentChanged: (taskId, filePath) => {
+      try {
+        const task = orchestration.db.getTask(taskId);
+        if (task && task.status === 'review') {
+          orchestration.invalidateTask(taskId, `Reviewed content changed via Collab IDE (${filePath})`, 'collab-ide');
+        }
+      } catch {
+        // Guard cleanly if task was removed or not yet verifiable.
+      }
+    },
+  });
+  registerCollabIdeRoutes(app, {
+    service: collabIdeService,
+    defaultRoomId: roomManager.roomCode,
+    resolveOwner: (req) => {
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) return false;
+      const auth = req.headers.authorization ?? '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      return Boolean(token && safeCompare(token, ownerToken));
+    },
+  });
+
+  const workbenchHandle: WorkbenchRouteHandle = registerWorkbenchRoutes(app, {
+    db: rawDb,
+    resolveProject: (projectId) => {
+      const p = orchestration.db.getProject(projectId);
+      return p ? { id: p.id, rootPath: p.rootPath, defaultBranch: p.defaultBranch } : null;
+    },
+    authenticate: async (req, reply) => {
+      const id = await requireAuth(req, reply);
+      if (!id) return null;
+      return {
+        role: id.role,
+        displayName: id.displayName,
+        participantId: id.participant.id,
+      };
+    },
+  });
+  app.addHook('onClose', async () => {
+    await workbenchHandle.dispose();
+  });
+
+  const agentsAutoServices = createAgentsAutoServices(rawDb);
+  registerAgentsAutoRoutes(app, {
+    services: agentsAutoServices,
+    requireAuth: async (req, reply) => {
+      const id = await requireAuth(req, reply);
+      if (!id) return null;
+      return { role: id.role, displayName: id.displayName };
+    },
+  });
+
+  const designFeedbackService = new DesignFeedbackService(rawDb);
+  registerPreviewDesignRoutes(app, {
+    service: designFeedbackService,
+    requireRead,
+    requireEditor,
+    getAuthor: (req) => {
+      const id = (req as FastifyRequest & { authIdentity?: AuthIdentity }).authIdentity;
+      return id ? { id: id.participant.id, name: id.displayName } : undefined;
+    },
+    getPreviewState: async (taskId) => {
+      try {
+        const preview = await orchestration.getTaskPreview(taskId);
+        if (!preview) return null;
+        return {
+          previewDigest: preview.contentDigest,
+          currentDigest: preview.currentContentDigest ?? preview.contentDigest,
+          branchName: preview.branchName,
+          commitHash: preview.headCommit,
+          url: preview.url,
+          status: preview.status,
+        };
+      } catch {
+        return null;
+      }
+    },
+    onTriggerRepair: async (feedback, opts) => {
+      try {
+        const res = await orchestration.submitPreviewFeedback(
+          feedback.taskId,
+          {
+            note: opts.note ? `${feedback.note} — ${opts.note}` : feedback.note,
+            route: feedback.route,
+            selector: feedback.selector,
+            triggerRepair: true,
+          },
+          { id: 'design-browser', name: opts.requestedBy ?? 'Design Browser', role: 'host' },
+        );
+        return {
+          verificationInvalidated: res.verificationInvalidated,
+          repairTriggered: res.repairTriggered,
+          summary: `Task moved to ${res.taskStatus}.`,
+        };
+      } catch (err) {
+        return {
+          verificationInvalidated: false,
+          repairTriggered: false,
+          summary: err instanceof Error ? err.message : 'Unable to trigger repair.',
+        };
+      }
+    },
+    onStopPreview: async (taskId) => {
+      const stopped = await orchestration.stopTaskPreview(taskId, 'design-browser');
+      return {
+        status: stopped?.status ?? 'stopped',
+        message: stopped ? `Stopped preview ${stopped.id}` : 'No active preview for task.',
+      };
+    },
+    onRestartPreview: async (taskId) => {
+      const restarted = await orchestration.restartTaskPreview(taskId, 'design-browser');
+      return {
+        status: restarted.status,
+        message: restarted.url ? `Restarted preview at ${restarted.url}` : `Preview status: ${restarted.status}`,
+      };
+    },
+  });
+
   if (existsSync(clientDistDir)) {
     await app.register(fastifyStatic, { root: clientDistDir, prefix: '/' });
     app.get('/join', async (_req, reply) => reply.sendFile('index.html'));

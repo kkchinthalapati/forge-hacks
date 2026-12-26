@@ -860,3 +860,8 @@ export type ClientMessage =
   | { type: 'auth'; token: string; displayName?: string }
   | { type: 'stdin'; sessionId: string; input: string }
   | { type: 'presence-update'; activeView: string | null; activeTaskId?: string | null; status?: ParticipantStatus };
+
+export * from './collabIde.ts';
+export * from './workbench.ts';
+export * from './agentsAuto.ts';
+export * from './previewDesign.ts';

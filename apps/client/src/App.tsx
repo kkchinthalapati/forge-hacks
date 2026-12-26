@@ -17,11 +17,14 @@ import type {
 } from '@forge/protocol';
 import {
   BookOpen,
+  Bot,
   CheckCircle2,
+  Code2,
   Cpu,
   FileDiff,
   FolderGit2,
   FolderPlus,
+  Globe,
   LayoutList,
   LogOut,
   Menu,
@@ -31,6 +34,7 @@ import {
   Share2,
   Shield,
   ShieldAlert,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
@@ -57,6 +61,10 @@ import { MissionView } from './components/MissionView.tsx';
 import { TaskInspector } from './components/TaskInspector.tsx';
 import { ConflictsPanel } from './components/ConflictsPanel.tsx';
 import { HooksPanel } from './components/HooksPanel.tsx';
+import { CollabIdePanel } from './components/CollabIdePanel.tsx';
+import { WorkbenchPanel } from './components/WorkbenchPanel.tsx';
+import { AgentsAutomationPanel } from './components/AgentsAutomationPanel.tsx';
+import { DesignFeedbackBrowser } from './components/DesignFeedbackBrowser.tsx';
 import { TaskEditor } from './components/TaskEditor.tsx';
 import { ShareRoomModal } from './components/ShareRoomModal.tsx';
 import { HandoffModal } from './components/HandoffModal.tsx';
@@ -93,6 +101,10 @@ const NAV: Array<{ id: NavView; label: string; icon: React.ReactNode }> = [
   { id: 'fleet', label: 'Agent Fleet', icon: <Cpu className="h-4 w-4" /> },
   { id: 'hooks', label: 'Hooks & Rules', icon: <Shield className="h-4 w-4" /> },
   { id: 'context', label: 'Project Context', icon: <BookOpen className="h-4 w-4" /> },
+  { id: 'collab', label: 'Collab IDE', icon: <Users className="h-4 w-4" /> },
+  { id: 'workbench', label: 'Workbench', icon: <Code2 className="h-4 w-4" /> },
+  { id: 'agents-auto', label: 'Agents & Auto', icon: <Bot className="h-4 w-4" /> },
+  { id: 'design-browser', label: 'Design Browser', icon: <Globe className="h-4 w-4" /> },
 ];
 
 const NO_APPROVALS: ApprovalRequest[] = [];
@@ -451,6 +463,42 @@ export const App: React.FC = () => {
       }),
     );
   }, [conn, view, selectedTaskId]);
+
+  const authFetchRaw = useCallback(
+    async (input: string, init?: RequestInit): Promise<Response> => {
+      const headers = new Headers(init?.headers);
+      const token = getActiveAuth().token;
+      if (token && !headers.has('Authorization')) {
+        headers.set('Authorization', `Bearer ${token}`);
+      }
+      return fetch(input, { ...init, headers });
+    },
+    [],
+  );
+
+  const authFetchJson = useCallback(
+    async <T = unknown,>(url: string, init?: RequestInit): Promise<T> => {
+      const res = await authFetchRaw(url, init);
+      const text = await res.text();
+      let data: unknown = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
+      }
+      if (!res.ok) {
+        const msg =
+          data && typeof data === 'object' && 'error' in data && typeof (data as { error?: unknown }).error === 'string'
+            ? (data as { error: string }).error
+            : `Request failed (${res.status})`;
+        throw new ApiError(res.status, msg);
+      }
+      return data as T;
+    },
+    [authFetchRaw],
+  );
 
   const sendStdin = useCallback((sessionId: string, input: string): boolean => {
     const ws = wsRef.current;
@@ -819,6 +867,68 @@ export const App: React.FC = () => {
         notify={notify}
       />
     );
+  } else if (view === 'collab') {
+    body = (
+      <CollabIdePanel
+        projectId={activeProject.id}
+        missionId={activeMission?.id ?? null}
+        taskId={selectedTask?.id ?? null}
+        apiFetch={authFetchRaw}
+        role={currentRole}
+        currentUser={{
+          id: selfParticipant?.id ?? 'host',
+          name: selfParticipant?.displayName ?? auth.displayName ?? 'Host',
+          role: currentRole,
+        }}
+        roomId={room?.roomCode ?? null}
+      />
+    );
+  } else if (view === 'workbench') {
+    body = (
+      <WorkbenchPanel
+        projectId={activeProject.id}
+        worktreePath={selectedTask?.worktreePath ?? null}
+        ownedPaths={selectedTask?.ownedPaths}
+        apiFetch={authFetchJson}
+        role={currentRole}
+      />
+    );
+  } else if (view === 'agents-auto') {
+    body = (
+      <AgentsAutomationPanel
+        projectId={activeProject.id}
+        missionId={activeMission?.id ?? null}
+        apiFetch={authFetchJson}
+        role={currentRole}
+      />
+    );
+  } else if (view === 'design-browser') {
+    const designTask = selectedTask ?? missionTasks[0] ?? null;
+    if (!designTask || !activeMission) {
+      body = (
+        <div className="mx-auto mt-10 max-w-xl">
+          <EmptyState
+            icon={<Globe className="h-6 w-6" />}
+            title="Select a mission task for Design Browser"
+            body="Create a mission and select a task with a worktree to inspect its guarded localhost preview, logs, and revision-bound design annotations."
+          />
+        </div>
+      );
+    } else {
+      body = (
+        <DesignFeedbackBrowser
+          projectId={activeProject.id}
+          missionId={activeMission.id}
+          taskId={designTask.id}
+          worktreePath={designTask.worktreePath ?? activeProject.rootPath}
+          branchName={designTask.branchName ?? activeProject.defaultBranch}
+          commitHash={designTask.mergedCommit ?? null}
+          apiFetch={authFetchJson}
+          role={currentRole}
+          onRepairTriggered={() => void refresh()}
+        />
+      );
+    }
   } else if (!activeMission) {
     body = (
       <div className="mx-auto mt-10 max-w-xl">
@@ -938,7 +1048,7 @@ export const App: React.FC = () => {
     );
   }
 
-  const fullHeight = view === 'review' || view === 'fleet';
+  const fullHeight = view === 'review' || view === 'fleet' || view === 'collab' || view === 'workbench' || view === 'agents-auto' || view === 'design-browser';
   const showInspector = Boolean(selectedTask && INSPECTOR_VIEWS.has(view) && activeMission);
   const missionMeta = activeMission ? missionStatusMeta(activeMission.status) : null;
   const visibleParticipants = participants.slice(0, 5);
@@ -1078,7 +1188,14 @@ export const App: React.FC = () => {
                   {NAV.map((item, i) => {
                     const badge = badges[item.id];
                     const sel = view === item.id;
-                    const disabled = !activeMission && item.id !== 'context' && item.id !== 'hooks';
+                    const disabled =
+                      !activeMission &&
+                      item.id !== 'context' &&
+                      item.id !== 'hooks' &&
+                      item.id !== 'collab' &&
+                      item.id !== 'workbench' &&
+                      item.id !== 'agents-auto' &&
+                      item.id !== 'design-browser';
                     return (
                       <li key={item.id}>
                         <button
@@ -1163,11 +1280,25 @@ export const App: React.FC = () => {
                   ? 'Project context'
                   : view === 'hooks'
                     ? 'Hooks & guardrails'
-                    : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
+                    : view === 'collab'
+                      ? 'Collab IDE'
+                      : view === 'workbench'
+                        ? 'Developer workbench'
+                        : view === 'agents-auto'
+                          ? 'Agents & automations'
+                          : view === 'design-browser'
+                            ? 'Design feedback browser'
+                            : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
               </h1>
-              {missionMeta && view !== 'context' && view !== 'hooks' && (
-                <StatusBadge meta={missionMeta} className="hidden sm:inline-flex" />
-              )}
+              {missionMeta &&
+                view !== 'context' &&
+                view !== 'hooks' &&
+                view !== 'collab' &&
+                view !== 'workbench' &&
+                view !== 'agents-auto' &&
+                view !== 'design-browser' && (
+                  <StatusBadge meta={missionMeta} className="hidden sm:inline-flex" />
+                )}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
