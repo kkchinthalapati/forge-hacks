@@ -10,7 +10,7 @@ This checklist tracks the exact status of public distribution requirements and s
 | macOS Apple silicon (DMG) | `FORGE-mac-arm64.dmg` | Configured (`macos-15` runner) | Configured (CI + manifest script) | **Not verified** | **Ad-hoc signed, not notarized** | Unverified |
 | macOS Intel (DMG) | `FORGE-mac-x64.dmg` | Configured (`macos-15-intel` runner) | Configured (CI + manifest script) | **Not verified** | **Ad-hoc signed, not notarized** | Unverified |
 | Linux x64 (AppImage) | `FORGE-linux-x86_64.AppImage` | Configured (`ubuntu-24.04` runner) | Configured (CI + manifest script) | **Not verified** (FUSE fallback untested) | Unsigned | Unverified |
-| Linux x64 (Debian) | `FORGE-linux-amd64.deb` | Configured (`ubuntu-24.04` runner) | Configured (CI + manifest script) | **Not verified** | Unsigned | Unverified |
+| Linux x64 (Debian) | `FORGE-linux-amd64.deb` | Configured (`ubuntu-24.04` runner) | Configured (CI + manifest script) | App launch, Git check, host start and restart verified from the unpacked package under Xvfb (CI run 51692413299); `apt` install not verified | Unsigned | Partial |
 | Source setup (`npm run dev`) | Git repo | Working | N/A | Node 24+ and Git required | N/A | Verified locally |
 
 ## Pre-release gates (must complete before public launch)

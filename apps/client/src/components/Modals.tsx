@@ -45,14 +45,17 @@ export interface MissionDraft {
   objective: string;
   /** One acceptance criterion per line. */
   criteria: string;
+  /** Run with the scripted Local Simulator instead of an installed agent CLI. */
+  simulator: boolean;
 }
 
-export const EMPTY_MISSION: MissionDraft = { title: '', objective: '', criteria: '' };
+export const EMPTY_MISSION: MissionDraft = { title: '', objective: '', criteria: '', simulator: false };
 
 export const EXAMPLE_MISSION: MissionDraft = {
   title: 'Harden the rate-limit guard',
   objective: 'Enforce a strict count < limit boundary in the rate-limit guard, document the contract, and add regression tests for the edge cases.',
   criteria: 'count == limit is rejected\nContract is documented in docs/\nAll tests pass under independent verification',
+  simulator: true,
 };
 
 export const splitCriteria = (criteria: string): string[] =>
@@ -91,6 +94,18 @@ export const MissionFields: React.FC<{ value: MissionDraft; onChange: (next: Mis
         />
       )}
     </Field>
+    <label className="flex cursor-pointer items-start gap-2 text-[12px] text-fg-muted">
+      <input
+        type="checkbox"
+        checked={value.simulator}
+        onChange={(e) => onChange({ ...value, simulator: e.target.checked })}
+        className="mt-0.5"
+      />
+      <span>
+        Use the Local Simulator (Demo)
+        <span className="block text-fg-subtle">Scripted changes, no AI model or API key. Leave this off to use an installed agent CLI.</span>
+      </span>
+    </label>
   </>
 );
 
@@ -160,6 +175,7 @@ export const MissionModal: React.FC<{
         acceptanceCriteria: splitCriteria(draft.criteria),
         maxConcurrent: Number(maxConcurrent),
         autoPropose: true,
+        useSimulator: draft.simulator,
       });
       onCreated(res.mission, res.tasks.length);
     } catch (err) {

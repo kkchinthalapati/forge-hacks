@@ -671,6 +671,8 @@ export interface CreateMissionRequest {
   acceptanceCriteria: string[];
   maxConcurrent?: number;
   autoPropose?: boolean;
+  /** Explicit opt-in: assign every proposed task to the Local Simulator (scripted demo, no AI model). */
+  useSimulator?: boolean;
 }
 
 export interface UpdateTaskPlanRequest {

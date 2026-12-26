@@ -168,11 +168,13 @@ async function main() {
   log(`owned scope: ${ownedPaths.join(', ') || '(unrestricted)'}`);
   await sleep(450);
 
+  let hasPreviewFeedback = false;
   if (attempt > 1) {
     const ctx = await api('GET', '/api/agent/context');
     if (typeof ctx === 'string' && ctx.includes('REPAIR REQUIRED')) {
       log(`loaded repair feedback from previous verification failure (${ctx.length} chars)`);
     }
+    hasPreviewFeedback = typeof ctx === 'string' && ctx.includes('## Preview feedback to address');
   }
 
   await api('POST', '/api/agent/send', {
@@ -228,7 +230,13 @@ async function main() {
     const fileRel = 'src/guard.js';
     const isRepair = attempt > 1;
     const simulateBug = attempt === 1;
-    log(isRepair ? `applying repair after verification failure on attempt ${attempt - 1}` : `implementing ${fileRel}`);
+    log(
+      hasPreviewFeedback
+        ? 'applying the scripted response to preview feedback (the note itself is not interpreted)'
+        : isRepair
+          ? `applying repair after verification failure on attempt ${attempt - 1}`
+          : `implementing ${fileRel}`,
+    );
     if (simulateBug) {
       // Intentional off-by-one bug on attempt 1 so independent verification catches it and routes back for repair!
       await writeWithHooks(
@@ -244,7 +252,11 @@ async function main() {
     } else {
       await writeWithHooks(
         fileRel,
-        `export function checkRateLimit(count, limit = 5) {\n  if (!Number.isFinite(count) || count < 0) return false;\n  return count < limit;\n}\n\nexport function sanitizeTokenHeader(header) {\n  if (typeof header !== 'string') return null;\n  const match = /^Bearer\\s+([A-Za-z0-9._-]+)$/.exec(header.trim());\n  return match ? match[1] : null;\n}\n`,
+        `export function checkRateLimit(count, limit = 5) {\n  if (!Number.isFinite(count) || count < 0) return false;\n  return count < limit;\n}\n\nexport function sanitizeTokenHeader(header) {\n  if (typeof header !== 'string') return null;\n  const match = /^Bearer\\s+([A-Za-z0-9._-]+)$/.exec(header.trim());\n  return match ? match[1] : null;\n}\n${
+          hasPreviewFeedback
+            ? '\nexport function remainingRequests(count, limit = 5) {\n  return checkRateLimit(count, limit) ? limit - count : 0;\n}\n'
+            : ''
+        }`,
         `Implement strict guard checks in ${fileRel}`,
       );
       await api('POST', '/api/agent/decide', {
