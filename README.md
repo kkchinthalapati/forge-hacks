@@ -29,6 +29,18 @@ Built for **ForgeHacks 2026**.
 - **Claude Code HTTP Hook Integration** — Open **Share Room → Connect Claude Code** (or `GET /api/hooks/claude-config`) for a ready-to-paste `.claude/settings.json` snippet forwarding `PreToolUse`, `PostToolUse`, and `Stop` hooks to `POST /api/hooks/:eventType` using `$FORGE_AGENT_TOKEN`.
 - **`@mentions`, Anchored Comments & Pass-the-Baton Handoffs** — Use `@agent` / `@human` / `@task` autocomplete in the room feed and live WS `stdin` bar, pin comments directly on diff lines or hook events (with **Send to @agent**), and pass task ownership cleanly with branch/worktree context and decisions via **Handoff** (`forge handoff`).
 
+## Expanded Workspace
+
+Centered around **Mission Review**, FORGE includes integrated surfaces for daily development and collaboration:
+
+- **Collab IDE** — Room-isolated collaborative editing with 3-way merge & conflict detection, per-client undo/redo, presence & cursors, `shareConsent` default-off gating, revision-aware comments, stale approval rejection, pinned context with freshness tracking, expiring/revocable invites, immediate session revocation, `sinceSeq` replay, and hash-chained audit history.
+- **Workbench** — Scoped file tree, quick-open (`Ctrl+P`), safe syntax-highlighted multi-tab editor with `pathGuard` and external-change `409` conflict checks, multi-session terminal (`origin: 'human' | 'agent'`, honest `mode: 'pty' | 'shell-pipe'`, consent gate, redaction, cleanup), persistent split layouts, safe rich previews (Markdown, JSON, CSV, image, sandboxed HTML), and guarded Git workflows (never force-pushes; explicit confirmation for writes/PRs).
+- **Agents & Auto** — Capability-based provider registry (no silent simulator fallback), native model/reasoning declarations, custom CLI adapters with explicit permissions, capability routing + decision logs + overrides, usage ledger marking unavailable usage as `unknown`, mission budgets & auto-pause, trust-gated MCP servers (env var key names only), searchable session history with retention & handoffs, timezone-aware schedules, HMAC-SHA256 deduplicated webhooks, and honest connector intake.
+- **Design Browser** — Worktree-scoped `localhost`/`127.0.0.1` browser tabs, bounded redacted logs, real HTTP readiness probes, stale preview/revision banners, consent-gated screenshot & DOM feedback annotations, repair trigger with verification invalidation, and desktop diagnostics.
+- **Plugins** — Versioned API (`1.0.0`), `pending-approval` least-privilege capabilities, isolated `node:worker_threads` + locked `node:vm` execution, mediated `forge.*` bridge, timeout termination, and host-only RBAC.
+- **SSH Workspaces** — Authenticated profiles (env/path key refs only, never raw keys/passwords), `strict-pin` SHA-256 host-key verification (`StrictHostKeyChecking=yes`, never `no`), scoped remote exec with `confirmed: true`, redacted bounded output, cancellation/cleanup, and reconnect state machine.
+- **Mobile Companion** — Responsive bottom navigation bar and drawer (`<768px`) with ≥44px touch targets for Mission Review, Collab, Workbench, Agents, Design Browser, Plugins, and SSH.
+
 ## Requirements
 
 - **Node.js 24+** (uses built-in `node:sqlite` and native TypeScript type stripping)
@@ -37,7 +49,7 @@ Built for **ForgeHacks 2026**.
 
 ## Quick Start
 
-For a standalone Windows installer and desktop setup, see [Windows desktop distribution](docs/DESKTOP.md). The installer includes Node.js and requires Git for worktrees.
+For desktop packaging and setup details, see [docs/DESKTOP.md](docs/DESKTOP.md) and [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). Public signed desktop installers are marked unpublished until native signing/notarization certificates are configured and release URLs pass verification (`node scripts/generate-release-manifest.mjs --verify-urls`).
 
 ```bash
 git clone https://github.com/kkchinthalapati/forge-hacks.git
@@ -51,13 +63,15 @@ Open the URL printed in the terminal (`http://127.0.0.1:4317/#token=...`).
 
 ### Try the End-to-End Demo Sandbox
 
-Create a disposable local Git repository with real tests:
+Create a disposable, zero-dependency Git repository with a loopback-only web app (`127.0.0.1:4173`) and real `node:test` suites:
 
 ```bash
 npm run demo:sandbox
+# Optional deterministic failing bug for verification failure & repair demos:
+node scripts/create-demo-repo.mjs --with-failing-bug
 ```
 
-Then create your account in FORGE, paste the printed `.demo-sandbox/forge-demo-app` path when it asks for a project, create a mission, approve the plan, inspect the live agent output, review the verification report & diff, and explicitly merge.
+Then create your account in FORGE, paste the printed `.demo-sandbox/forge-demo-app` path when it asks for a project, create a mission, approve the plan, inspect live agent output (clearly labeled `Local Simulator (Demo)` unless a real CLI provider is installed & authenticated), review the verification report & diff, and explicitly merge.
 
 For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 
@@ -66,25 +80,32 @@ For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 ```bash
 npm run dev            # Run Fastify host + Vite client concurrently
 npm run typecheck      # Strict TypeScript check across all workspaces
-npm test               # Host unit, Git worktree, verification & auth tests
+npm test               # Full host unit, integration, Git, auth & security tests
 npm run build          # Production build of Mission Control client
+npm run test:e2e       # Playwright E2E mutation walkthrough against a live host
 npm run security:scan  # Zero-dependency secret & forbidden-file check
+node scripts/generate-release-manifest.mjs --dry-run
 ```
 
 ## Architecture
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design, security boundaries, and shared contracts.
 
-- `packages/protocol` — Shared runtime-free TypeScript wire contracts
+- `packages/protocol` — Shared runtime-free TypeScript wire contracts (`collabIde`, `workbench`, `agentsAuto`, `previewDesign`, `plugins`, `sshWorkspaces`)
 - `apps/host/src/hooks` — Live `HookEngine`, 5 toggleable recipes, Claude Code HTTP hook adapter
-- `apps/host/src/collab` — Multiplayer `RoomManager`, RBAC, zero-dep ISO/IEC 18004 QR SVG generator, `HookEnginePort`
+- `apps/host/src/collab` — Multiplayer `RoomManager`, `CollabIdeService`, RBAC, zero-dep QR SVG generator
+- `apps/host/src/workbench` — Scoped editor, terminal manager, persistent split layouts, guarded Git workflows
+- `apps/host/src/automation` — Capability provider registry, routing/budgets, trust-gated MCP manager, session store, automations
+- `apps/host/src/preview` — Localhost preview manager, bounded redacted logs, consent-gated design feedback & diagnostics
+- `apps/host/src/plugins` — Versioned `worker_threads` + VM sandboxed plugin manager
+- `apps/host/src/ssh` — Strict host-key pinned remote SSH workspace service
 - `apps/host/src/runtime` — Provider discovery, safe executable resolution, canonical secret detection/redaction, session manager
 - `apps/host/src/agents` — Scoped `forge` CLI (`hook`, `handoff`, `send`, `inbox --peek`, `done`, `blocked`), brief generator, local demo simulator
 - `apps/host/src/orchestration` — Task DAG planner, conflict detector, scheduler, orchestration state machine
 - `apps/host/src/db` — SQLite persistence (`node:sqlite`), hashed agent tokens, audit log
 - `apps/host/src/git` — Safe shell-free Git wrapper, worktree isolation, diff/review, `--no-ff` merge gate
 - `apps/host/src/verification` — Independent verification engine (diff, scope, secrets, criteria, pipeline)
-- `apps/client` — React 19 + Vite + Tailwind v4 Mission Control interface
+- `apps/client` — React 19 + Vite + Tailwind v4 Mission Control interface & responsive mobile companion
 
 ## Provenance
 

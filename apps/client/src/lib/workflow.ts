@@ -1,6 +1,19 @@
 import type { ConflictRecord, Mission, Task } from '@forge/protocol';
 
-export type NavView = 'mission' | 'graph' | 'conflicts' | 'review' | 'fleet' | 'hooks' | 'context';
+export type NavView =
+  | 'mission'
+  | 'graph'
+  | 'conflicts'
+  | 'review'
+  | 'fleet'
+  | 'hooks'
+  | 'context'
+  | 'collab'
+  | 'workbench'
+  | 'agents-auto'
+  | 'design-browser'
+  | 'plugins'
+  | 'ssh';
 
 export interface PipelineCounts {
   planned: number;

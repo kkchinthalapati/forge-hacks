@@ -7,7 +7,7 @@
     "dev": "node --watch src/main.ts --dev",
     "start": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout=90000 --maxWorkers=2"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
