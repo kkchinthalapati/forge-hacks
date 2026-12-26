@@ -1,7 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Mission, Project, ProviderInfo } from '@forge/protocol';
 import { Check, FolderGit2 } from 'lucide-react';
-import { api, ApiError, type OnboardingRole, type OnboardingStatus, type OnboardingStep } from '../lib/api.ts';
+import { api, ApiError, type OnboardingGoal, type OnboardingPreferences, type OnboardingRole, type OnboardingStatus, type OnboardingStep } from '../lib/api.ts';
+import { applyPersonalization, downloadJson } from '../lib/personalization.ts';
 import { FormError, Wordmark } from './AuthGate.tsx';
 import { EMPTY_MISSION, EXAMPLE_MISSION, MissionFields, ProjectFields, splitCriteria } from './Modals.tsx';
 import { Badge, Button, Field, cx } from './ui.tsx';
@@ -51,7 +52,7 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
 
   return (
     <main className="flex h-full overflow-y-auto p-6">
-      <div className="m-auto w-full max-w-lg py-4">
+      <div className={cx("m-auto w-full py-4", step === 'preferences' ? "max-w-2xl" : "max-w-lg")}>
         <Wordmark />
 
         <ol className="mt-7 grid grid-cols-4 gap-2" aria-label="Setup progress">
@@ -240,62 +241,122 @@ const SignupStep: React.FC<Pick<OnboardingProps, 'onStatus' | 'onAccountExists' 
   );
 };
 
+const GOALS: Array<{ id: OnboardingGoal; label: string }> = [
+  { id: 'ship-faster', label: 'Ship faster' }, { id: 'review-quality', label: 'Review quality' },
+  { id: 'learn', label: 'Learn as I go' }, { id: 'team-coordination', label: 'Coordinate a team' },
+  { id: 'automate', label: 'Automate chores' }, { id: 'evaluate', label: 'Evaluate FORGE' },
+];
+const STACK = ['typescript','javascript','python','rust','go','java','c++','c#','php','ruby','swift','kotlin'];
+
+const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
+  <fieldset className="rounded-lg border border-line bg-surface p-3.5">
+    <legend className="px-1 text-[12.5px] font-semibold text-fg">{title}</legend>
+    {hint && <p className="-mt-0.5 mb-2.5 text-[12px] leading-relaxed text-fg-subtle">{hint}</p>}
+    {children}
+  </fieldset>
+);
+const Chips: React.FC<{ options: Array<{id:string;label:string}>; selected: string[]; onToggle:(id:string)=>void }> = ({options,selected,onToggle}) => (
+  <div className="flex flex-wrap gap-1.5">{options.map((o)=>(
+    <button key={o.id} type="button" aria-pressed={selected.includes(o.id)} onClick={()=>onToggle(o.id)}
+      className={cx('rounded-full border px-2.5 py-1 text-[12px]', selected.includes(o.id)?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
+  ))}</div>
+);
+const Choice: React.FC<{ label:string; value:string; options:Array<{id:string;label:string}>; onChange:(v:string)=>void }> = ({label,value,options,onChange}) => (
+  <div className="flex flex-wrap items-center gap-2 py-1">
+    <span className="w-36 shrink-0 text-[12.5px] text-fg-muted">{label}</span>
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={label}>{options.map((o)=>(
+      <button key={o.id} type="button" role="radio" aria-checked={value===o.id} onClick={()=>onChange(o.id)}
+        className={cx('rounded-md border px-2.5 py-1 text-[12px]', value===o.id?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
+    ))}</div>
+  </div>
+);
+const Toggle: React.FC<{ label:string; body:string; checked:boolean; onChange:(v:boolean)=>void }> = ({label,body,checked,onChange}) => (
+  <label className="flex cursor-pointer items-start gap-2.5 py-1.5">
+    <input type="checkbox" className="mt-0.5 accent-[#f0f0f3]" checked={checked} onChange={(e)=>onChange(e.target.checked)} />
+    <span><span className="block text-[12.5px] font-medium text-fg">{label}</span>
+    <span className="block text-[12px] text-fg-subtle">{body}</span></span>
+  </label>
+);
+
 const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderInfo[]; update: Update }> = ({ status, providers, update }) => {
   const saved = status.onboarding.preferences;
-  const [role, setRole] = useState<OnboardingRole | null>(saved.role);
-  // Until the user changes something, follow what is installed on this machine.
-  const [picked, setPicked] = useState<string[] | null>(saved.providers.length ? saved.providers : null);
-  const selected = picked ?? providers.filter((p) => p.installed).map((p) => p.id);
+  const [draft, setDraft] = useState<OnboardingPreferences>(() => ({
+    ...saved,
+    providers: saved.providers.length ? saved.providers : providers.filter((p) => p.installed).map((p) => p.id),
+  }));
+  const set = <K extends keyof OnboardingPreferences>(k: K, v: OnboardingPreferences[K]) =>
+    setDraft((d) => ({ ...d, [k]: v }));
+  const toggleIn = (k: 'goals' | 'stack' | 'providers', id: string) =>
+    setDraft((d) => ({ ...d, [k]: (d[k] as string[]).includes(id) ? (d[k] as string[]).filter((x) => x !== id) : [...(d[k] as string[]), id] }));
+
+  // Live preview: density/motion apply as you pick, before saving.
+  useEffect(() => { applyPersonalization(draft); }, [draft.density, draft.reduceMotion]); // eslint-disable-line
 
   return (
     <StepForm
-      title="How will you use FORGE?"
-      body="Tell us your role and the agents you plan to work with."
-      submitLabel="Continue"
+      title="Make FORGE yours"
+      body="Everything here is optional, stored only on this machine, and changeable later. Skip anything you'd rather decide in context — nothing is shared anywhere by default."
+      submitLabel="Save & continue"
       canSubmit
-      onSubmit={() => update({ completeStep: 'preferences', preferences: { role, providers: selected } })}
+      onSubmit={() => update({ completeStep: 'preferences', preferences: draft })}
       onSkip={() => update({ skipStep: 'preferences' })}
+      extra={<Button variant="ghost" onClick={() => downloadJson('forge-profile.json', draft)}>Export profile</Button>}
     >
-      <fieldset>
-        <legend className="mb-1.5 text-[12px] font-medium text-fg-muted">Your role</legend>
+      <Section title="About you" hint="Shapes defaults, explanations, and what FORGE surfaces first.">
         <div className="grid gap-2 sm:grid-cols-2">
           {ROLES.map((r) => (
-            <label
-              key={r.id}
-              className={cx(
-                'flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors',
-                role === r.id ? 'border-fg-subtle bg-raised' : 'border-line-strong bg-surface hover:bg-raised',
-              )}
-            >
-              <input type="radio" name="role" className="mt-0.5 accent-[#f0f0f3]" checked={role === r.id} onChange={() => setRole(r.id)} />
-              <span>
-                <span className="block text-[13px] font-medium text-fg">{r.label}</span>
-                <span className="mt-0.5 block text-[12px] text-fg-subtle">{r.body}</span>
-              </span>
+            <label key={r.id} className={cx('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5', draft.role === r.id ? 'border-fg-subtle bg-raised' : 'border-line-strong hover:bg-raised')}>
+              <input type="radio" name="role" className="mt-0.5 accent-[#f0f0f3]" checked={draft.role === r.id} onChange={() => set('role', r.id)} />
+              <span><span className="block text-[13px] font-medium text-fg">{r.label}</span>
+              <span className="mt-0.5 block text-[12px] text-fg-subtle">{r.body}</span></span>
             </label>
           ))}
         </div>
-      </fieldset>
+        <div className="mt-2">
+          <Choice label="Experience" value={draft.experience ?? ''} onChange={(v) => set('experience', v as OnboardingPreferences['experience'])}
+            options={[{id:'new',label:'New to agents'},{id:'intermediate',label:'Intermediate'},{id:'advanced',label:'Advanced'}]} />
+        </div>
+        <p className="mb-1.5 mt-2 text-[12px] font-medium text-fg-muted">Goals</p>
+        <Chips options={GOALS} selected={draft.goals} onToggle={(id) => toggleIn('goals', id)} />
+        <p className="mb-1.5 mt-3 text-[12px] font-medium text-fg-muted">Your stack</p>
+        <Chips options={STACK.map((s) => ({ id: s, label: s }))} selected={draft.stack} onToggle={(id) => toggleIn('stack', id)} />
+      </Section>
 
-      {providers.length > 0 && (
-        <fieldset>
-          <legend className="mb-1.5 text-[12px] font-medium text-fg-muted">Agents</legend>
-          <div className="divide-y divide-line rounded-lg border border-line-strong bg-surface">
+      <Section title="How agents should work with you">
+        <Choice label="Autonomy" value={draft.autonomy} onChange={(v) => set('autonomy', v as OnboardingPreferences['autonomy'])}
+          options={[{id:'ask-first',label:'Ask first'},{id:'balanced',label:'Balanced'},{id:'fast',label:'Move fast'}]} />
+        <Choice label="Review strictness" value={draft.reviewStrictness} onChange={(v) => set('reviewStrictness', v as OnboardingPreferences['reviewStrictness'])}
+          options={[{id:'light',label:'Light'},{id:'standard',label:'Standard'},{id:'strict',label:'Strict'}]} />
+        <Choice label="Explanations" value={draft.verbosity} onChange={(v) => set('verbosity', v as OnboardingPreferences['verbosity'])}
+          options={[{id:'brief',label:'Brief'},{id:'balanced',label:'Balanced'},{id:'detailed',label:'Detailed'}]} />
+        <Choice label="Notifications" value={draft.notifications} onChange={(v) => set('notifications', v as OnboardingPreferences['notifications'])}
+          options={[{id:'all',label:'Everything'},{id:'needs-you',label:'Needs-you only'},{id:'off',label:'Off'}]} />
+        {providers.length > 0 && <>
+          <p className="mb-1.5 mt-2 text-[12px] font-medium text-fg-muted">Agents you plan to use</p>
+          <div className="divide-y divide-line rounded-lg border border-line-strong">
             {providers.map((p) => (
               <label key={p.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-raised">
-                <input
-                  type="checkbox"
-                  className="accent-[#f0f0f3]"
-                  checked={selected.includes(p.id)}
-                  onChange={(e) => setPicked(e.target.checked ? [...selected, p.id] : selected.filter((id) => id !== p.id))}
-                />
+                <input type="checkbox" className="accent-[#f0f0f3]" checked={draft.providers.includes(p.id)} onChange={() => toggleIn('providers', p.id)} />
                 <span className="flex-1 text-fg">{p.name}</span>
                 <Badge tone={p.installed ? 'ok' : 'faint'}>{p.installed ? 'Installed' : 'Not installed'}</Badge>
               </label>
             ))}
           </div>
-        </fieldset>
-      )}
+        </>}
+      </Section>
+
+      <Section title="Look & feel" hint="Applies instantly as a preview.">
+        <Choice label="Density" value={draft.density} onChange={(v) => set('density', v as OnboardingPreferences['density'])}
+          options={[{id:'comfortable',label:'Comfortable'},{id:'compact',label:'Compact'}]} />
+        <Toggle label="Reduce motion" body="Calms animations across FORGE." checked={draft.reduceMotion} onChange={(v) => set('reduceMotion', v)} />
+      </Section>
+
+      <Section title="Privacy — your call" hint="FORGE is local-first: this profile lives in a private file on this machine, never leaves it on its own, and both choices below start off.">
+        <Toggle label="Remember my preferences for agents" body="Lets agents use the profile above (stack, goals, style) when planning work for you."
+          checked={draft.privacy.agentMemory} onChange={(v) => set('privacy', { ...draft.privacy, agentMemory: v })} />
+        <Toggle label="Share anonymous usage stats" body="Opt-in only. Counts of features used — never code, prompts, or project names."
+          checked={draft.privacy.shareUsageStats} onChange={(v) => set('privacy', { ...draft.privacy, shareUsageStats: v })} />
+      </Section>
     </StepForm>
   );
 };

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -91,11 +91,11 @@ describe('OnboardingStore', () => {
       preferences: { role: 'team-lead', providers: ['claude', 'simulator', 'claude'] },
       completeStep: 'preferences',
     });
-    expect(status.onboarding.preferences).toEqual({ role: 'team-lead', providers: ['claude', 'simulator'] });
+    expect(status.onboarding.preferences).toMatchObject({ role: 'team-lead', providers: ['claude', 'simulator'], privacy: { shareUsageStats: false, agentMemory: false } });
     expect(status.onboarding.nextStep).toBe('connect-project');
 
     expect(() => store.update({ preferences: { role: 'ceo' } })).toThrow(/Role must be/);
-    expect(() => store.update({ preferences: { providers: ['../evil'] } })).toThrow(/provider ids/);
+    expect(() => store.update({ preferences: { providers: ['../evil'] } })).toThrow(/Provider ids/);
     expect(() => store.update({ completeStep: 'nope' })).toThrow(/Unknown onboarding step/);
     expect(() => store.update({ skipStep: 'account' })).toThrow(/completed by signup/);
 
@@ -107,10 +107,95 @@ describe('OnboardingStore', () => {
     expect(status.onboarding.nextStep).toBeNull();
     expect(status.onboarding.completedAt).toBeGreaterThan(0);
 
+    // Personalization: full profile round-trips; bad values reject atomically.
+    status = store.update({ preferences: {
+      experience: 'advanced', goals: ['ship-faster','ship-faster'], stack: ['typescript','rust'],
+      autonomy: 'ask-first', reviewStrictness: 'strict', verbosity: 'brief',
+      density: 'compact', reduceMotion: true, notifications: 'off',
+      privacy: { agentMemory: true },
+    }});
+    expect(status.onboarding.preferences).toMatchObject({ experience:'advanced', goals:['ship-faster'],
+      density:'compact', reduceMotion:true, privacy:{ shareUsageStats:false, agentMemory:true } });
+    expect(() => store.update({ preferences: { goals:['world-domination'] } })).toThrow(/Goals/);
+    expect(() => store.update({ preferences: { privacy:{ shareUsageStats:'yes' } } })).toThrow(/Privacy/);
+    // Rejected updates above left the saved profile untouched.
+    expect(store.status().onboarding.preferences).not.toHaveProperty('theme');
+    expect(store.status().onboarding.preferences.density).toBe('compact');
+    expect(store.status().onboarding.preferences.privacy.shareUsageStats).toBe(false);
+
     // Re-completing is idempotent; completing a skipped step moves it.
     status = store.update({ completeStep: 'connect-project' });
     expect(status.onboarding.skippedSteps).toEqual([]);
     expect(status.onboarding.completedSteps).toContain('connect-project');
+  });
+
+  it('rejects a combined update atomically when any part is invalid', () => {
+    const store = new OnboardingStore(path.join(makeTempDir(), 'onboarding.json'));
+    store.signup(GOOD);
+    store.update({ preferences: { density: 'compact' } });
+
+    // Valid preferences + invalid step: neither is applied.
+    expect(() => store.update({
+      preferences: { density: 'comfortable' },
+      completeStep: 'nope',
+    })).toThrow(/Unknown onboarding step/);
+    expect(store.status().onboarding.preferences.density).toBe('compact');
+    expect(store.status().onboarding.completedSteps).toEqual(['account']);
+
+    // Invalid preferences + valid step: neither is applied.
+    expect(() => store.update({
+      preferences: { density: 'roomy' },
+      completeStep: 'preferences',
+    })).toThrow(/Density must be/);
+    expect(store.status().onboarding.preferences.density).toBe('compact');
+    expect(store.status().onboarding.completedSteps).toEqual(['account']);
+    expect(store.status().onboarding.nextStep).toBe('preferences');
+  });
+
+  it('sanitizes legacy/corrupt stored preferences on load', () => {
+    const file = path.join(makeTempDir(), 'onboarding.json');
+    writeFileSync(file, JSON.stringify({
+      account: null,
+      onboarding: {
+        completedSteps: ['account', 'bogus-step', 'account'],
+        skippedSteps: 'not-a-list',
+        completedAt: 'yesterday',
+        preferences: {
+          role: 'team-lead',
+          providers: ['claude', '../evil', 'claude'],
+          experience: 'guru',
+          goals: ['learn', 'world-domination', 'learn'],
+          stack: ['typescript', 'Not A Stack'],
+          autonomy: 'yolo',
+          density: 'compact',
+          reduceMotion: 'yes',
+          notifications: 'off',
+          // Non-boolean privacy must never read as an opt-in.
+          privacy: { shareUsageStats: 'yes', agentMemory: true, extra: true },
+          theme: 'temper',
+          customTheme: { accent: '#fff' },
+          unknownField: 'drop me',
+        },
+      },
+    }));
+    const prefs = new OnboardingStore(file).status().onboarding;
+    expect(prefs.completedSteps).toEqual(['account']);
+    expect(prefs.skippedSteps).toEqual([]);
+    expect(prefs.completedAt).toBeNull();
+    expect(prefs.preferences).toEqual({
+      role: 'team-lead',
+      providers: ['claude'],
+      experience: null,
+      goals: ['learn'],
+      stack: ['typescript'],
+      autonomy: 'balanced',
+      reviewStrictness: 'standard',
+      verbosity: 'balanced',
+      density: 'compact',
+      reduceMotion: false,
+      notifications: 'off',
+      privacy: { shareUsageStats: false, agentMemory: true },
+    });
   });
 });
 

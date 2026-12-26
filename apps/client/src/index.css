@@ -212,3 +212,13 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Personalization (onboarding): density + motion preferences */
+html[data-density="compact"] { font-size: 12px; }
+html[data-density="compact"] .field { padding: 5px 8px; }
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  transition-duration: 0.01ms !important;
+}
