@@ -865,3 +865,5 @@ export * from './collabIde.ts';
 export * from './workbench.ts';
 export * from './agentsAuto.ts';
 export * from './previewDesign.ts';
+export * from './plugins.ts';
+export * from './sshWorkspaces.ts';

@@ -11,7 +11,9 @@ export type NavView =
   | 'collab'
   | 'workbench'
   | 'agents-auto'
-  | 'design-browser';
+  | 'design-browser'
+  | 'plugins'
+  | 'ssh';
 
 export interface PipelineCounts {
   planned: number;

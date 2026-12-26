@@ -56,6 +56,10 @@ import { registerCollabIdeRoutes } from './collab/collabIdeRoutes.ts';
 import { CollabIdeService } from './collab/collabIdeStore.ts';
 import { DesignFeedbackService } from './preview/designFeedbackStore.ts';
 import { registerPreviewDesignRoutes } from './preview/previewDesignRoutes.ts';
+import { PluginManager } from './plugins/pluginManager.ts';
+import { registerPluginRoutes } from './plugins/pluginRoutes.ts';
+import { registerSshRoutes } from './ssh/sshRoutes.ts';
+import { SshWorkspaceService } from './ssh/sshWorkspaceService.ts';
 import { registerWorkbenchRoutes, type WorkbenchRouteHandle } from './workbench/workbenchRoutes.ts';
 
 const CSP = [
@@ -1399,6 +1403,31 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
         status: restarted.status,
         message: restarted.url ? `Restarted preview at ${restarted.url}` : `Preview status: ${restarted.status}`,
       };
+    },
+  });
+
+  // ---- Wave 2 Expansion Modules (Plugins & Remote SSH Workspaces) ----
+  const pluginManager = new PluginManager(rawDb);
+  registerPluginRoutes(app, {
+    manager: pluginManager,
+    resolveAuth: (req) => {
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) return null;
+      const auth = req.headers.authorization ?? '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      const identity = resolveBearerIdentity(token);
+      if (!identity) return null;
+      return { role: identity.role, actor: identity.displayName };
+    },
+  });
+
+  const sshWorkspaceService = new SshWorkspaceService(rawDb);
+  registerSshRoutes(app, {
+    service: sshWorkspaceService,
+    requireRead,
+    requireEditor,
+    getActor: (req) => {
+      const id = (req as FastifyRequest & { authIdentity?: AuthIdentity }).authIdentity;
+      return id?.displayName ?? 'system';
     },
   });
 

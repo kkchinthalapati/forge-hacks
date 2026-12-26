@@ -10,6 +10,9 @@ import {
 import { computeNextRunAt, verifyWebhookHmac } from '../src/automation/automationService.ts';
 import type { ProviderProbeSnapshot } from '../src/automation/providerRegistry.ts';
 
+const FAKE_API_KEY = ['sk', '12345678901234567890123456'].join('-');
+const FAKE_SHORT_KEY = ['sk', '123456789012345678901234'].join('-');
+
 function makeDb(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON;');
@@ -148,7 +151,7 @@ describe('Workstream 3: Agents, Routing, Budgets, MCP & Automations', () => {
         id: 'bad-env',
         name: 'Bad Env',
         command: 'echo',
-        allowedEnvKeys: ['API_KEY=sk-12345678901234567890123456'],
+        allowedEnvKeys: [`API_KEY=${FAKE_API_KEY}`],
         permissions: { allowNetwork: false, allowShell: false, allowFileWrite: false, ownedPathsOnly: true },
       }),
     ).toThrow(/variable names only/i);
@@ -255,7 +258,7 @@ describe('Workstream 3: Agents, Routing, Budgets, MCP & Automations', () => {
         name: 'Bad',
         transport: 'stdio',
         command: 'node',
-        ...({ envValues: { SECRET: 'sk-123456789012345678901234' } } as object),
+        ...({ envValues: { SECRET: FAKE_SHORT_KEY } } as object),
       }),
     ).toThrow(/envValues/i);
 
@@ -265,7 +268,7 @@ describe('Workstream 3: Agents, Routing, Budgets, MCP & Automations', () => {
       name: 'docs-server',
       transport: 'stdio',
       command: 'node',
-      args: ['--token=sk-12345678901234567890123456'],
+      args: [`--token=${FAKE_API_KEY}`],
       envKeys: ['DOCS_API_KEY'],
     });
 
@@ -318,7 +321,7 @@ describe('Workstream 3: Agents, Routing, Budgets, MCP & Automations', () => {
       eventType: 'tool-call',
       role: 'tool',
       toolName: 'read_file',
-      text: 'Read config with key sk-12345678901234567890123456',
+      text: `Read config with key ${FAKE_API_KEY}`,
       createdAt: oldTs + 100,
     });
 

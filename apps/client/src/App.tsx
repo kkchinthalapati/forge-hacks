@@ -29,8 +29,10 @@ import {
   LogOut,
   Menu,
   Network,
+  Plug,
   Plus,
   Search,
+  Server,
   Share2,
   Shield,
   ShieldAlert,
@@ -65,6 +67,9 @@ import { CollabIdePanel } from './components/CollabIdePanel.tsx';
 import { WorkbenchPanel } from './components/WorkbenchPanel.tsx';
 import { AgentsAutomationPanel } from './components/AgentsAutomationPanel.tsx';
 import { DesignFeedbackBrowser } from './components/DesignFeedbackBrowser.tsx';
+import { PluginsPanel } from './components/PluginsPanel.tsx';
+import { SshWorkspacesPanel } from './components/SshWorkspacesPanel.tsx';
+import { MobileCompanionBar, type MobileCompanionTab } from './components/MobileCompanionBar.tsx';
 import { TaskEditor } from './components/TaskEditor.tsx';
 import { ShareRoomModal } from './components/ShareRoomModal.tsx';
 import { HandoffModal } from './components/HandoffModal.tsx';
@@ -105,6 +110,8 @@ const NAV: Array<{ id: NavView; label: string; icon: React.ReactNode }> = [
   { id: 'workbench', label: 'Workbench', icon: <Code2 className="h-4 w-4" /> },
   { id: 'agents-auto', label: 'Agents & Auto', icon: <Bot className="h-4 w-4" /> },
   { id: 'design-browser', label: 'Design Browser', icon: <Globe className="h-4 w-4" /> },
+  { id: 'plugins', label: 'Plugins', icon: <Plug className="h-4 w-4" /> },
+  { id: 'ssh', label: 'SSH Workspaces', icon: <Server className="h-4 w-4" /> },
 ];
 
 const NO_APPROVALS: ApprovalRequest[] = [];
@@ -929,6 +936,22 @@ export const App: React.FC = () => {
         />
       );
     }
+  } else if (view === 'plugins') {
+    body = (
+      <PluginsPanel
+        projectId={activeProject.id}
+        apiFetch={authFetchRaw}
+        role={currentRole}
+      />
+    );
+  } else if (view === 'ssh') {
+    body = (
+      <SshWorkspacesPanel
+        projectId={activeProject.id}
+        apiFetch={authFetchJson}
+        role={currentRole}
+      />
+    );
   } else if (!activeMission) {
     body = (
       <div className="mx-auto mt-10 max-w-xl">
@@ -1048,7 +1071,15 @@ export const App: React.FC = () => {
     );
   }
 
-  const fullHeight = view === 'review' || view === 'fleet' || view === 'collab' || view === 'workbench' || view === 'agents-auto' || view === 'design-browser';
+  const fullHeight =
+    view === 'review' ||
+    view === 'fleet' ||
+    view === 'collab' ||
+    view === 'workbench' ||
+    view === 'agents-auto' ||
+    view === 'design-browser' ||
+    view === 'plugins' ||
+    view === 'ssh';
   const showInspector = Boolean(selectedTask && INSPECTOR_VIEWS.has(view) && activeMission);
   const missionMeta = activeMission ? missionStatusMeta(activeMission.status) : null;
   const visibleParticipants = participants.slice(0, 5);
@@ -1195,7 +1226,9 @@ export const App: React.FC = () => {
                       item.id !== 'collab' &&
                       item.id !== 'workbench' &&
                       item.id !== 'agents-auto' &&
-                      item.id !== 'design-browser';
+                      item.id !== 'design-browser' &&
+                      item.id !== 'plugins' &&
+                      item.id !== 'ssh';
                     return (
                       <li key={item.id}>
                         <button
@@ -1288,7 +1321,11 @@ export const App: React.FC = () => {
                           ? 'Agents & automations'
                           : view === 'design-browser'
                             ? 'Design feedback browser'
-                            : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
+                            : view === 'plugins'
+                              ? 'Plugins'
+                              : view === 'ssh'
+                                ? 'SSH workspaces'
+                                : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
               </h1>
               {missionMeta &&
                 view !== 'context' &&
@@ -1296,7 +1333,9 @@ export const App: React.FC = () => {
                 view !== 'collab' &&
                 view !== 'workbench' &&
                 view !== 'agents-auto' &&
-                view !== 'design-browser' && (
+                view !== 'design-browser' &&
+                view !== 'plugins' &&
+                view !== 'ssh' && (
                   <StatusBadge meta={missionMeta} className="hidden sm:inline-flex" />
                 )}
             </div>
@@ -1370,7 +1409,7 @@ export const App: React.FC = () => {
             </div>
           </header>
 
-          <main className="flex min-h-0 flex-1 overflow-hidden">
+          <main className="flex min-h-0 flex-1 overflow-hidden max-md:pb-[calc(52px+env(safe-area-inset-bottom))]">
             <div className={cx('min-w-0 flex-1 p-3 sm:p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden max-md:overflow-y-auto' : 'overflow-y-auto')}>{body}</div>
             {showInspector && selectedTask && (
               <TaskInspector
@@ -1509,6 +1548,49 @@ export const App: React.FC = () => {
           void togglePolicyByKey(ruleKey, nextEnabled);
         }}
       />
+
+      {/* Mobile Companion Bar (<768px) */}
+      {activeProject && (
+        <MobileCompanionBar
+          activeTab={
+            view === 'collab'
+              ? 'collab'
+              : view === 'workbench'
+                ? 'workbench'
+                : view === 'agents-auto' || view === 'fleet'
+                  ? 'agents'
+                  : view === 'design-browser'
+                    ? 'preview'
+                    : view === 'plugins'
+                      ? 'plugins'
+                      : view === 'ssh'
+                        ? 'ssh'
+                        : 'review'
+          }
+          onSelectTab={(next: MobileCompanionTab) => {
+            setFollowingId(null);
+            const map: Record<MobileCompanionTab, NavView> = {
+              review: activeMission ? 'review' : 'mission',
+              collab: 'collab',
+              workbench: 'workbench',
+              agents: 'agents-auto',
+              preview: 'design-browser',
+              plugins: 'plugins',
+              ssh: 'ssh',
+            };
+            setView(map[next]);
+          }}
+          needsYouCount={pausedApprovals.length}
+          onJumpToReview={() => {
+            setFollowingId(null);
+            setView(activeMission ? 'review' : 'mission');
+            if (pausedApprovals.length > 0) focusNeedsYou();
+          }}
+          connectionStatus={conn === 'live' ? 'connected' : conn === 'connecting' ? 'reconnecting' : 'offline'}
+          currentUserName={selfParticipant?.displayName ?? auth.displayName ?? 'Host'}
+          role={currentRole}
+        />
+      )}
 
       {/* Toasts */}
       <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">

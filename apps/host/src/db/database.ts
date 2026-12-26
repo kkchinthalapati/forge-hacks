@@ -25,6 +25,8 @@ import type {
 import { initAgentsAutoTables } from '../automation/agentsAutoRoutes.ts';
 import { initCollabIdeTables } from '../collab/collabIdeStore.ts';
 import { initPreviewDesignTables } from '../preview/designFeedbackStore.ts';
+import { initPluginTables } from '../plugins/pluginManager.ts';
+import { initSshTables } from '../ssh/sshWorkspaceService.ts';
 import { initWorkbenchTables } from '../workbench/workbenchRoutes.ts';
 
 export function hashToken(token: string): string {
@@ -471,6 +473,10 @@ export class ForgeDb {
     initWorkbenchTables(this.db);
     initAgentsAutoTables(this.db);
     initPreviewDesignTables(this.db);
+
+    // Initialize Wave 2 expansion module tables idempotently
+    initPluginTables(this.db);
+    initSshTables(this.db);
   }
 
   // ---- Row Mappers ----
