@@ -14,6 +14,10 @@ import {
   Webhook,
 } from 'lucide-react';
 import type {
+  ProviderConfigView,
+  ProviderTestResult,
+} from '@forge/protocol';
+import type {
   AutomationRun,
   AutomationSchedule,
   ConnectorConfig,
@@ -93,6 +97,13 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
 
   // Providers & Custom adapters
   const [providers, setProviders] = useState<RegisteredProvider[]>([]);
+  const [providerConfigs, setProviderConfigs] = useState<Record<string, ProviderConfigView>>({});
+  const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
+  const [configForm, setConfigForm] = useState({ apiKey: '', baseUrl: '', defaultModel: '' });
+  const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
+  const [testingProviderId, setTestingProviderId] = useState<string | null>(null);
+  const [refreshingProviders, setRefreshingProviders] = useState(false);
+  const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({});
   const [adapters, setAdapters] = useState<CustomCliAdapter[]>([]);
   const [adapterForm, setAdapterForm] = useState({
     id: '',
@@ -176,12 +187,18 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
       setLoading(true);
       try {
         if (target === 'providers') {
-          const [pRes, aRes] = await Promise.all([
+          const [pRes, aRes, cRes] = await Promise.all([
             apiFetch<{ providers: RegisteredProvider[] }>('/api/agents-auto/providers'),
             apiFetch<{ adapters: CustomCliAdapter[] }>('/api/agents-auto/adapters'),
+            apiFetch<{ configs: ProviderConfigView[] }>('/api/providers/configs').catch(() => ({ configs: [] })),
           ]);
           setProviders(pRes.providers ?? []);
           setAdapters(aRes.adapters ?? []);
+          const cfgMap: Record<string, ProviderConfigView> = {};
+          for (const cfg of cRes.configs ?? []) {
+            cfgMap[cfg.providerId] = cfg;
+          }
+          setProviderConfigs(cfgMap);
         } else if (target === 'routing') {
           const reqs: Array<Promise<unknown>> = [
             apiFetch<{ providers: RegisteredProvider[] }>('/api/agents-auto/providers'),
@@ -263,6 +280,95 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
     },
     [apiFetch],
   );
+
+  const handleRefreshProviders = async () => {
+    setRefreshingProviders(true);
+    try {
+      await jsonPost('/api/providers/refresh', {});
+      await loadTab(tab);
+      showNotice('ok', 'Providers refreshed.');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to refresh providers.');
+    } finally {
+      setRefreshingProviders(false);
+    }
+  };
+
+  const openProviderConfig = (p: RegisteredProvider) => {
+    if (editingProviderId === p.id) {
+      setEditingProviderId(null);
+      setConfigForm({ apiKey: '', baseUrl: '', defaultModel: '' });
+      return;
+    }
+    const saved = providerConfigs[p.id];
+    setEditingProviderId(p.id);
+    setConfigForm({
+      apiKey: '',
+      baseUrl: saved?.baseUrl ?? p.defaultBaseUrl ?? '',
+      defaultModel: saved?.defaultModel ?? p.defaultModel ?? '',
+    });
+  };
+
+  const handleSaveProviderConfig = async (providerId: string) => {
+    setSavingProviderId(providerId);
+    try {
+      const payload: Record<string, unknown> = {
+        baseUrl: configForm.baseUrl.trim() || null,
+        defaultModel: configForm.defaultModel.trim() || null,
+      };
+      if (configForm.apiKey.trim()) {
+        payload.apiKey = configForm.apiKey.trim();
+      }
+      const res = await jsonPost<{ config: ProviderConfigView }>(
+        `/api/providers/${encodeURIComponent(providerId)}/config`,
+        payload,
+        'PUT',
+      );
+      setConfigForm((prev) => ({ ...prev, apiKey: '' }));
+      setProviderConfigs((prev) => ({ ...prev, [providerId]: res.config }));
+      showNotice('ok', `Saved encrypted configuration for ${providerId}.`);
+      await loadTab('providers');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to save provider config.');
+    } finally {
+      setSavingProviderId(null);
+    }
+  };
+
+  const handleClearProviderKey = async (providerId: string) => {
+    setSavingProviderId(providerId);
+    try {
+      const res = await jsonPost<{ config: ProviderConfigView }>(
+        `/api/providers/${encodeURIComponent(providerId)}/config`,
+        { clearApiKey: true },
+        'PUT',
+      );
+      setConfigForm((prev) => ({ ...prev, apiKey: '' }));
+      setProviderConfigs((prev) => ({ ...prev, [providerId]: res.config }));
+      showNotice('ok', `Cleared saved API key for ${providerId}.`);
+      await loadTab('providers');
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Failed to clear API key.');
+    } finally {
+      setSavingProviderId(null);
+    }
+  };
+
+  const handleTestProvider = async (providerId: string) => {
+    setTestingProviderId(providerId);
+    try {
+      const res = await jsonPost<ProviderTestResult>(
+        `/api/providers/${encodeURIComponent(providerId)}/test`,
+        {},
+      );
+      setTestResults((prev) => ({ ...prev, [providerId]: res }));
+      showNotice(res.ok ? 'ok' : 'err', `${providerId}: ${res.detail}`);
+    } catch (err) {
+      showNotice('err', err instanceof Error ? err.message : 'Connectivity test failed.');
+    } finally {
+      setTestingProviderId(null);
+    }
+  };
 
   const handleCreateAdapter = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -515,6 +621,11 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
               <Dot tone={readyProviderCount > 0 ? 'ok' : 'warn'} />
               {readyProviderCount} ready real provider{readyProviderCount === 1 ? '' : 's'}
             </Badge>
+            {canEdit && (
+              <Button size="sm" variant="secondary" icon={<RefreshCw className="h-3.5 w-3.5" />} busy={refreshingProviders} onClick={() => void handleRefreshProviders()}>
+                Refresh Providers
+              </Button>
+            )}
             <Button size="sm" variant="secondary" icon={<RefreshCw className="h-3.5 w-3.5" />} busy={loading} onClick={() => void loadTab(tab)}>
               Refresh
             </Button>
@@ -578,7 +689,15 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                 <EmptyState title="No providers loaded" body="Refresh to probe built-in and custom CLI adapters." />
               )
             ) : (
-              providers.map((p) => (
+              providers.map((p) => {
+                const savedCfg = providerConfigs[p.id];
+                const effectiveKeyPreview = savedCfg?.keyPreview ?? p.keyPreview ?? null;
+                const effectiveBaseUrl = savedCfg?.baseUrl ?? p.defaultBaseUrl ?? null;
+                const effectiveModel = savedCfg?.defaultModel ?? p.defaultModel ?? null;
+                const hasKey = Boolean(savedCfg?.hasApiKey || p.hasApiKey);
+                const isEditing = editingProviderId === p.id;
+                const testRes = testResults[p.id];
+                return (
                 <div key={p.id} className="flex flex-col gap-2 px-3.5 py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -588,13 +707,147 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                         <Dot tone={providerTone(p.status)} />
                         {p.status}
                       </Badge>
+                      {p.kind === 'api' && <Badge tone="run">Direct API</Badge>}
                       {p.source === 'custom' && <Badge tone="neutral">custom</Badge>}
                     </div>
-                    <Badge tone={p.resume.supported ? 'run' : 'neutral'}>
-                      {p.resume.supported ? 'native-resume' : 'fresh-relaunch'}
-                    </Badge>
+                    <div className="flex items-center gap-1.5">
+                      {!p.isSimulator && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            busy={testingProviderId === p.id}
+                            disabled={!canEdit}
+                            onClick={() => void handleTestProvider(p.id)}
+                          >
+                            Test
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant={isEditing ? 'secondary' : 'ghost'}
+                            icon={<KeyRound className="h-3 w-3" />}
+                            disabled={!isHost}
+                            onClick={() => openProviderConfig(p)}
+                          >
+                            Configure
+                          </Button>
+                        </>
+                      )}
+                      <Badge tone={p.resume.supported ? 'run' : 'neutral'}>
+                        {p.resume.supported ? 'native-resume' : 'fresh-relaunch'}
+                      </Badge>
+                    </div>
                   </div>
                   <p className="text-[12px] text-fg-subtle">{p.statusDetail}</p>
+                  {!p.isSimulator && (effectiveKeyPreview || effectiveBaseUrl || effectiveModel) && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-subtle">
+                      {effectiveKeyPreview && (
+                        <Badge tone="ok" className="mono text-[10px]">
+                          Key {effectiveKeyPreview}
+                        </Badge>
+                      )}
+                      {effectiveModel && (
+                        <Badge tone="neutral" className="mono text-[10px]">
+                          model: {effectiveModel}
+                        </Badge>
+                      )}
+                      {effectiveBaseUrl && (
+                        <span className="mono truncate max-w-[280px] text-[10.5px] text-fg-faint" title={effectiveBaseUrl}>
+                          {effectiveBaseUrl}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {testRes && (
+                    <div
+                      className={cx(
+                        'flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[11.5px]',
+                        testRes.ok ? 'border-ok/35 bg-ok/10 text-ok' : 'border-bad/35 bg-bad/10 text-bad',
+                      )}
+                    >
+                      <span className="truncate">{testRes.ok ? 'Connected' : 'Failed'}: {testRes.detail}</span>
+                      <span className="mono text-[10.5px] opacity-80 shrink-0">{testRes.latencyMs}ms</span>
+                    </div>
+                  )}
+                  {isEditing && !p.isSimulator && (
+                    <div className="mt-1 space-y-2.5 rounded-md border border-line bg-canvas p-3">
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        <Field label="API Key (encrypted locally)">
+                          {(id) => (
+                            <input
+                              id={id}
+                              type="password"
+                              autoComplete="off"
+                              className="field mono"
+                              value={configForm.apiKey}
+                              onChange={(e) => setConfigForm((f) => ({ ...f, apiKey: e.target.value }))}
+                              placeholder={hasKey ? 'Saved (leave blank to keep)' : 'Enter provider API key'}
+                              disabled={!isHost}
+                            />
+                          )}
+                        </Field>
+                        <Field label="Base URL (optional)">
+                          {(id) => (
+                            <input
+                              id={id}
+                              type="url"
+                              className="field mono"
+                              value={configForm.baseUrl}
+                              onChange={(e) => setConfigForm((f) => ({ ...f, baseUrl: e.target.value }))}
+                              placeholder={p.defaultBaseUrl ?? 'https://api.example.com/v1'}
+                              disabled={!isHost}
+                            />
+                          )}
+                        </Field>
+                        <Field label="Default Model (optional)">
+                          {(id) => (
+                            <input
+                              id={id}
+                              className="field mono"
+                              value={configForm.defaultModel}
+                              onChange={(e) => setConfigForm((f) => ({ ...f, defaultModel: e.target.value }))}
+                              placeholder={p.defaultModel ?? 'default'}
+                              disabled={!isHost}
+                            />
+                          )}
+                        </Field>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          busy={savingProviderId === p.id}
+                          disabled={!isHost}
+                          onClick={() => void handleSaveProviderConfig(p.id)}
+                        >
+                          Save
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          busy={testingProviderId === p.id}
+                          disabled={!canEdit}
+                          onClick={() => void handleTestProvider(p.id)}
+                        >
+                          Test Connection
+                        </Button>
+                        {hasKey && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            busy={savingProviderId === p.id}
+                            disabled={!isHost}
+                            onClick={() => void handleClearProviderKey(p.id)}
+                          >
+                            Clear Key
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => setEditingProviderId(null)}>
+                          Close
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {p.capabilities.map((tag) => (
                       <Badge key={tag} tone="neutral" className="text-[10px]">
@@ -606,7 +859,8 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                     </span>
                   </div>
                 </div>
-              ))
+                );
+              })
             )}
           </Panel>
 

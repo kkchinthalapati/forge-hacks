@@ -99,7 +99,7 @@ function defaultShellSpec(): { file: string; ptyArgs: string[]; pipeArgs: string
     return {
       file,
       ptyArgs: ['-NoLogo', '-NoProfile'],
-      pipeArgs: ['-NoLogo', '-NoProfile', '-Command', '-'],
+      pipeArgs: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '-'],
       label: file,
     };
   }

@@ -2,6 +2,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import type {
   CommentTargetType,
@@ -1332,6 +1333,27 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
         displayName: id.displayName,
         participantId: id.participant.id,
       };
+    },
+    onFileSaved: ({ projectId, path: filePath, worktreePath }) => {
+      if (!worktreePath) return;
+      try {
+        const normWt = path.resolve(worktreePath).toLowerCase();
+        for (const task of orchestration.db.listTasks(projectId)) {
+          if (
+            task.worktreePath &&
+            path.resolve(task.worktreePath).toLowerCase() === normWt &&
+            (task.latestVerificationId || task.status === 'review')
+          ) {
+            orchestration.invalidateTask(
+              task.id,
+              `Worktree file modified via Workbench (${filePath})`,
+              'workbench',
+            );
+          }
+        }
+      } catch {
+        // Guard cleanly if task was removed or not yet verifiable.
+      }
     },
   });
   app.addHook('onClose', async () => {
