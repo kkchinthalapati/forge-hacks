@@ -43,20 +43,20 @@ interface PlatformAsset {
   note: string;
 }
 
-interface ReleaseManifestAsset {
+interface ManifestArtifact {
   filename: string;
   url: string;
   sizeBytes: number;
   sha256: string;
+  published?: boolean;
+  status?: 'verified' | 'local-only' | 'unverified' | 'missing';
 }
 
 interface ReleaseManifest {
   version: string;
-  platform: string;
-  arch: string;
   signed: boolean;
-  builtAt: string;
-  assets: ReleaseManifestAsset[];
+  artifacts?: ManifestArtifact[];
+  assets?: ManifestArtifact[];
 }
 
 const PLATFORMS: PlatformAsset[] = [
@@ -135,21 +135,28 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function getManifestEntries(manifest: ReleaseManifest | null): ManifestArtifact[] {
+  if (!manifest) return [];
+  if (Array.isArray(manifest.artifacts)) return manifest.artifacts;
+  if (Array.isArray(manifest.assets)) return manifest.assets;
+  return [];
+}
+
 function WorkflowPreview() {
   const [step, setStep] = useState(0);
   const current = DEMO_STEPS[step]!;
 
   return (
-    <div className="product-preview" aria-label="Interactive preview — simulated example of the FORGE mission workflow">
+    <div className="product-preview" aria-label="Scripted, simulated walkthrough of the FORGE mission workflow">
       <div className="preview-title">
         <ForgeMark size={22} />
         <strong>Mission Control</strong>
-        <span className="preview-sim-badge">Interactive preview · simulated example</span>
+        <span className="preview-sim-badge">Scripted example · simulated</span>
       </div>
       <div className="preview-body">
-        <div className="preview-label">SCRIPTED EXAMPLE MISSION (NO LIVE EXECUTION)</div>
+        <div className="preview-label">SIMULATED WALKTHROUGH (NOT LIVE AGENT EXECUTION)</div>
         <h3>Search experience</h3>
-        <div className="preview-tabs" role="group" aria-label="Simulated demo stage">
+        <div className="preview-tabs" role="group" aria-label="Simulated workflow stage">
           {DEMO_STEPS.map((item, index) => (
             <button
               key={item.title}
@@ -196,9 +203,9 @@ function WorkflowPreview() {
         </div>
 
         <div className="preview-bottom">
-          <span>Step {step + 1} of {DEMO_STEPS.length} · Simulated data</span>
+          <span>Step {step + 1} of {DEMO_STEPS.length} · Scripted data</span>
           <button type="button" onClick={() => setStep((step + 1) % DEMO_STEPS.length)}>
-            {step === DEMO_STEPS.length - 1 ? 'Restart preview' : 'Next step'} <ChevronRight size={15} aria-hidden="true" />
+            {step === DEMO_STEPS.length - 1 ? 'Restart walkthrough' : 'Next step'} <ChevronRight size={15} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -221,7 +228,9 @@ export function LandingPage() {
           return fetch(LOCAL_MANIFEST, { signal: controller.signal })
             .then((mRes) => (mRes.ok && (mRes.headers.get('content-type') ?? '').includes('json') ? mRes.json() : null))
             .then((data) => {
-              if (data && Array.isArray(data.assets)) setManifest(data as ReleaseManifest);
+              if (data && (Array.isArray(data.artifacts) || Array.isArray(data.assets))) {
+                setManifest(data as ReleaseManifest);
+              }
             })
             .catch(() => {});
         }
@@ -236,28 +245,34 @@ export function LandingPage() {
 
   const hasLocalWindows = localReady === 'available';
   const activePlatform = PLATFORMS.find((p) => p.key === selectedPlatform) ?? PLATFORMS[0]!;
-  const localAsset = manifest?.assets.find((a) => a.filename === activePlatform.filename) ?? null;
+  const manifestEntries = getManifestEntries(manifest);
+  const activeArtifact = manifestEntries.find((a) => a.filename === activePlatform.filename) ?? null;
   const activeIsLocal = activePlatform.key === 'win-x64' && hasLocalWindows;
+  const activeIsVerifiedRemote = Boolean(activeArtifact?.published === true && activeArtifact.status === 'verified');
 
   return (
     <div className="site-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
+
       <header className="site-header">
         <div className="site-container header-inner">
           <a href="/" className="site-brand">
-            <ForgeMark size={32} /> FORGE
+            <ForgeMark size={30} /> FORGE
           </a>
           <nav aria-label="Main navigation">
             <a href="#workflow">Workflow</a>
-            <a href="#demo">Preview</a>
+            <a href="#demo">Walkthrough</a>
             <a href="#install">Installation</a>
           </nav>
           <a className="header-workspace" href={activeIsLocal ? LOCAL_INSTALLER : '#install'}>
-            {activeIsLocal ? 'Download' : 'Setup guide'} <ArrowUpRight size={15} aria-hidden="true" />
+            {activeIsLocal ? 'Local installer' : 'Setup guide'} <ArrowUpRight size={15} aria-hidden="true" />
           </a>
         </div>
       </header>
 
-      <main>
+      <main id="main-content">
         <section className="hero-section">
           <div className="site-container hero-layout">
             <div className="hero-copy">
@@ -276,11 +291,11 @@ export function LandingPage() {
                   </a>
                 ) : (
                   <a className="download-button" href="#install">
-                    <Terminal size={17} aria-hidden="true" /> {hasLocalWindows ? 'Choose platform / install' : 'Run from source'}
+                    <Terminal size={17} aria-hidden="true" /> {hasLocalWindows ? 'Platform status & install' : 'Run from source'}
                   </a>
                 )}
                 <a className="demo-link" href="#demo">
-                  Interactive preview <ArrowDown size={16} aria-hidden="true" />
+                  Simulated walkthrough <ArrowDown size={16} aria-hidden="true" />
                 </a>
               </div>
 
@@ -290,13 +305,13 @@ export function LandingPage() {
                   <span>Checking local installer availability…</span>
                 ) : activeIsLocal ? (
                   <span>
-                    Windows x64 local installer available
+                    Windows x64 local installer served here
                     {manifest ? ` · v${manifest.version}${manifest.signed ? ' · signed' : ' · unsigned'}` : ''}
-                    {localAsset ? ` · ${formatMb(localAsset.sizeBytes)}` : ''}
+                    {activeArtifact ? ` · ${formatMb(activeArtifact.sizeBytes)}` : ''}
                   </span>
                 ) : (
                   <span>
-                    No verified public release is published for {activePlatform.label} yet — see platform status and source setup below.
+                    {activePlatform.label}: not published as a verified download yet — inspect release status or run from source below.
                   </span>
                 )}
               </div>
@@ -360,8 +375,8 @@ export function LandingPage() {
               <p>
                 FORGE runs on your machine with local SQLite state and Git worktrees.
                 {hasLocalWindows
-                  ? ' A local Windows installer is served with this site; other platforms require a published release or building from source.'
-                  : ' No public prebuilt release is published yet, so use the source setup below or check GitHub Releases.'}
+                  ? ' A local Windows installer is served with this site; macOS and Linux installers remain unverified until published with checksums.'
+                  : ' No verified public installer release is published yet — run from source below or monitor GitHub Releases.'}
               </p>
 
               <pre className="source-block" aria-label="Run FORGE from source">
@@ -370,9 +385,9 @@ export function LandingPage() {
             </div>
 
             <div className="install-actions">
-              <div className="availability-box" role="region" aria-label="Platform selector">
-                <strong>Choose your platform</strong>
-                <div className="hero-actions" style={{ marginTop: 8, marginBottom: 12, gap: 6 }} role="group" aria-label="Operating system">
+              <div className="availability-box" role="region" aria-label="Platform availability">
+                <h3>Choose your platform</h3>
+                <div className="platform-pills" role="group" aria-label="Operating system">
                   {PLATFORMS.map((p) => {
                     const active = p.key === selectedPlatform;
                     return (
@@ -380,17 +395,8 @@ export function LandingPage() {
                         key={p.key}
                         type="button"
                         aria-pressed={active}
+                        className={active ? 'platform-pill is-active' : 'platform-pill'}
                         onClick={() => setSelectedPlatform(p.key)}
-                        style={{
-                          padding: '5px 9px',
-                          fontSize: 12,
-                          fontWeight: active ? 700 : 500,
-                          borderRadius: 5,
-                          border: active ? '1px solid #3456d9' : '1px solid #c3c8d4',
-                          background: active ? '#3456d9' : '#f6f5f0',
-                          color: active ? '#ffffff' : '#171b28',
-                          cursor: 'pointer',
-                        }}
                       >
                         {p.shortLabel}
                       </button>
@@ -398,7 +404,7 @@ export function LandingPage() {
                   })}
                 </div>
 
-                <p style={{ marginBottom: 8 }}>
+                <p className="platform-detail">
                   <strong>{activePlatform.label}</strong> — <code>{activePlatform.filename}</code>
                   <br />
                   {activePlatform.note}
@@ -406,23 +412,31 @@ export function LandingPage() {
 
                 {activeIsLocal ? (
                   <>
-                    <a className="download-button" href={LOCAL_INSTALLER} style={{ marginBottom: 8 }}>
+                    <a className="download-button download-button-compact" href={LOCAL_INSTALLER}>
                       <Download size={16} aria-hidden="true" /> Download {activePlatform.filename}
                     </a>
-                    {localAsset && (
-                      <p style={{ fontSize: 11.5, wordBreak: 'break-all', marginTop: 8 }}>
-                        <Check size={13} aria-hidden="true" style={{ verticalAlign: 'text-bottom' }} /> SHA-256:{' '}
-                        <code>{localAsset.sha256}</code>
+                    {activeArtifact && (
+                      <p className="checksum-line">
+                        <Check size={13} aria-hidden="true" /> SHA-256: <code>{activeArtifact.sha256}</code>
                       </p>
                     )}
                     <a className="release-link" href={LOCAL_SUMS}>
                       View SHA256SUMS.txt <ArrowUpRight size={14} aria-hidden="true" />
                     </a>
                   </>
+                ) : activeIsVerifiedRemote && activeArtifact ? (
+                  <>
+                    <a className="download-button download-button-compact" href={activeArtifact.url}>
+                      <Download size={16} aria-hidden="true" /> Download {activePlatform.filename}
+                    </a>
+                    <p className="checksum-line">
+                      <Check size={13} aria-hidden="true" /> Verified SHA-256: <code>{activeArtifact.sha256}</code>
+                    </p>
+                  </>
                 ) : (
                   <>
-                    <p style={{ fontSize: 12.5 }}>
-                      Status: <strong>Not published / unverified remote artifact.</strong> Avoid expecting a one-click download until a versioned release with <code>SHA256SUMS.txt</code> is published on GitHub Releases.
+                    <p className="platform-status-note">
+                      Status: <strong>Not published yet</strong> — no verified HTTP 200 release artifact with matching <code>SHA256SUMS.txt</code> is confirmed for {activePlatform.label}.
                     </p>
                     <a className="release-link" href={RELEASES_PAGE}>
                       Check GitHub Releases <ArrowUpRight size={14} aria-hidden="true" />

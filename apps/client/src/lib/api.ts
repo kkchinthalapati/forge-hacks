@@ -28,6 +28,9 @@ import type {
   PreviewFeedbackResponse,
   PreviewSession,
   Project,
+  ProviderConfigView,
+  ProviderInfo,
+  ProviderTestResult,
   RecoverSessionResponse,
   RepoProfile,
   ResolveConflictRequest,
@@ -42,6 +45,7 @@ import type {
   StartPreviewRequest,
   Task,
   UpdateCommentRequest,
+  UpdateProviderConfigRequest,
   UpdateTaskPlanRequest,
   VerificationReport,
   VerifyConfig,
@@ -221,9 +225,21 @@ export interface OnboardingAccount {
   createdAt: number;
 }
 
+export type ExperienceLevel = 'new' | 'intermediate' | 'advanced';
+export type OnboardingGoal = 'ship-faster'|'review-quality'|'learn'|'team-coordination'|'automate'|'evaluate';
 export interface OnboardingPreferences {
   role: OnboardingRole | null;
   providers: string[];
+  experience: ExperienceLevel | null;
+  goals: OnboardingGoal[];
+  stack: string[];
+  autonomy: 'ask-first'|'balanced'|'fast';
+  reviewStrictness: 'light'|'standard'|'strict';
+  verbosity: 'brief'|'balanced'|'detailed';
+  density: 'comfortable'|'compact';
+  reduceMotion: boolean;
+  notifications: 'all'|'needs-you'|'off';
+  privacy: { shareUsageStats: boolean; agentMemory: boolean };
 }
 
 export interface OnboardingState {
@@ -350,4 +366,14 @@ export const api = {
   listHandoffs: (params?: { projectId?: string | null; taskId?: string }) =>
     req<HandoffRecord[]>('GET', `/api/handoffs${queryString(params ?? {})}`),
   createHandoff: (body: CreateHandoffRequest) => req<HandoffRecord>('POST', '/api/handoffs', body),
+
+  // Providers, Encrypted Configs & Connectivity Tests
+  listProviderConfigs: () => req<{ configs: ProviderConfigView[] }>('GET', '/api/providers/configs'),
+  saveProviderConfig: (providerId: string, body: UpdateProviderConfigRequest) =>
+    req<{ config: ProviderConfigView }>('PUT', `/api/providers/${encodeURIComponent(providerId)}/config`, body),
+  deleteProviderConfig: (providerId: string) =>
+    req<{ deleted: boolean }>('DELETE', `/api/providers/${encodeURIComponent(providerId)}/config`),
+  testProvider: (providerId: string) =>
+    req<ProviderTestResult>('POST', `/api/providers/${encodeURIComponent(providerId)}/test`, {}),
+  refreshProviders: () => req<{ providers: ProviderInfo[] }>('POST', '/api/providers/refresh', {}),
 };

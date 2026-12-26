@@ -4,8 +4,11 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import type { AgentSession, AgentState } from '@forge/protocol';
+import type { CustomCliAdapter } from '../../../../packages/protocol/src/agentsAuto.ts';
 import { sessionBriefFileName } from '../agents/brief.ts';
-import { findProvider, getProviderCapabilities } from './providers.ts';
+import { runApiAgentLoop, type ApiAgentRunnerUsage } from './apiAgentRunner.ts';
+import type { ProviderCredentialStore, ProviderRuntimeConfig } from './providerCredentials.ts';
+import { findProvider, getProviderCapabilities, resolveApiProviderRuntime } from './providers.ts';
 import { buildAgentEnv, redactText } from './redact.ts';
 import { planSpawn, resolveExecutable } from './resolveExecutable.ts';
 
@@ -29,15 +32,57 @@ export interface StartSessionInput {
   binDir: string;
   /** Optional explicit override to close child stdin immediately after spawn (for non-interactive runs). */
   closeStdin?: boolean;
+  /** Optional model override selected by routing policy or task config. */
+  model?: string | null;
+  /** Optional reasoning effort override selected by routing policy or task config. */
+  effort?: string | null;
+  /** Optional custom CLI adapter definition when providerId is a custom adapter. */
+  customAdapter?: CustomCliAdapter | null;
+  /** Optional pre-resolved runtime credential config (defaults to SessionManager's attached credentialStore). */
+  runtimeConfig?: ProviderRuntimeConfig | null;
+  /** Optional injectable fetch function for deterministic API runner testing. */
+  fetchFn?: typeof fetch;
 }
 
-const NON_INTERACTIVE_ARG_FLAGS = new Set(['exec', '-p', '--print', '--prompt', '--non-interactive']);
+const NON_INTERACTIVE_ARG_FLAGS = new Set([
+  'exec',
+  'run',
+  '-p',
+  '--print',
+  '--prompt',
+  '--non-interactive',
+  '--message',
+  '--yes-always',
+]);
+
+/**
+ * Quotes a single argument safely for Windows `cmd.exe /d /s /c` execution so
+ * multi-word prompts, JSON flags (`--settings '{"permissions":...}'`), and
+ * shell metacharacters do not split or execute unintended commands.
+ */
+export function quoteWinCmdArg(arg: string): string {
+  const clean = arg.replace(/\r?\n/g, ' ');
+  if (clean.length > 0 && !/[\s"&|<>^()%!{}]/.test(clean)) {
+    return clean;
+  }
+  // Doubling `"` to `""` keeps cmd.exe quote parity even across `%*` (preventing `<>&|` interpretation)
+  // while MSVC/Node CommandLineToArgvW decodes `""` inside quotes back to a literal `"`.
+  const escaped = clean.replace(/"/g, '""').replace(/(\\+)$/, '$1$1');
+  return `"${escaped}"`;
+}
+
+/** Builds a safely quoted `cmd.exe /d /s /c` command line with outer quotes. */
+export function buildWinCmdLine(resolvedPath: string, args: readonly string[]): string {
+  const quotedExe = `"${resolvedPath}"`;
+  const quotedArgs = args.map(quoteWinCmdArg).join(' ');
+  return quotedArgs ? `"${quotedExe} ${quotedArgs}"` : `"${quotedExe}"`;
+}
 
 /**
  * Returns true when child stdin should be closed immediately after spawn so
- * non-interactive CLIs (e.g. `codex exec`, `claude -p`) never stall waiting on
- * `"Reading additional input from stdin..."`. Keeps stdin open for `stdin` brief
- * delivery and interactive providers.
+ * non-interactive CLIs (e.g. `codex exec`, `claude -p`, `opencode run`, `aider --message`)
+ * never stall waiting on `"Reading additional input from stdin..."`. Keeps stdin open for
+ * `stdin` brief delivery and interactive providers.
  */
 export function shouldCloseStdinOnSpawn(
   providerId: string,
@@ -86,7 +131,8 @@ export interface RecoveryContext {
 
 interface RunningHandle {
   session: AgentSession;
-  child: ChildProcess;
+  child?: ChildProcess;
+  abortController?: AbortController;
   seq: number;
   finalized: boolean;
   exitPromise: Promise<void>;
@@ -169,15 +215,66 @@ function killWindowsTree(child: ChildProcess, timeoutMs = 3000): Promise<void> {
   });
 }
 
+function expandCustomArgsTemplate(
+  adapter: CustomCliAdapter,
+  prompt: string,
+  briefPath: string,
+  model?: string | null,
+  effort?: string | null,
+): string[] {
+  let hasPromptPlaceholder = false;
+  const out: string[] = [];
+  for (const raw of adapter.argsTemplate) {
+    let val = raw;
+    if (val.includes('{prompt}')) {
+      hasPromptPlaceholder = true;
+      val = val.split('{prompt}').join(prompt);
+    }
+    if (val.includes('{briefPath}')) {
+      val = val.split('{briefPath}').join(briefPath);
+    }
+    if (val.includes('{model}')) {
+      val = val.split('{model}').join(model ?? '');
+    }
+    if (val.includes('{effort}')) {
+      val = val.split('{effort}').join(effort ?? '');
+    }
+    if (val !== '') out.push(val);
+  }
+  if (model && model !== 'default' && adapter.supportsModelFlag && !out.includes('--model')) {
+    out.push('--model', model);
+  }
+  if (effort && adapter.supportsEffortFlag && !out.includes('--effort')) {
+    out.push('--effort', effort);
+  }
+  if (!hasPromptPlaceholder) {
+    out.push(prompt);
+  }
+  return out;
+}
+
 export class SessionManager extends EventEmitter<{
   output: [sessionId: string, chunk: string, seq: number];
   state: [session: AgentSession];
   exit: [session: AgentSession, code: number | null];
+  usage: [session: AgentSession, usage: ApiAgentRunnerUsage];
 }> {
   private readonly handles = new Map<string, RunningHandle>();
   private readonly history = new Map<string, AgentSession>();
   private readonly interruptedReasons = new Map<string, string>();
   private readonly providerSessionIds = new Map<string, string>();
+  private credentialStore: ProviderCredentialStore | null = null;
+  private customAdapterResolver: ((id: string) => CustomCliAdapter | null) | null = null;
+
+  /** Attaches an encrypted credential store so saved API keys / base URLs / models flow into agent runs. */
+  setCredentialStore(store: ProviderCredentialStore | null): void {
+    this.credentialStore = store;
+  }
+
+  /** Attaches a custom CLI adapter resolver (backed by ProviderRegistry) for spawning DB-registered adapters. */
+  setCustomAdapterResolver(resolver: ((id: string) => CustomCliAdapter | null) | null): void {
+    this.customAdapterResolver = resolver;
+  }
 
   /** Records a verified provider-native session ID (for providers that support native resume). */
   setProviderSessionId(sessionId: string, providerSessionId: string): boolean {
@@ -359,8 +456,17 @@ export class SessionManager extends EventEmitter<{
   }
 
   start(input: StartSessionInput): AgentSession {
-    const provider = findProvider(input.providerId);
-    if (!provider) throw new Error(`Unknown provider: ${input.providerId}`);
+    const builtinProvider = findProvider(input.providerId);
+    const customAdapter = !builtinProvider
+      ? (input.customAdapter ?? this.customAdapterResolver?.(input.providerId) ?? null)
+      : null;
+
+    if (!builtinProvider && !customAdapter) {
+      throw new Error(`Unknown provider: ${input.providerId}`);
+    }
+    if (customAdapter && !customAdapter.enabled) {
+      throw new Error(`Custom adapter "${customAdapter.id}" is disabled.`);
+    }
 
     const sessionId = input.sessionId?.trim() || randomUUID();
     const agentsDir = path.join(input.cwd, '.forge', 'agents');
@@ -373,6 +479,114 @@ export class SessionManager extends EventEmitter<{
       writeFileSync(path.join(agentsDir, 'brief.md'), input.briefMarkdown, 'utf8');
     }
 
+    const storedCfg = input.runtimeConfig ?? this.credentialStore?.resolveRuntimeConfig(input.providerId) ?? null;
+
+    // ---- Direct API-Key Agent Runner path (no vendor CLI required) ----
+    if (builtinProvider && builtinProvider.kind === 'api') {
+      const rt = resolveApiProviderRuntime(builtinProvider, storedCfg, process.env);
+      if (builtinProvider.requiresApiKey !== false && !rt.apiKey) {
+        throw new Error(
+          `${builtinProvider.name} requires an API key. Save one in Providers or set ${builtinProvider.apiKeyEnvKey ?? 'the provider API key env var'}.`,
+        );
+      }
+      const effectiveModel = input.model && input.model !== 'default' ? input.model : rt.model;
+      const now = Date.now();
+      const session: AgentSession = {
+        id: sessionId,
+        projectId: input.projectId,
+        missionId: input.missionId,
+        taskId: input.taskId,
+        name: input.name,
+        providerId: input.providerId,
+        cwd: input.cwd,
+        worktreeName: input.worktreeName,
+        branchName: input.branchName,
+        state: 'running',
+        briefPath,
+        briefDelivery: 'argument',
+        pid: null,
+        exitCode: null,
+        startedAt: now,
+        endedAt: null,
+        lastOutputAt: null,
+        outputTail: '',
+        logCount: 0,
+      };
+
+      const abortController = new AbortController();
+      let resolveExit!: () => void;
+      const exitPromise = new Promise<void>((resolve) => {
+        resolveExit = resolve;
+      });
+      const handle: RunningHandle = {
+        session,
+        abortController,
+        seq: 0,
+        finalized: false,
+        exitPromise,
+        resolveExit,
+      };
+      this.handles.set(sessionId, handle);
+      this.history.set(sessionId, session);
+      this.emit('state', { ...session });
+
+      const redactLiterals: string[] = [
+        input.agentToken,
+        ...(this.credentialStore?.getRedactLiterals(input.providerId) ?? []),
+      ];
+      if (rt.apiKey && rt.apiKey.length >= 6) redactLiterals.push(rt.apiKey);
+
+      const append = (chunk: string) => {
+        const text = redactText(chunk, redactLiterals);
+        session.lastOutputAt = Date.now();
+        session.logCount += 1;
+        session.outputTail = (session.outputTail + text).slice(-MAX_TAIL);
+        const seq = ++handle.seq;
+        this.emit('output', sessionId, text, seq);
+      };
+
+      const finalize = (code: number | null) => {
+        if (handle.finalized) return;
+        handle.finalized = true;
+        this.handles.delete(sessionId);
+        session.exitCode = code;
+        session.endedAt = Date.now();
+        if (session.state !== 'stopped') {
+          session.state = code === 0 ? 'completed' : 'failed';
+        }
+        this.emit('state', { ...session });
+        this.emit('exit', { ...session }, code);
+        handle.resolveExit();
+      };
+
+      void runApiAgentLoop({
+        providerId: builtinProvider.id,
+        wireFormat: builtinProvider.apiWireFormat ?? 'openai',
+        baseUrl: rt.baseUrl,
+        model: effectiveModel,
+        apiKey: rt.apiKey,
+        cwd: input.cwd,
+        briefMarkdown: input.briefMarkdown,
+        oneLinePrompt: input.oneLinePrompt,
+        redactLiterals,
+        fetchFn: input.fetchFn,
+        signal: abortController.signal,
+        onOutput: append,
+        onUsage: (usage) => {
+          this.emit('usage', { ...session }, usage);
+        },
+      }).then(
+        (res) => finalize(res.exitCode),
+        (err) => {
+          append(`\n[host error] ${err instanceof Error ? err.message : String(err)}\n`);
+          finalize(1);
+        },
+      );
+
+      return { ...session };
+    }
+
+    // ---- CLI / Simulator / Custom CLI Adapter path ----
     const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
     const currentPath = process.env[pathKey] ?? '';
     const extraEnv: Record<string, string> = {
@@ -386,7 +600,7 @@ export class SessionManager extends EventEmitter<{
       ...(input.taskId ? { FORGE_TASK_ID: input.taskId } : {}),
     };
 
-    const isSim = provider.kind === 'simulator';
+    const isSim = builtinProvider?.kind === 'simulator';
     if (isSim) {
       const simWait = process.env.FORGE_SIMULATOR_APPROVAL_WAIT_MS?.trim();
       if (simWait && /^\d+$/.test(simWait)) {
@@ -397,31 +611,93 @@ export class SessionManager extends EventEmitter<{
         extraEnv.FORGE_DEMO_HOOKS = demoHooks;
       }
     }
+
+    // Inject saved encrypted credentials / baseUrl / defaultModel / extraEnv into CLI subprocess
+    if (!isSim && storedCfg) {
+      if (storedCfg.apiKey && builtinProvider?.apiKeyEnvKey) {
+        extraEnv[builtinProvider.apiKeyEnvKey] = storedCfg.apiKey;
+      }
+      if (storedCfg.baseUrl && builtinProvider?.baseUrlEnvKey) {
+        extraEnv[builtinProvider.baseUrlEnvKey] = storedCfg.baseUrl;
+      }
+      if (storedCfg.defaultModel && builtinProvider?.modelEnvKey) {
+        extraEnv[builtinProvider.modelEnvKey] = storedCfg.defaultModel;
+      }
+      for (const [k, v] of Object.entries(storedCfg.extraEnv)) {
+        if (!k.toUpperCase().startsWith('FORGE_')) {
+          extraEnv[k] = v;
+        }
+      }
+    }
+
+    const allowedEnvKeys = builtinProvider
+      ? (builtinProvider.allowedEnvKeys ?? [])
+      : (customAdapter?.allowedEnvKeys ?? []);
+
     // Strict allowlisting for every provider: only safe OS vars + provider-scoped API keys + scoped FORGE_* extraEnv.
     const env = buildAgentEnv(process.env, extraEnv, {
-      allowKeys: provider.allowedEnvKeys ?? [],
+      allowKeys: allowedEnvKeys,
     });
 
     let file: string;
     let args: string[];
     let shell = false;
+    let windowsVerbatimArguments = false;
     let briefDelivery: AgentSession['briefDelivery'] = 'file-only';
 
-    if (isSim) {
+    const effectiveModel = input.model && input.model !== 'default'
+      ? input.model
+      : (storedCfg?.defaultModel ?? null);
+
+    if (isSim && builtinProvider) {
       file = process.execPath;
-      args = provider.briefArgs ? provider.briefArgs(input.oneLinePrompt) : [];
+      args = builtinProvider.briefArgs ? builtinProvider.briefArgs(input.oneLinePrompt) : [];
       briefDelivery = 'argument';
     } else {
-      const resolved = resolveExecutable(provider.command);
+      const cmdName = builtinProvider ? builtinProvider.command : customAdapter!.command;
+      const displayName = builtinProvider ? builtinProvider.name : customAdapter!.name;
+      const installHint = builtinProvider ? builtinProvider.installHint : customAdapter!.installHint;
+      const resolved = resolveExecutable(cmdName);
       if (!resolved) {
-        throw new Error(`${provider.name} (${provider.command}) is not installed on PATH. ${provider.installHint}`);
+        throw new Error(`${displayName} (${cmdName}) is not installed on PATH. ${installHint}`);
       }
-      const cliArgs = provider.supportsBriefArg && provider.briefArgs ? provider.briefArgs(input.oneLinePrompt) : [];
+
+      let cliArgs: string[];
+      if (builtinProvider) {
+        cliArgs = builtinProvider.supportsBriefArg && builtinProvider.briefArgs
+          ? builtinProvider.briefArgs(input.oneLinePrompt)
+          : [];
+        if (
+          effectiveModel &&
+          ['claude', 'codex', 'gemini', 'copilot', 'opencode', 'aider'].includes(builtinProvider.id) &&
+          !cliArgs.includes('--model')
+        ) {
+          cliArgs = ['--model', effectiveModel, ...cliArgs];
+        }
+        briefDelivery = builtinProvider.supportsBriefArg ? 'argument' : 'stdin';
+      } else {
+        cliArgs = expandCustomArgsTemplate(
+          customAdapter!,
+          input.oneLinePrompt,
+          briefPath,
+          effectiveModel,
+          input.effort ?? null,
+        );
+        briefDelivery = 'argument';
+      }
+
       const spec = planSpawn(resolved, cliArgs, process.env);
-      file = spec.file;
-      args = spec.args;
-      shell = spec.shell;
-      briefDelivery = provider.supportsBriefArg ? 'argument' : 'stdin';
+      if (process.platform === 'win32' && spec.shell) {
+        // Safely quote multi-word prompts & JSON flags for Windows cmd.exe instead of raw shell:true joining.
+        file = 'cmd.exe';
+        args = ['/d', '/s', '/c', buildWinCmdLine(resolved, cliArgs)];
+        shell = false;
+        windowsVerbatimArguments = true;
+      } else {
+        file = spec.file;
+        args = spec.args;
+        shell = spec.shell;
+      }
     }
 
     const now = Date.now();
@@ -453,6 +729,7 @@ export class SessionManager extends EventEmitter<{
       shell,
       detached: process.platform !== 'win32',
       windowsHide: true,
+      windowsVerbatimArguments,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -469,7 +746,10 @@ export class SessionManager extends EventEmitter<{
     this.emit('state', { ...session });
 
     // Redact the scoped agent token plus any provider-scoped secret env values (e.g. BYOK *_TOKEN / *_API_KEY)
-    const redactLiterals: string[] = [input.agentToken];
+    const redactLiterals: string[] = [
+      input.agentToken,
+      ...(this.credentialStore?.getRedactLiterals(input.providerId) ?? []),
+    ];
     for (const [k, v] of Object.entries(env)) {
       if (v && v.length >= 8 && /(?:_TOKEN|_API_KEY|_SECRET|PASSWORD)$/i.test(k)) {
         redactLiterals.push(v);
@@ -546,7 +826,7 @@ export class SessionManager extends EventEmitter<{
 
   writeInput(sessionId: string, text: string): boolean {
     const h = this.handles.get(sessionId);
-    if (!h?.child.stdin?.writable) return false;
+    if (!h?.child?.stdin?.writable) return false;
     try {
       h.child.stdin.write(text);
       return true;
@@ -564,24 +844,33 @@ export class SessionManager extends EventEmitter<{
     }
 
     let killWork: Promise<void> = Promise.resolve();
-    try {
-      if (process.platform === 'win32') {
-        killWork = killWindowsTree(h.child, timeoutMs);
-      } else {
-        killProcessGroup(h.child, 'SIGTERM');
-        h.killTimer = setTimeout(() => {
-          h.killTimer = undefined;
-          if (this.handles.has(sessionId)) {
-            killProcessGroup(h.child, 'SIGKILL');
-          }
-        }, 2000);
-        h.killTimer.unref?.();
-      }
-    } catch {
+    if (h.abortController) {
       try {
-        h.child.kill();
+        h.abortController.abort(new Error('Session stopped'));
       } catch {
-        // Ignore if already exited
+        // Ignore if already aborted
+      }
+    } else if (h.child) {
+      const child = h.child;
+      try {
+        if (process.platform === 'win32') {
+          killWork = killWindowsTree(child, timeoutMs);
+        } else {
+          killProcessGroup(child, 'SIGTERM');
+          h.killTimer = setTimeout(() => {
+            h.killTimer = undefined;
+            if (this.handles.has(sessionId)) {
+              killProcessGroup(child, 'SIGKILL');
+            }
+          }, 2000);
+          h.killTimer.unref?.();
+        }
+      } catch {
+        try {
+          child.kill();
+        } catch {
+          // Ignore if already exited
+        }
       }
     }
 

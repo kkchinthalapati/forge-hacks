@@ -68,6 +68,7 @@ async function main() {
   const server = await createServer({
     orchestration,
     ownerToken,
+    dataDir,
     clientDistDir,
     devMode,
     lanEnabled,

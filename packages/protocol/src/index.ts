@@ -47,6 +47,39 @@ export type VerificationOverallStatus = 'passed' | 'incomplete' | 'failed';
 
 export type ProviderReadiness = 'ready' | 'needs-auth' | 'missing' | 'simulator' | 'unknown';
 
+export type ProviderKind = 'cli' | 'api' | 'simulator';
+
+export type ApiWireFormat = 'openai' | 'anthropic' | 'gemini';
+
+export interface ProviderConfigView {
+  providerId: string;
+  hasApiKey: boolean;
+  keyPreview: string | null;
+  baseUrl: string | null;
+  defaultModel: string | null;
+  extraEnvKeys: string[];
+  updatedAt: number;
+}
+
+export interface UpdateProviderConfigRequest {
+  apiKey?: string | null;
+  clearApiKey?: boolean;
+  baseUrl?: string | null;
+  defaultModel?: string | null;
+  extraEnv?: Record<string, string> | null;
+}
+
+export interface ProviderTestResult {
+  providerId: string;
+  ok: boolean;
+  kind: ProviderKind;
+  status: ProviderReadiness;
+  detail: string;
+  latencyMs: number;
+  version?: string | null;
+  modelsCount?: number | null;
+}
+
 export interface VerificationWaiver {
   checkId: string;
   waivedBy: string;
@@ -153,12 +186,18 @@ export interface ProviderInfo {
   installed: boolean;
   resolvedPath: string | null;
   version: string | null;
-  kind: 'cli' | 'simulator';
+  kind: 'cli' | 'api' | 'simulator';
   installHint: string;
   supportsBriefArg: boolean;
   readiness?: ProviderReadiness;
   readinessDetail?: string | null;
   isSimulator?: boolean;
+  source?: 'builtin' | 'custom';
+  defaultBaseUrl?: string | null;
+  defaultModel?: string | null;
+  apiWireFormat?: 'openai' | 'anthropic' | 'gemini' | null;
+  hasApiKey?: boolean;
+  keyPreview?: string | null;
 }
 
 export interface AgentSession {
@@ -671,6 +710,8 @@ export interface CreateMissionRequest {
   acceptanceCriteria: string[];
   maxConcurrent?: number;
   autoPropose?: boolean;
+  /** Explicit opt-in: assign every proposed task to the Local Simulator (scripted demo, no AI model). */
+  useSimulator?: boolean;
 }
 
 export interface UpdateTaskPlanRequest {
@@ -860,3 +901,10 @@ export type ClientMessage =
   | { type: 'auth'; token: string; displayName?: string }
   | { type: 'stdin'; sessionId: string; input: string }
   | { type: 'presence-update'; activeView: string | null; activeTaskId?: string | null; status?: ParticipantStatus };
+
+export * from './collabIde.ts';
+export * from './workbench.ts';
+export * from './agentsAuto.ts';
+export * from './previewDesign.ts';
+export * from './plugins.ts';
+export * from './sshWorkspaces.ts';

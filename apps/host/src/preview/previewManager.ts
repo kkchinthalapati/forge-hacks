@@ -318,6 +318,19 @@ function findFreeLoopbackPort(): Promise<number> {
   });
 }
 
+function acceptsConnections(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    const finish = (ok: boolean) => {
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(1000, () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+}
+
 function killProcessTree(child: ChildProcess): void {
   if (!child.pid) return;
   try {
@@ -517,7 +530,6 @@ export class PreviewManager {
     });
 
     session.pid = child.pid ?? null;
-    session.status = 'running';
 
     const handle: ActivePreviewHandle = {
       session,
@@ -565,7 +577,26 @@ export class PreviewManager {
       this.onChange?.(task.projectId, 'preview-stopped');
     });
 
+    void this.markRunningWhenReady(handle);
     return { ...session };
+  }
+
+  /** Stays in "starting" until the server accepts connections, so the UI never frames a dead port. */
+  private async markRunningWhenReady(handle: ActivePreviewHandle): Promise<void> {
+    const { session } = handle;
+    while (session.status === 'starting') {
+      // Read the port each time: startup logs can replace it with the one the server chose.
+      const ready = session.port !== null && (await acceptsConnections(session.port));
+      if (session.status !== 'starting') return;
+      if (ready) {
+        session.status = 'running';
+        this.onChange?.(session.projectId, 'preview-running');
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 150).unref();
+      });
+    }
   }
 
   async stopPreview(taskId: string): Promise<PreviewSession | null> {

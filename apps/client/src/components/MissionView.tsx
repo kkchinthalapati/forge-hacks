@@ -436,7 +436,7 @@ const NextStep: React.FC<{
 
   return (
     <div className={cx('flex flex-wrap items-center justify-between gap-4 rounded-lg border px-5 py-4', accent)}>
-      {action.kind === 'done' && <ForgeMark size={56} variant="temper" className="animate-strike" />}
+      {action.kind === 'done' && <ForgeMark size={56} className="animate-strike" />}
       <div className="min-w-0 flex-1 basis-64">
         <div className="text-[12px] font-medium text-fg-subtle">{action.kind === 'done' ? 'Verified and merged' : 'Next step'}</div>
         <h3 className="headline mt-0.5 text-[20px] leading-tight text-fg">{action.title}</h3>

@@ -44,7 +44,7 @@ async function waitForListeningUrl(getPreview: () => Promise<PreviewSession | nu
     if (p && p.status === 'failed') {
       throw new Error(`Preview failed: ${p.error ?? p.logs}`);
     }
-    // The process is marked running before the child has bound its port.
+    // "running" means the port accepts connections; the log check confirms which server answered.
     // Static previews announce readiness on stdout, which can arrive later.
     if (p?.url && p.status === 'running' && p.logs.includes('listening on http://127.0.0.1:')) {
       try {

@@ -22,6 +22,12 @@ import type {
   UpdateHookPolicyRequest,
   VerificationReport,
 } from '@forge/protocol';
+import { initAgentsAutoTables } from '../automation/agentsAutoRoutes.ts';
+import { initCollabIdeTables } from '../collab/collabIdeStore.ts';
+import { initPreviewDesignTables } from '../preview/designFeedbackStore.ts';
+import { initPluginTables } from '../plugins/pluginManager.ts';
+import { initSshTables } from '../ssh/sshWorkspaceService.ts';
+import { initWorkbenchTables } from '../workbench/workbenchRoutes.ts';
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -124,6 +130,11 @@ export class ForgeDb {
     if (this.closed) return;
     this.closed = true;
     this.db.close();
+  }
+
+  /** Exposes the underlying SQLite handle for modular feature table initialization and stores. */
+  rawDb(): DatabaseSync {
+    return this.db;
   }
 
   private ensureColumn(table: string, column: string, definition: string): void {
@@ -456,6 +467,16 @@ export class ForgeDb {
           description = 'Scan PostToolUse outputs and payloads for API keys, tokens, and private keys and block leaks.'
       WHERE rule_key = 'block-leaked-secrets' AND event_type != 'PostToolUse'
     `).run();
+
+    // Initialize Wave 1 expansion module tables idempotently
+    initCollabIdeTables(this.db);
+    initWorkbenchTables(this.db);
+    initAgentsAutoTables(this.db);
+    initPreviewDesignTables(this.db);
+
+    // Initialize Wave 2 expansion module tables idempotently
+    initPluginTables(this.db);
+    initSshTables(this.db);
   }
 
   // ---- Row Mappers ----

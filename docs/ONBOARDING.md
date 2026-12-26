@@ -29,7 +29,10 @@ All bodies are JSON. Errors are `{ "error": string }` with 400/401/403/409/429.
   "onboarding": {
     "completedSteps": [],
     "skippedSteps": [],
-    "preferences": { "role": null, "providers": [] },
+    "preferences": { "role": null, "providers": [], "experience": null, "goals": [], "stack": [],
+        "autonomy": "balanced", "reviewStrictness": "standard", "verbosity": "balanced",
+        "density": "comfortable", "reduceMotion": false,
+        "notifications": "needs-you", "privacy": { "shareUsageStats": false, "agentMemory": false } },
     "completedAt": null,
     "nextStep": "account"
   }
@@ -83,3 +86,13 @@ Any combination of:
 
 `<dataDir>/onboarding.json` (mode `0600`, atomic writes). Passwords are
 scrypt hashes with per-account salts; plaintext is never stored or returned.
+
+## Personalization profile (preferences step)
+
+The preferences step collects a heavily personalized, entirely optional
+profile — role, experience, goals, stack, agent autonomy / review
+strictness / explanation verbosity, notifications, density, and
+reduce-motion. (Themes are handled by the separate theme system.) Privacy choices
+(`shareUsageStats`, `agentMemory`) are explicit opt-ins, default `false`.
+All values are enum/shape-validated server-side; a rejected update applies
+nothing. The profile can be exported as JSON from the onboarding screen.

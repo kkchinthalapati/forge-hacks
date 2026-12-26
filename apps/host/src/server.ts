@@ -1,7 +1,8 @@
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import type {
   CommentTargetType,
@@ -27,6 +28,7 @@ import type {
   StartPreviewRequest,
   UpdateCommentRequest,
   UpdateHookPolicyRequest,
+  UpdateProviderConfigRequest,
   UpdateTaskPlanRequest,
   VerifyConfig,
 } from '@forge/protocol';
@@ -51,6 +53,18 @@ import { PreviewError } from './preview/previewManager.ts';
 import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
 import { OnboardingError, type OnboardingStore } from './verification/onboarding.ts';
+import { createAgentsAutoServices, registerAgentsAutoRoutes } from './automation/agentsAutoRoutes.ts';
+import { CredentialStoreError, ProviderCredentialStore } from './runtime/providerCredentials.ts';
+import { findProvider, testProviderConnectivity, type ProviderDef } from './runtime/providers.ts';
+import { registerCollabIdeRoutes } from './collab/collabIdeRoutes.ts';
+import { CollabIdeService } from './collab/collabIdeStore.ts';
+import { DesignFeedbackService } from './preview/designFeedbackStore.ts';
+import { registerPreviewDesignRoutes } from './preview/previewDesignRoutes.ts';
+import { PluginManager } from './plugins/pluginManager.ts';
+import { registerPluginRoutes } from './plugins/pluginRoutes.ts';
+import { registerSshRoutes } from './ssh/sshRoutes.ts';
+import { SshWorkspaceService } from './ssh/sshWorkspaceService.ts';
+import { registerWorkbenchRoutes, type WorkbenchRouteHandle } from './workbench/workbenchRoutes.ts';
 
 const CSP = [
   "default-src 'self'",
@@ -82,6 +96,31 @@ const VALID_COMMENT_TARGETS = new Set<CommentTargetType>([
   'task',
   'message',
 ]);
+
+/**
+ * Canonicalizes a filesystem path for equality / prefix comparison across
+ * symlinks, Windows 8.3 short paths (e.g. RUNNER~1 -> runneradmin), slash styles,
+ * trailing slashes, and drive/case differences on Windows.
+ */
+export function canonicalizePathForCompare(inputPath: string): string {
+  let resolved: string;
+  try {
+    resolved = typeof realpathSync.native === 'function'
+      ? realpathSync.native(inputPath)
+      : realpathSync(inputPath);
+  } catch {
+    try {
+      resolved = realpathSync(inputPath);
+    } catch {
+      resolved = path.resolve(inputPath);
+    }
+  }
+  const normalized = resolved
+    .replace(/^\\\\\?\\/, '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
 
 function safeCompare(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -117,7 +156,12 @@ export interface ServerOptions {
   /** Optional CloudSyncClient override (defaults to offline-first local/lan mode). */
   cloudSyncClient?: CloudSyncClient;
   /** Signup/onboarding store (Dev 4). Optional so existing tests/callers keep working. */
+  /** Signup/onboarding store (Dev 4). Optional so existing tests/callers keep working. */
   onboarding?: OnboardingStore;
+  /** Optional Forge data directory for persisting encrypted provider credential master key. */
+  dataDir?: string | null;
+  /** Optional ProviderCredentialStore override (e.g. for tests). */
+  credentialStore?: ProviderCredentialStore;
 }
 
 export async function createServer(opts: ServerOptions): Promise<FastifyInstance> {
@@ -385,7 +429,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   app.setErrorHandler((err: unknown, _req, reply) => {
-    if (err instanceof ForgeError || err instanceof PreviewError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError) {
+    if (err instanceof ForgeError || err instanceof PreviewError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError || err instanceof CredentialStoreError) {
       return reply.code(err.statusCode).send({ error: err.message });
     }
     const message = err instanceof Error ? err.message : 'Internal server error';
@@ -1274,6 +1318,288 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   // Static client bundle (production)
+  // ---- Wave 1 Expansion Modules (Collab IDE, Workbench, Agents/Auto, Design Browser) ----
+  const rawDb = orchestration.db.rawDb();
+
+  const collabIdeService = new CollabIdeService(rawDb, {
+    onReviewedContentChanged: (taskId, filePath) => {
+      try {
+        const task = orchestration.db.getTask(taskId);
+        if (task && task.status === 'review') {
+          orchestration.invalidateTask(taskId, `Reviewed content changed via Collab IDE (${filePath})`, 'collab-ide');
+        }
+      } catch {
+        // Guard cleanly if task was removed or not yet verifiable.
+      }
+    },
+  });
+  registerCollabIdeRoutes(app, {
+    service: collabIdeService,
+    defaultRoomId: roomManager.roomCode,
+    resolveOwner: (req) => {
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) return false;
+      const auth = req.headers.authorization ?? '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      return Boolean(token && safeCompare(token, ownerToken));
+    },
+  });
+
+  const workbenchHandle: WorkbenchRouteHandle = registerWorkbenchRoutes(app, {
+    db: rawDb,
+    resolveProject: (projectId) => {
+      const p = orchestration.db.getProject(projectId);
+      return p ? { id: p.id, rootPath: p.rootPath, defaultBranch: p.defaultBranch } : null;
+    },
+    authenticate: async (req, reply) => {
+      const id = await requireAuth(req, reply);
+      if (!id) return null;
+      return {
+        role: id.role,
+        displayName: id.displayName,
+        participantId: id.participant.id,
+      };
+    },
+    onFileSaved: ({ projectId, path: filePath, worktreePath, rootPath }) => {
+      const targetRoot = worktreePath ?? rootPath ?? null;
+      if (!targetRoot) return;
+
+      try {
+        const normWt = worktreePath ? canonicalizePathForCompare(worktreePath) : null;
+        const normSavedFile = canonicalizePathForCompare(path.join(targetRoot, filePath));
+        for (const task of orchestration.db.listTasks(projectId)) {
+          if (
+            task.worktreePath &&
+            (
+              (normWt !== null && canonicalizePathForCompare(task.worktreePath) === normWt) ||
+              normSavedFile === canonicalizePathForCompare(task.worktreePath) ||
+              normSavedFile.startsWith(`${canonicalizePathForCompare(task.worktreePath)}/`)
+            ) &&
+            (task.latestVerificationId || task.status === 'review')
+          ) {
+            orchestration.invalidateTask(
+              task.id,
+              `Worktree file modified via Workbench (${filePath})`,
+              'workbench',
+            );
+          }
+        }
+      } catch {
+        // Guard cleanly if task was removed or not yet verifiable.
+      }
+    },
+  });
+  app.addHook('onClose', async () => {
+    await workbenchHandle.dispose();
+  });
+
+  const credentialStore = opts.credentialStore ?? new ProviderCredentialStore(rawDb, { dataDir: opts.dataDir ?? null });
+
+  const agentsAutoServices = createAgentsAutoServices(rawDb, {
+    registry: { credentials: credentialStore },
+    automation: {
+      onDispatchRun: async (run) => {
+        const project = orchestration.db.getProject(run.projectId);
+        if (!project) {
+          throw new Error(`Project not found for automation run: ${run.projectId}`);
+        }
+        let promptText = run.summary;
+        if (run.payloadJson) {
+          try {
+            const parsed = JSON.parse(run.payloadJson) as { prompt?: unknown };
+            if (typeof parsed.prompt === 'string' && parsed.prompt.trim()) {
+              promptText = parsed.prompt.trim();
+            }
+          } catch {
+            // Keep run.summary fallback
+          }
+        }
+        const actor = run.approvedBy ?? 'automation';
+        let mission = run.missionId ? orchestration.db.getMission(run.missionId) : null;
+        if (!mission) {
+          const created = await orchestration.createMission(
+            {
+              projectId: project.id,
+              title: run.summary.slice(0, 80) || 'Automation Run',
+              objective: promptText,
+              acceptanceCriteria: [],
+              autoPropose: false,
+            },
+            actor,
+          );
+          mission = created.mission;
+          if (project.isGitRepo) {
+            await orchestration.approveMission(mission.id, actor, `Approved automation run ${run.id}`);
+          }
+        }
+        const task = await orchestration.addManualTask(
+          mission.id,
+          {
+            title: run.summary.slice(0, 80) || 'Automation Task',
+            description: promptText,
+            providerId: run.providerId ?? undefined,
+          },
+          actor,
+        );
+        return { summary: `Dispatched task ${task.id.slice(0, 8)} in mission ${mission.id.slice(0, 8)} (${task.providerId}).` };
+      },
+    },
+  });
+
+  orchestration.attachAutomationServices({
+    credentials: credentialStore,
+    providerRegistry: agentsAutoServices.providerRegistry,
+    routingBudget: agentsAutoServices.routingBudget,
+  });
+
+  // ---- Provider Encrypted Config & Connectivity Test API ----
+  app.get('/api/providers/configs', { preHandler: requireRead }, async () => {
+    return { configs: credentialStore.listConfigs() };
+  });
+
+  app.put('/api/providers/:id/config', { preHandler: requireHost }, async (req) => {
+    const { id } = req.params as { id: string };
+    const cleanId = id.trim().toLowerCase();
+    const exists = Boolean(findProvider(cleanId) || agentsAutoServices.providerRegistry.getCustomAdapter(cleanId));
+    if (!exists) {
+      throw new ForgeError(404, `Unknown provider: ${id}`);
+    }
+    const body = (req.body as UpdateProviderConfigRequest | undefined) ?? {};
+    const config = credentialStore.upsertConfig(cleanId, body);
+    await orchestration.refreshProviders();
+    return { config };
+  });
+
+  app.delete('/api/providers/:id/config', { preHandler: requireHost }, async (req) => {
+    const { id } = req.params as { id: string };
+    const deleted = credentialStore.deleteConfig(id);
+    await orchestration.refreshProviders();
+    return { deleted };
+  });
+
+  app.post('/api/providers/:id/test', { preHandler: requireEditor }, async (req) => {
+    const { id } = req.params as { id: string };
+    const cleanId = id.trim().toLowerCase();
+    const builtin = findProvider(cleanId);
+    let def: ProviderDef | null = builtin ?? null;
+    if (!def) {
+      const custom = agentsAutoServices.providerRegistry.getCustomAdapter(cleanId);
+      if (custom) {
+        def = {
+          id: custom.id,
+          name: custom.name,
+          command: custom.command,
+          kind: 'cli',
+          installHint: custom.installHint,
+          supportsBriefArg: true,
+          allowedEnvKeys: custom.allowedEnvKeys,
+        };
+      }
+    }
+    if (!def) {
+      throw new ForgeError(404, `Unknown provider: ${id}`);
+    }
+    return testProviderConnectivity(def, { credentials: credentialStore });
+  });
+  registerAgentsAutoRoutes(app, {
+    services: agentsAutoServices,
+    requireAuth: async (req, reply) => {
+      const id = await requireAuth(req, reply);
+      if (!id) return null;
+      return { role: id.role, displayName: id.displayName };
+    },
+  });
+
+  const designFeedbackService = new DesignFeedbackService(rawDb);
+  registerPreviewDesignRoutes(app, {
+    service: designFeedbackService,
+    requireRead,
+    requireEditor,
+    getAuthor: (req) => {
+      const id = (req as FastifyRequest & { authIdentity?: AuthIdentity }).authIdentity;
+      return id ? { id: id.participant.id, name: id.displayName } : undefined;
+    },
+    getPreviewState: async (taskId) => {
+      try {
+        const preview = await orchestration.getTaskPreview(taskId);
+        if (!preview) return null;
+        return {
+          previewDigest: preview.contentDigest,
+          currentDigest: preview.currentContentDigest ?? preview.contentDigest,
+          branchName: preview.branchName,
+          commitHash: preview.headCommit,
+          url: preview.url,
+          status: preview.status,
+        };
+      } catch {
+        return null;
+      }
+    },
+    onTriggerRepair: async (feedback, opts) => {
+      try {
+        const res = await orchestration.submitPreviewFeedback(
+          feedback.taskId,
+          {
+            note: opts.note ? `${feedback.note} — ${opts.note}` : feedback.note,
+            route: feedback.route,
+            selector: feedback.selector,
+            triggerRepair: true,
+          },
+          { id: 'design-browser', name: opts.requestedBy ?? 'Design Browser', role: 'host' },
+        );
+        return {
+          verificationInvalidated: res.verificationInvalidated,
+          repairTriggered: res.repairTriggered,
+          summary: `Task moved to ${res.taskStatus}.`,
+        };
+      } catch (err) {
+        return {
+          verificationInvalidated: false,
+          repairTriggered: false,
+          summary: err instanceof Error ? err.message : 'Unable to trigger repair.',
+        };
+      }
+    },
+    onStopPreview: async (taskId) => {
+      const stopped = await orchestration.stopTaskPreview(taskId, 'design-browser');
+      return {
+        status: stopped?.status ?? 'stopped',
+        message: stopped ? `Stopped preview ${stopped.id}` : 'No active preview for task.',
+      };
+    },
+    onRestartPreview: async (taskId) => {
+      const restarted = await orchestration.restartTaskPreview(taskId, 'design-browser');
+      return {
+        status: restarted.status,
+        message: restarted.url ? `Restarted preview at ${restarted.url}` : `Preview status: ${restarted.status}`,
+      };
+    },
+  });
+
+  // ---- Wave 2 Expansion Modules (Plugins & Remote SSH Workspaces) ----
+  const pluginManager = new PluginManager(rawDb);
+  registerPluginRoutes(app, {
+    manager: pluginManager,
+    resolveAuth: (req) => {
+      if (!isOriginAllowed(req.headers.origin, req.headers.host)) return null;
+      const auth = req.headers.authorization ?? '';
+      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+      const identity = resolveBearerIdentity(token);
+      if (!identity) return null;
+      return { role: identity.role, actor: identity.displayName };
+    },
+  });
+
+  const sshWorkspaceService = new SshWorkspaceService(rawDb);
+  registerSshRoutes(app, {
+    service: sshWorkspaceService,
+    requireRead,
+    requireEditor,
+    getActor: (req) => {
+      const id = (req as FastifyRequest & { authIdentity?: AuthIdentity }).authIdentity;
+      return id?.displayName ?? 'system';
+    },
+  });
+
   if (existsSync(clientDistDir)) {
     await app.register(fastifyStatic, { root: clientDistDir, prefix: '/' });
     app.get('/join', async (_req, reply) => reply.sendFile('index.html'));

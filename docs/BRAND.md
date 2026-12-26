@@ -6,9 +6,9 @@ A smith tempers steel by heat, reads the colour, and strikes a mark only when th
 piece is sound. FORGE does the same with code: agents work in parallel, an
 independent check judges the result, and a person strikes the merge.
 
-- **Mark** (`ForgeMark.tsx`): two branches running into one trunk, inside a smith's
-  punch. It also reads as an F. Use `solid` everywhere; keep `temper` for one-off
-  moments such as a completed mission.
+- **Mark** (`ForgeMark.tsx`): an F built from parallel bars on a dark tile, with a
+  verification check at the merge point. Its colours are fixed, so it looks the same
+  in every theme. Static copies are in `apps/client/public/`.
 - **Temper band**: the colours steel passes through as it is heated, from straw to
   blue. Used for dialogs, merge progress and the sign-in art. It is decoration and
   never signals a state.
@@ -35,7 +35,7 @@ in other themes.
 | `canvas`, `surface`, `raised`, `hover` | Backgrounds, back to front |
 | `line`, `lineStrong` | Borders |
 | `fg`, `fgMuted`, `fgSubtle`, `fgFaint` | Text, strongest to weakest |
-| `brand` | Primary buttons and the mark. In CSS, `brand-light` is the text-safe version |
+| `brand` | Primary buttons. In CSS, `brand-light` is the text-safe version |
 | `ok`, `run`, `warn`, `needs`, `bad` | Status only. `needs` is reserved for "a person must act" |
 
 ## Themes

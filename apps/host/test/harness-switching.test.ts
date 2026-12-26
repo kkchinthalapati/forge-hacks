@@ -187,7 +187,8 @@ describe('PR 2 CLI adapters, version probing & custom API env passthrough', () =
 
     const claude = findProvider('claude')!;
     expect(claude.supportsBriefArg).toBe(true);
-    expect(claude.briefArgs?.(prompt)).toEqual([prompt]);
+    expect(claude.briefArgs?.(prompt)).toEqual(['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools=Bash(forge:*)']);
+    expect(claude.briefArgs?.(prompt)).not.toContain('--dangerously-skip-permissions');
 
     const gemini = findProvider('gemini')!;
     expect(gemini.supportsBriefArg).toBe(true);
