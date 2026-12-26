@@ -22,7 +22,8 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test -w @forge/host",
     "demo:sandbox": "node scripts/create-demo-repo.mjs",
-    "security:scan": "node scripts/secret-scan.mjs"
+    "security:scan": "node scripts/secret-scan.mjs",
+    "test:e2e": "node scripts/verify-expansion-e2e.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

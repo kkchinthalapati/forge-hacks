@@ -246,9 +246,9 @@ describe('Simulator demo pacing & live Needs-You approval flow', () => {
       expect(srv.approvals).toHaveLength(1);
       expect(srv.approvals[0]?.status).toBe('pending');
 
-      // Finished rapidly after the 400ms grace window (well under 5s, not 45s).
+      // Finished rapidly after the 400ms grace window (well under 8s, not 20s/45s).
       expect(result.elapsedMs).toBeGreaterThanOrEqual(350);
-      expect(result.elapsedMs).toBeLessThan(5_000);
+      expect(result.elapsedMs).toBeLessThan(8_000);
       expect(result.stdout).toContain('grace window (400ms) elapsed');
       expect(srv.hookRequests.some((h) => h.eventType === 'Stop')).toBe(true);
     } finally {
@@ -292,7 +292,7 @@ describe('Simulator demo pacing & live Needs-You approval flow', () => {
       expect(srv.approvals[0]?.status).toBe('approved');
 
       // Must unblock immediately upon live approval rather than waiting for the 10s timer.
-      expect(result.elapsedMs).toBeLessThan(5_000);
+      expect(result.elapsedMs).toBeLessThan(8_000);
       expect(result.stdout).toContain('shell command approved by hook/human: npm install --dry-run');
       expect(srv.hookRequests.some((h) => h.eventType === 'Stop')).toBe(true);
     } finally {

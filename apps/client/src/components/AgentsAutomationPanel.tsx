@@ -572,7 +572,11 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
         <div className="grid gap-4 lg:grid-cols-3">
           <Panel title="Registered Providers" className="lg:col-span-2" bodyClassName="divide-y divide-line">
             {providers.length === 0 ? (
-              <EmptyState title="No providers loaded" body="Refresh to probe built-in and custom CLI adapters." />
+              loading ? (
+                <EmptyState title="Probing installed CLI providers..." body="Checking built-in and custom adapters on this machine." />
+              ) : (
+                <EmptyState title="No providers loaded" body="Refresh to probe built-in and custom CLI adapters." />
+              )
             ) : (
               providers.map((p) => (
                 <div key={p.id} className="flex flex-col gap-2 px-3.5 py-3">

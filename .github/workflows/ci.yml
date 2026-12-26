@@ -40,3 +40,6 @@ jobs:
 
       - name: Build client production bundle
         run: npm run build
+
+      - name: Verify release manifest generator dry-run
+        run: node scripts/generate-release-manifest.mjs --dry-run
