@@ -1,16 +1,16 @@
 # FORGE Release Checklist
 
-This checklist tracks the exact status of public distribution requirements and separates verified evidence from unverified targets.
+This checklist tracks the exact status of public distribution requirements and separates verified evidence from unverified targets. **Never claim an unverified download URL is live.**
 
 ## Verified vs unverified platforms (current checkout)
 
-| Platform / Artifact | Exact filename | Build config | Checksum generation | Clean-machine GUI install | Signing / notarization | Status |
+| Platform / Artifact | Exact filename | Build config | SHA-256 manifest | Clean-machine GUI install | Signing / notarization | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| Windows x64 (NSIS) | `FORGE-Setup.exe` | Configured (`desktop/builder.cjs`) | Configured (`scripts/build-desktop.mjs` + CI) | Local unpacked app walked through on dev host; fresh NSIS install not verified | **Unsigned** (SmartScreen warning expected) | Partial |
-| macOS Apple silicon (DMG) | `FORGE-mac-arm64.dmg` | Configured (`macos-15` runner) | Configured (CI) | **Not verified** | **Ad-hoc signed, not notarized** | Unverified |
-| macOS Intel (DMG) | `FORGE-mac-x64.dmg` | Configured (`macos-15-intel` runner) | Configured (CI) | **Not verified** | **Ad-hoc signed, not notarized** | Unverified |
-| Linux x64 (AppImage) | `FORGE-linux-x86_64.AppImage` | Configured (`ubuntu-24.04` runner) | Configured (CI) | **Not verified** (FUSE fallback untested) | Unsigned | Unverified |
-| Linux x64 (Debian) | `FORGE-linux-amd64.deb` | Configured (`ubuntu-24.04` runner) | Configured (CI) | **Not verified** | Unsigned | Unverified |
+| Windows x64 (NSIS) | `FORGE-Setup.exe` | Configured (`desktop/builder.cjs`) | Configured (`scripts/build-desktop.mjs` + `scripts/generate-release-manifest.mjs`) | Local unpacked app walked through on dev host; fresh NSIS install not verified | **Unsigned** (SmartScreen warning expected) | Partial |
+| macOS Apple silicon (DMG) | `FORGE-mac-arm64.dmg` | Configured (`macos-15` runner) | Configured (CI + manifest script) | **Not verified** | **Ad-hoc signed, not notarized** | Unverified |
+| macOS Intel (DMG) | `FORGE-mac-x64.dmg` | Configured (`macos-15-intel` runner) | Configured (CI + manifest script) | **Not verified** | **Ad-hoc signed, not notarized** | Unverified |
+| Linux x64 (AppImage) | `FORGE-linux-x86_64.AppImage` | Configured (`ubuntu-24.04` runner) | Configured (CI + manifest script) | **Not verified** (FUSE fallback untested) | Unsigned | Unverified |
+| Linux x64 (Debian) | `FORGE-linux-amd64.deb` | Configured (`ubuntu-24.04` runner) | Configured (CI + manifest script) | **Not verified** | Unsigned | Unverified |
 | Source setup (`npm run dev`) | Git repo | Working | N/A | Node 24+ and Git required | N/A | Verified locally |
 
 ## Pre-release gates (must complete before public launch)
@@ -20,25 +20,56 @@ This checklist tracks the exact status of public distribution requirements and s
 - [ ] Update `README.md` license statement so public users know exact terms.
 - [ ] Confirm bundled `desktop/NODE-LICENSE.txt` matches the shipped Node.js 24+ version.
 
-### 2. Code signing & notarization (GitHub Actions secrets)
-- [ ] **Windows**: configure `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` (EV or OV Authenticode certificate) and verify SmartScreen / publisher identity on a clean Windows VM.
-- [ ] **macOS**: configure `CSC_LINK`, `CSC_KEY_PASSWORD` (Developer ID Application), `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. Verify `spctl --assess` and Gatekeeper acceptance on both Apple silicon and Intel Macs.
-- [ ] Confirm `CSC_IDENTITY_AUTO_DISCOVERY` activates properly only when secrets are present.
+### 2. Code signing & notarization environment gates (GitHub Actions secrets)
+- [ ] **Windows Authenticode**:
+  - `WIN_CSC_LINK` (base64 `.pfx` certificate)
+  - `WIN_CSC_KEY_PASSWORD`
+  - Confirm publisher identity and SmartScreen behavior on a clean Windows VM.
+- [ ] **macOS Developer ID & Notarization**:
+  - `CSC_LINK` and `CSC_KEY_PASSWORD` (Developer ID Application)
+  - `APPLE_ID`
+  - `APPLE_APP_SPECIFIC_PASSWORD`
+  - `APPLE_TEAM_ID`
+  - Verify `spctl --assess --type exec --verbose` and Gatekeeper acceptance on both Apple silicon and Intel Macs.
+- [ ] **CI auto-discovery guard**: confirm `CSC_IDENTITY_AUTO_DISCOVERY` activates only when `CSC_LINK` or `WIN_CSC_LINK` is configured.
+- [ ] **Linux packages**: document `chmod +x` and `libfuse2` requirements for AppImage; verify `.deb` install/remove cleanly with `dpkg -i` / `apt remove`.
 
-### 3. Build, checksums & smoke checks
-- [ ] Run `npm run typecheck`, `npm run build`, and `node scripts/secret-scan.mjs`.
-- [ ] Run targeted trust and planner regression test suites (`apps/host/test/trust-regression.test.ts`, `apps/host/test/planner-scheduler.test.ts`, etc.).
-- [ ] Trigger `.github/workflows/windows-installer.yml` via `workflow_dispatch` and confirm all 4 runners succeed.
-- [ ] Confirm `SHA256SUMS.txt` validates every asset (`sha256sum -c SHA256SUMS.txt`).
-- [ ] Perform clean-machine install, first-run Git check, writable data-folder test, mission creation, restart recovery, and uninstall on Windows, macOS, and Linux.
+### 3. Packaging & SHA-256 manifest generation
+- [ ] Run `npm run typecheck`, `npm run build`, and `npm run security:scan`.
+- [ ] Run host test suites including `npm exec -w @forge/host vitest run test/preview-design.test.ts` and existing trust/planner regression tests.
+- [ ] Build platform installers via `npm run desktop:build` on target OS runners (`.github/workflows/windows-installer.yml`).
+- [ ] Generate versioned `release-manifest.json`:
+  ```sh
+  # Preview without writing
+  node scripts/generate-release-manifest.mjs --dry-run
 
-### 4. Authorized release publishing (manual action only)
-- [ ] Bump `version` in `package.json` (and workspace packages if versioned together).
-- [ ] Draft release notes documenting:
-  - what changed,
-  - signing/notarization status per platform,
-  - `SHA256SUMS.txt` verification instructions,
-  - known limitations (Git worktrees isolate branches, not OS processes; real provider CLI auth required).
-- [ ] Push an authorized version tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
-- [ ] After the `release` workflow attaches all artifacts, send `HEAD` / download verification requests to **every** public URL (`FORGE-Setup.exe`, `FORGE-mac-arm64.dmg`, `FORGE-mac-x64.dmg`, `FORGE-linux-x86_64.AppImage`, `FORGE-linux-amd64.deb`, `SHA256SUMS.txt`) and verify HTTP 200 and matching SHA-256 hashes.
-- [ ] Update landing page availability text only after every linked release asset returns HTTP 200 and matches its checksum.
+  # Write manifest with SHA-256 checksums (defaults all artifacts to published: false)
+  node scripts/generate-release-manifest.mjs --artifacts-dir artifacts --version X.Y.Z
+
+  # After uploading to GitHub Releases, verify every URL via HTTP HEAD (200 non-HTML)
+  node scripts/generate-release-manifest.mjs \
+    --artifacts-dir artifacts \
+    --version X.Y.Z \
+    --base-url https://github.com/kkchinthalapati/forge-hacks/releases/download/vX.Y.Z \
+    --verify-urls
+  ```
+- [ ] Verify `SHA256SUMS.txt` matches every generated asset (`sha256sum -c SHA256SUMS.txt` or `shasum -a 256 -c SHA256SUMS.txt`).
+
+### 4. Native install, launch, diagnostics & restart recovery smoke checks
+Run on each target OS before flipping its status from **Unverified** to **Verified**:
+- [ ] Clean-machine install succeeds without dev dependencies.
+- [ ] First-run diagnostics (`/api/preview-design/diagnostics` / setup wizard) accurately report:
+  - Node.js 24+ runtime version
+  - Git CLI availability & version
+  - Writable data directory probe result
+  - Honest startup recovery status (`clean` / `recovered` / `degraded` / `unknown`)
+- [ ] Launch binds strictly to `127.0.0.1` (`FORGE_LAN=0`).
+- [ ] Mission creation, isolated worktree execution, preview browser tab persistence, and design feedback annotation work end-to-end.
+- [ ] App close stops the local host process cleanly; relaunch recovers SQLite state and reports recovery status accurately.
+- [ ] Uninstall removes application binaries cleanly without corrupting user repositories.
+
+### 5. Verified-URL-only publication rule (manual action only)
+- [ ] Bump `version` in `package.json` and push an authorized tag (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+- [ ] Draft release notes documenting signing/notarization status per platform, `SHA256SUMS.txt` verification steps, and known limitations (Git worktrees isolate branches, not OS processes).
+- [ ] **Mandatory gate**: `release-manifest.json` MUST keep `published: false` for every artifact until `--verify-urls` returns HTTP 200 with a non-HTML `content-type` and matching SHA-256 checksums.
+- [ ] Update landing page availability text only after every advertised download passes live verification.
