@@ -48,6 +48,9 @@ import { ForgeDb, generateToken } from '../db/database.ts';
 import { listScopedFiles, readScopedFile } from '../fs/pathGuard.ts';
 import { GitService, pathMatchesScope } from '../git/gitService.ts';
 import { discoverProviders, findProvider } from '../runtime/providers.ts';
+import type { ProviderCredentialStore } from '../runtime/providerCredentials.ts';
+import type { ProviderRegistry } from '../automation/providerRegistry.ts';
+import type { RoutingBudgetService } from '../automation/routingBudgetService.ts';
 import { SessionManager } from '../runtime/sessionManager.ts';
 import { computeConfigDigest, VerificationEngine } from '../verification/verificationEngine.ts';
 import { detectConflicts, reconcileConflicts } from './conflictDetector.ts';
@@ -140,6 +143,10 @@ export class OrchestrationService extends EventEmitter<{
   private readonly binDir: string;
   private readonly apiUrl: string;
   private readonly enableSimulator: boolean;
+  private credentials: ProviderCredentialStore | null = null;
+  private providerRegistry: ProviderRegistry | null = null;
+  private routingBudget: RoutingBudgetService | null = null;
+  private recordedUsageSessionIds = new Set<string>();
   private providersCache: ProviderInfo[] = [];
   private scheduling = false;
   private pendingTickProjects = new Set<string>();
@@ -165,6 +172,9 @@ export class OrchestrationService extends EventEmitter<{
     binDir: string;
     apiUrl: string;
     enableSimulator: boolean;
+    credentials?: ProviderCredentialStore | null;
+    providerRegistry?: ProviderRegistry | null;
+    routingBudget?: RoutingBudgetService | null;
   }) {
     super();
     this.db = opts.db;
@@ -177,6 +187,13 @@ export class OrchestrationService extends EventEmitter<{
     this.binDir = opts.binDir;
     this.apiUrl = opts.apiUrl;
     this.enableSimulator = opts.enableSimulator;
+    if (opts.credentials || opts.providerRegistry || opts.routingBudget) {
+      this.attachAutomationServices({
+        credentials: opts.credentials ?? null,
+        providerRegistry: opts.providerRegistry ?? null,
+        routingBudget: opts.routingBudget ?? null,
+      });
+    }
 
     this.sessions.hydrate(this.db.listSessions());
     this.reconcileAfterRestart();
@@ -189,6 +206,25 @@ export class OrchestrationService extends EventEmitter<{
       if (this.closed) return;
       this.db.upsertSession(session);
       this.notify(session.projectId, 'session-state');
+    });
+    this.sessions.on('usage', (session, usage) => {
+      if (this.closed || !this.routingBudget) return;
+      this.recordedUsageSessionIds.add(session.id);
+      try {
+        this.routingBudget.recordUsage({
+          projectId: session.projectId,
+          missionId: session.missionId,
+          taskId: session.taskId,
+          sessionId: session.id,
+          providerId: session.providerId,
+          model: usage.model,
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          totalTokens: usage.totalTokens,
+        });
+      } catch {
+        // Never disrupt session lifecycle on ledger recording errors.
+      }
     });
     this.sessions.on('exit', (session, code) => {
       if (this.closed) return;
@@ -241,8 +277,40 @@ export class OrchestrationService extends EventEmitter<{
     }
   }
 
+  attachAutomationServices(deps: {
+    credentials?: ProviderCredentialStore | null;
+    providerRegistry?: ProviderRegistry | null;
+    routingBudget?: RoutingBudgetService | null;
+  }): void {
+    if (deps.credentials !== undefined) {
+      this.credentials = deps.credentials;
+      this.sessions.setCredentialStore(deps.credentials);
+    }
+    if (deps.providerRegistry !== undefined) {
+      this.providerRegistry = deps.providerRegistry;
+      const reg = deps.providerRegistry;
+      this.sessions.setCustomAdapterResolver(reg ? (id) => reg.getCustomAdapter(id) : null);
+    }
+    if (deps.routingBudget !== undefined) {
+      this.routingBudget = deps.routingBudget;
+    }
+  }
+
+  private resolveTargetProvider(providerId: string): { id: string; isSimulator: boolean } | null {
+    const clean = providerId.trim();
+    if (!clean) return null;
+    const builtin = findProvider(clean);
+    if (builtin) return { id: builtin.id, isSimulator: builtin.kind === 'simulator' };
+    const custom = this.providerRegistry?.getCustomAdapter(clean);
+    if (custom && custom.enabled) return { id: custom.id, isSimulator: false };
+    return null;
+  }
+
   async refreshProviders(broadcast = true): Promise<ProviderInfo[]> {
-    this.providersCache = await discoverProviders(this.enableSimulator);
+    this.providersCache = await discoverProviders(this.enableSimulator, {
+      credentials: this.credentials,
+      customAdapters: this.providerRegistry?.listCustomAdapters() ?? [],
+    });
     if (broadcast) {
       this.notify(null, 'providers-refreshed');
     }
@@ -427,7 +495,7 @@ export class OrchestrationService extends EventEmitter<{
       status: mission.status === 'active' ? 'queued' : 'pending-approval',
       priority: input.priority ?? 'normal',
       providerId: input.providerId
-        || this.providersCache.find((p) => p.installed && p.kind === 'cli' && !p.isSimulator)?.id
+        || this.providersCache.find((p) => p.installed && (p.kind === 'cli' || p.kind === 'api') && !p.isSimulator)?.id
         || 'claude',
       dependsOn: input.dependsOn ?? [],
       ownedPaths: (input.ownedPaths ?? []).map((p) => p.trim()).filter(Boolean),
@@ -811,6 +879,18 @@ export class OrchestrationService extends EventEmitter<{
           if (this.closed) return;
           const missionTasks = allTasks.filter((t) => t.missionId === mission.id);
           const activeCount = missionTasks.filter((t) => t.status === 'running' || t.status === 'verifying').length;
+          if (this.routingBudget) {
+            const configuredBudget = this.routingBudget.getBudget(mission.id, projectId);
+            if (configuredBudget.updatedAt > 0 || configuredBudget.paused) {
+              const budgetCheck = this.routingBudget.evaluateBudget(mission.id, activeCount);
+              if (!budgetCheck.allowed) {
+                const reason = budgetCheck.reasons.join(' ') || 'Mission budget limit reached; explicit host approval required to resume.';
+                this.db.audit(projectId, 'forge-budget', 'mission.budget-blocked', mission.title, reason.slice(0, 200));
+                this.notify(projectId, 'mission-budget-blocked');
+                continue;
+              }
+            }
+          }
           let availableSlots = Math.max(0, mission.maxConcurrent - activeCount);
 
           // Dependency integrity: a parent MUST be merged ('done' with mergedCommit) before a child starts
@@ -880,6 +960,32 @@ export class OrchestrationService extends EventEmitter<{
   }
 
   async startTaskExecution(project: Project, mission: Mission | null, task: Task): Promise<AgentSession> {
+    let selectedModel: string | null = null;
+    let selectedEffort: string | null = null;
+    if (this.routingBudget) {
+      if (!task.providerId || task.providerId === 'unassigned') {
+        try {
+          const decision = await this.routingBudget.routeTask(
+            {
+              projectId: project.id,
+              missionId: task.missionId,
+              taskId: task.id,
+              requiredTags: ['code'],
+            },
+            'forge-scheduler',
+          );
+          task.providerId = decision.selectedProviderId;
+          selectedModel = decision.selectedModel;
+          selectedEffort = decision.selectedEffort;
+        } catch {
+          // Keep unassigned so the explicit error below fires cleanly.
+        }
+      } else {
+        const policy = this.routingBudget.getPolicy(project.id);
+        selectedModel = policy.defaultModelByProvider[task.providerId] ?? null;
+        selectedEffort = policy.defaultEffortByProvider[task.providerId] ?? null;
+      }
+    }
     if (!task.providerId || task.providerId === 'unassigned') {
       throw new ForgeError(409, 'Task has no assigned provider. Choose an installed CLI provider or explicitly opt into the simulator before launching.');
     }
@@ -952,6 +1058,9 @@ export class OrchestrationService extends EventEmitter<{
       agentToken: token,
       apiUrl: this.apiUrl,
       binDir: this.binDir,
+      model: selectedModel,
+      effort: selectedEffort,
+      customAdapter: this.providerRegistry?.getCustomAdapter(task.providerId) ?? null,
     });
 
     this.db.saveAgentToken(token, session.id, project.id, task.id);
@@ -966,6 +1075,23 @@ export class OrchestrationService extends EventEmitter<{
 
   private async handleSessionExit(session: AgentSession, code: number | null): Promise<void> {
     this.db.revokeSessionTokens(session.id);
+    if (this.routingBudget) {
+      const alreadyRecorded = this.recordedUsageSessionIds.delete(session.id);
+      if (!alreadyRecorded) {
+        try {
+          this.routingBudget.recordUsage({
+            projectId: session.projectId,
+            missionId: session.missionId,
+            taskId: session.taskId,
+            sessionId: session.id,
+            providerId: session.providerId,
+            status: 'unknown',
+          });
+        } catch {
+          // Ignore usage ledger errors on exit.
+        }
+      }
+    }
     if (!session.taskId) return;
     const task = this.db.getTask(session.taskId);
     if (!task) return;
@@ -1002,7 +1128,7 @@ export class OrchestrationService extends EventEmitter<{
     let switchedDetail = '';
     if (providerId !== undefined) {
       const trimmed = providerId.trim();
-      const target = trimmed ? findProvider(trimmed) : undefined;
+      const target = trimmed ? this.resolveTargetProvider(trimmed) : null;
       if (!target) {
         throw new ForgeError(400, `Unknown provider: ${providerId}`);
       }
@@ -1656,7 +1782,7 @@ export class OrchestrationService extends EventEmitter<{
       }
       const explicitCandidate = (input.toProvider ?? input.toAgent ?? '').trim();
       const rawCandidate = (explicitCandidate || input.toName.trim()).toLowerCase();
-      const targetProvider = rawCandidate ? findProvider(rawCandidate) : undefined;
+      const targetProvider = rawCandidate ? this.resolveTargetProvider(rawCandidate) : null;
       if (!targetProvider) {
         throw new ForgeError(400, `Unknown target provider for harness switch: ${explicitCandidate || input.toName}`);
       }
