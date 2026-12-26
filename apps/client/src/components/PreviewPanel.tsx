@@ -119,7 +119,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
           if (!cancelled && next) setPreview(next);
         })
         .catch(() => {});
-    }, 2500);
+    }, preview.status === 'starting' ? 500 : 2500);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
