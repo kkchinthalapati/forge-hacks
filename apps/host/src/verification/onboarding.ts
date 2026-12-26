@@ -69,6 +69,50 @@ export function defaultPreferences(): OnboardingPreferences {
     privacy:{ shareUsageStats:false, agentMemory:false } };
 }
 
+const STACK_ID_RE = /^[a-z0-9][a-z0-9+#.-]{0,29}$/;
+
+/**
+ * Coerce stored preferences (older app versions, hand-edited or partially
+ * corrupt files) into a valid profile: known fields only, enum/list/boolean
+ * values re-validated, anything unrecognized falls back to the default.
+ * In particular a non-boolean privacy value must never read as an opt-in,
+ * and legacy theme fields are dropped (themes live in the theme system).
+ */
+export function sanitizePreferences(raw: unknown): OnboardingPreferences {
+  const prefs = defaultPreferences();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return prefs;
+  const r = raw as Record<string, unknown>;
+  const pick = <T extends string>(key: string, allowed: readonly T[], nullable = false): T | null | undefined => {
+    if (nullable && r[key] === null) return null;
+    return typeof r[key] === 'string' && (allowed as readonly string[]).includes(r[key])
+      ? (r[key] as T)
+      : undefined;
+  };
+  const list = (key: string, max: number, re: RegExp): string[] | undefined =>
+    Array.isArray(r[key])
+      ? [...new Set(r[key].filter((x): x is string => typeof x === 'string' && re.test(x)))].slice(0, max)
+      : undefined;
+
+  prefs.role = pick('role', ONBOARDING_ROLES, true) ?? null;
+  prefs.experience = pick('experience', EXPERIENCE_LEVELS, true) ?? null;
+  prefs.autonomy = pick('autonomy', AUTONOMY_LEVELS) ?? prefs.autonomy;
+  prefs.reviewStrictness = pick('reviewStrictness', REVIEW_STRICTNESS) ?? prefs.reviewStrictness;
+  prefs.verbosity = pick('verbosity', VERBOSITY_LEVELS) ?? prefs.verbosity;
+  prefs.density = pick('density', DENSITIES) ?? prefs.density;
+  prefs.notifications = pick('notifications', NOTIFICATION_LEVELS) ?? prefs.notifications;
+  prefs.providers = list('providers', 12, PROVIDER_ID_RE) ?? prefs.providers;
+  prefs.goals = (list('goals', ONBOARDING_GOALS.length, new RegExp(`^(${ONBOARDING_GOALS.join('|')})$`)) ?? prefs.goals) as OnboardingPreferences['goals'];
+  prefs.stack = list('stack', 12, STACK_ID_RE) ?? prefs.stack;
+  if (typeof r.reduceMotion === 'boolean') prefs.reduceMotion = r.reduceMotion;
+  const privacy = r.privacy;
+  if (privacy && typeof privacy === 'object' && !Array.isArray(privacy)) {
+    const p = privacy as Record<string, unknown>;
+    if (typeof p.shareUsageStats === 'boolean') prefs.privacy.shareUsageStats = p.shareUsageStats;
+    if (typeof p.agentMemory === 'boolean') prefs.privacy.agentMemory = p.agentMemory;
+  }
+  return prefs;
+}
+
 export interface OnboardingState {
   completedSteps: OnboardingStep[];
   skippedSteps: OnboardingStep[];
@@ -165,15 +209,19 @@ export class OnboardingStore {
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8')) as Partial<StoredState>;
       const base = emptyState();
       const ob = parsed.onboarding ?? base.onboarding;
-      const preferences = { ...defaultPreferences(), ...(ob.preferences ?? {}),
-        privacy: { ...defaultPreferences().privacy, ...(ob.preferences?.privacy ?? {}) } } as OnboardingPreferences;
-      // Themes moved to BST's theme system (#17); drop any legacy fields.
-      const legacy = preferences as unknown as Record<string, unknown>;
-      delete legacy.theme;
-      delete legacy.customTheme;
+      const steps = (value: unknown): OnboardingStep[] =>
+        Array.isArray(value)
+          ? [...new Set(value.filter((s): s is OnboardingStep =>
+              (ONBOARDING_STEPS as readonly unknown[]).includes(s)))]
+          : [];
       return {
         account: parsed.account ?? null,
-        onboarding: { ...base.onboarding, ...ob, preferences },
+        onboarding: {
+          completedSteps: steps(ob.completedSteps),
+          skippedSteps: steps(ob.skippedSteps),
+          preferences: sanitizePreferences(ob.preferences),
+          completedAt: typeof ob.completedAt === 'number' ? ob.completedAt : null,
+        },
       };
     } catch {
       // Corrupt state must not lock the owner out of their own host; start
@@ -329,7 +377,7 @@ export class OnboardingStore {
       enumField('notifications', NOTIFICATION_LEVELS);
       listField('providers', 12, PROVIDER_ID_RE, 'Provider ids');
       listField('goals', ONBOARDING_GOALS.length, new RegExp(`^(${ONBOARDING_GOALS.join('|')})$`), 'Goals');
-      listField('stack', 12, /^[a-z0-9][a-z0-9+#.-]{0,29}$/, 'Stack');
+      listField('stack', 12, STACK_ID_RE, 'Stack');
       boolField('reduceMotion');
       if (raw.privacy !== undefined) {
         const pr = raw.privacy as Record<string, unknown>;

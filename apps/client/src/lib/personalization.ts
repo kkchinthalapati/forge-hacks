@@ -23,7 +23,14 @@ export function applyPersonalization(prefs: LookPrefs): void {
 export function applyCachedPersonalization(): void {
   try {
     const raw = window.localStorage.getItem(CACHE_KEY);
-    if (raw) applyPersonalization(JSON.parse(raw) as LookPrefs);
+    if (!raw) return;
+    const cached = JSON.parse(raw) as Partial<LookPrefs>;
+    // Validate shape, not just parseability: a stale/corrupt cache must
+    // fall back to defaults rather than apply garbage dataset values.
+    if ((cached.density === 'comfortable' || cached.density === 'compact') &&
+        typeof cached.reduceMotion === 'boolean') {
+      applyPersonalization({ density: cached.density, reduceMotion: cached.reduceMotion });
+    }
   } catch { /* corrupt cache: keep defaults */ }
 }
 
@@ -31,5 +38,7 @@ export function downloadJson(filename: string, data: unknown): void {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
+  // Revoke after the click has been handled; revoking synchronously can
+  // cancel the download in some browsers.
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
