@@ -45,7 +45,7 @@ Centered around **Mission Review**, FORGE includes integrated surfaces for daily
 
 - **Node.js 24+** (uses built-in `node:sqlite` and native TypeScript type stripping)
 - **Git 2.30+**
-- Optional: installed CLI coding agents (`claude`, `codex`, `gemini`, `agy`, `copilot`). Includes a built-in **Local Simulator (Demo)** runner so anyone can run the full workflow offline without API keys.
+- Optional: installed CLI coding agents (`claude`, `codex`, `gemini`, `agy`, `copilot`, `opencode`, `aider`) **or** Direct API keys (`openai-api`, `anthropic-api`, `gemini-api`, `openrouter-api`, `ollama-api`) with zero CLI install required. See [docs/PROVIDERS.md](docs/PROVIDERS.md) for setup, encrypted local key storage, and limitations. Includes a built-in **Local Simulator (Demo)** runner so anyone can run the full workflow offline without API keys.
 
 ## Quick Start
 

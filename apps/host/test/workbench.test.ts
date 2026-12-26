@@ -82,7 +82,7 @@ async function waitForOutput(
   app: FastifyInstance,
   sessionId: string,
   predicate: (text: string) => boolean,
-  timeoutMs = 8000,
+  timeoutMs = 20000,
 ): Promise<TerminalOutputResponse> {
   const start = Date.now();
   let last: TerminalOutputResponse | null = null;

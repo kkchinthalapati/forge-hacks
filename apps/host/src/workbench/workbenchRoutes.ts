@@ -50,7 +50,7 @@ export interface WorkbenchRouteDeps {
   editor?: WorkbenchEditorService;
   terminals?: TerminalManager;
   gitWorkflow?: GitWorkflowService;
-  onFileSaved?: (info: { projectId: string; path: string; digest: string; worktreePath: string | null }) => void;
+  onFileSaved?: (info: { projectId: string; path: string; digest: string; worktreePath: string | null; rootPath?: string }) => void | Promise<void>;
 }
 
 export interface WorkbenchRouteHandle {
@@ -366,11 +366,12 @@ export function registerWorkbenchRoutes(
           ownedPaths: parseOwnedPaths(body.ownedPaths),
         },
       );
-      deps.onFileSaved?.({
+      await deps.onFileSaved?.({
         projectId: project.id,
         path: result.path,
         digest: result.digest,
         worktreePath: scoped.worktreePath,
+        rootPath: scoped.rootPath,
       });
       return reply.send(result);
     } catch (err) {

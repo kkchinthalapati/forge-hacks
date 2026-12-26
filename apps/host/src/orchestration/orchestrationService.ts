@@ -495,8 +495,10 @@ export class OrchestrationService extends EventEmitter<{
       status: mission.status === 'active' ? 'queued' : 'pending-approval',
       priority: input.priority ?? 'normal',
       providerId: input.providerId
+        || this.providersCache.find((p) => p.installed && (p.kind === 'cli' || p.kind === 'api') && !p.isSimulator && p.readiness === 'ready')?.id
         || this.providersCache.find((p) => p.installed && (p.kind === 'cli' || p.kind === 'api') && !p.isSimulator)?.id
-        || 'claude',
+        || 'unassigned',
+
       dependsOn: input.dependsOn ?? [],
       ownedPaths: (input.ownedPaths ?? []).map((p) => p.trim()).filter(Boolean),
       acceptanceCriteria: (input.acceptanceCriteria ?? []).map((c) => ({
@@ -1112,7 +1114,12 @@ export class OrchestrationService extends EventEmitter<{
   async stopTask(taskId: string, actor = 'human'): Promise<Task> {
     const task = this.db.getTask(taskId);
     if (!task) throw new ForgeError(404, 'Task not found');
-    if (task.sessionId) this.sessions.stop(task.sessionId);
+    task.status = 'cancelled';
+    task.updatedAt = Date.now();
+    this.db.upsertTask(task);
+    if (task.sessionId) {
+      await this.sessions.stopAndWait(task.sessionId, 3000);
+    }
     task.status = 'cancelled';
     task.updatedAt = Date.now();
     this.db.upsertTask(task);

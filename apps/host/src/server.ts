@@ -1,7 +1,8 @@
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 import type {
   CommentTargetType,
@@ -95,6 +96,31 @@ const VALID_COMMENT_TARGETS = new Set<CommentTargetType>([
   'task',
   'message',
 ]);
+
+/**
+ * Canonicalizes a filesystem path for equality / prefix comparison across
+ * symlinks, Windows 8.3 short paths (e.g. RUNNER~1 -> runneradmin), slash styles,
+ * trailing slashes, and drive/case differences on Windows.
+ */
+export function canonicalizePathForCompare(inputPath: string): string {
+  let resolved: string;
+  try {
+    resolved = typeof realpathSync.native === 'function'
+      ? realpathSync.native(inputPath)
+      : realpathSync(inputPath);
+  } catch {
+    try {
+      resolved = realpathSync(inputPath);
+    } catch {
+      resolved = path.resolve(inputPath);
+    }
+  }
+  const normalized = resolved
+    .replace(/^\\\\\?\\/, '')
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
 
 function safeCompare(a: string, b: string): boolean {
   const ab = Buffer.from(a);
@@ -1332,6 +1358,34 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
         displayName: id.displayName,
         participantId: id.participant.id,
       };
+    },
+    onFileSaved: ({ projectId, path: filePath, worktreePath, rootPath }) => {
+      const targetRoot = worktreePath ?? rootPath ?? null;
+      if (!targetRoot) return;
+
+      try {
+        const normWt = worktreePath ? canonicalizePathForCompare(worktreePath) : null;
+        const normSavedFile = canonicalizePathForCompare(path.join(targetRoot, filePath));
+        for (const task of orchestration.db.listTasks(projectId)) {
+          if (
+            task.worktreePath &&
+            (
+              (normWt !== null && canonicalizePathForCompare(task.worktreePath) === normWt) ||
+              normSavedFile === canonicalizePathForCompare(task.worktreePath) ||
+              normSavedFile.startsWith(`${canonicalizePathForCompare(task.worktreePath)}/`)
+            ) &&
+            (task.latestVerificationId || task.status === 'review')
+          ) {
+            orchestration.invalidateTask(
+              task.id,
+              `Worktree file modified via Workbench (${filePath})`,
+              'workbench',
+            );
+          }
+        }
+      } catch {
+        // Guard cleanly if task was removed or not yet verifiable.
+      }
     },
   });
   app.addHook('onClose', async () => {
