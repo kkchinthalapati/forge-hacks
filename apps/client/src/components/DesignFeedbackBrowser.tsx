@@ -715,8 +715,8 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
               aria-label="Tab label"
               value={newTabTitle}
               onChange={(e) => setNewTabTitle(e.target.value)}
-              placeholder="Tab name (optional)"
-              className="field h-8 w-36 text-[12px]"
+              placeholder="Tab label"
+              className="field h-8 w-44 text-[12px]"
             />
           )}
           {!isViewer && (

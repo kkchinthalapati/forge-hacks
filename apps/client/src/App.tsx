@@ -478,6 +478,9 @@ export const App: React.FC = () => {
       if (token && !headers.has('Authorization')) {
         headers.set('Authorization', `Bearer ${token}`);
       }
+      if (typeof init?.body === 'string' && !headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
       return fetch(input, { ...init, headers });
     },
     [],
@@ -887,7 +890,6 @@ export const App: React.FC = () => {
           name: selfParticipant?.displayName ?? auth.displayName ?? 'Host',
           role: currentRole,
         }}
-        roomId={room?.roomCode ?? null}
       />
     );
   } else if (view === 'workbench') {
