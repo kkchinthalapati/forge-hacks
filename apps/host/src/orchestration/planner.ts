@@ -75,7 +75,7 @@ export function selectPlannerProvider(
     }
   }
 
-  const realCli = providers.find((p) => p.kind === 'cli' && p.installed);
+  const realCli = providers.find((p) => (p.kind === 'cli' || p.kind === 'api') && p.installed);
   if (realCli) {
     return {
       providerId: realCli.id,

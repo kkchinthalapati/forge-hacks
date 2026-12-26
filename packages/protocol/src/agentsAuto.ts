@@ -47,7 +47,7 @@ export interface RegisteredProvider {
   id: string;
   name: string;
   source: 'builtin' | 'custom';
-  kind: 'cli' | 'simulator';
+  kind: 'cli' | 'api' | 'simulator';
   command: string;
   resolvedPath: string | null;
   version: string | null;
@@ -63,6 +63,10 @@ export interface RegisteredProvider {
   supportsEffortFlag: boolean;
   permissions: AdapterPermissionPolicy;
   resume: ResumeCapabilityDescriptor;
+  defaultBaseUrl?: string | null;
+  defaultModel?: string | null;
+  hasApiKey?: boolean;
+  keyPreview?: string | null;
   installHint: string;
   allowedEnvKeys: string[];
   enabled: boolean;

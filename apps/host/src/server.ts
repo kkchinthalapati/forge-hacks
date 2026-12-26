@@ -27,6 +27,7 @@ import type {
   StartPreviewRequest,
   UpdateCommentRequest,
   UpdateHookPolicyRequest,
+  UpdateProviderConfigRequest,
   UpdateTaskPlanRequest,
   VerifyConfig,
 } from '@forge/protocol';
@@ -52,6 +53,8 @@ import { GitError } from './git/run.ts';
 import { PathError } from './fs/pathGuard.ts';
 import { OnboardingError, type OnboardingStore } from './verification/onboarding.ts';
 import { createAgentsAutoServices, registerAgentsAutoRoutes } from './automation/agentsAutoRoutes.ts';
+import { CredentialStoreError, ProviderCredentialStore } from './runtime/providerCredentials.ts';
+import { findProvider, testProviderConnectivity, type ProviderDef } from './runtime/providers.ts';
 import { registerCollabIdeRoutes } from './collab/collabIdeRoutes.ts';
 import { CollabIdeService } from './collab/collabIdeStore.ts';
 import { DesignFeedbackService } from './preview/designFeedbackStore.ts';
@@ -127,7 +130,12 @@ export interface ServerOptions {
   /** Optional CloudSyncClient override (defaults to offline-first local/lan mode). */
   cloudSyncClient?: CloudSyncClient;
   /** Signup/onboarding store (Dev 4). Optional so existing tests/callers keep working. */
+  /** Signup/onboarding store (Dev 4). Optional so existing tests/callers keep working. */
   onboarding?: OnboardingStore;
+  /** Optional Forge data directory for persisting encrypted provider credential master key. */
+  dataDir?: string | null;
+  /** Optional ProviderCredentialStore override (e.g. for tests). */
+  credentialStore?: ProviderCredentialStore;
 }
 
 export async function createServer(opts: ServerOptions): Promise<FastifyInstance> {
@@ -395,7 +403,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   });
 
   app.setErrorHandler((err: unknown, _req, reply) => {
-    if (err instanceof ForgeError || err instanceof PreviewError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError) {
+    if (err instanceof ForgeError || err instanceof PreviewError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError || err instanceof CredentialStoreError) {
       return reply.code(err.statusCode).send({ error: err.message });
     }
     const message = err instanceof Error ? err.message : 'Internal server error';
@@ -1330,7 +1338,114 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     await workbenchHandle.dispose();
   });
 
-  const agentsAutoServices = createAgentsAutoServices(rawDb);
+  const credentialStore = opts.credentialStore ?? new ProviderCredentialStore(rawDb, { dataDir: opts.dataDir ?? null });
+
+  const agentsAutoServices = createAgentsAutoServices(rawDb, {
+    registry: { credentials: credentialStore },
+    automation: {
+      onDispatchRun: async (run) => {
+        const project = orchestration.db.getProject(run.projectId);
+        if (!project) {
+          throw new Error(`Project not found for automation run: ${run.projectId}`);
+        }
+        let promptText = run.summary;
+        if (run.payloadJson) {
+          try {
+            const parsed = JSON.parse(run.payloadJson) as { prompt?: unknown };
+            if (typeof parsed.prompt === 'string' && parsed.prompt.trim()) {
+              promptText = parsed.prompt.trim();
+            }
+          } catch {
+            // Keep run.summary fallback
+          }
+        }
+        const actor = run.approvedBy ?? 'automation';
+        let mission = run.missionId ? orchestration.db.getMission(run.missionId) : null;
+        if (!mission) {
+          const created = await orchestration.createMission(
+            {
+              projectId: project.id,
+              title: run.summary.slice(0, 80) || 'Automation Run',
+              objective: promptText,
+              acceptanceCriteria: [],
+              autoPropose: false,
+            },
+            actor,
+          );
+          mission = created.mission;
+          if (project.isGitRepo) {
+            await orchestration.approveMission(mission.id, actor, `Approved automation run ${run.id}`);
+          }
+        }
+        const task = await orchestration.addManualTask(
+          mission.id,
+          {
+            title: run.summary.slice(0, 80) || 'Automation Task',
+            description: promptText,
+            providerId: run.providerId ?? undefined,
+          },
+          actor,
+        );
+        return { summary: `Dispatched task ${task.id.slice(0, 8)} in mission ${mission.id.slice(0, 8)} (${task.providerId}).` };
+      },
+    },
+  });
+
+  orchestration.attachAutomationServices({
+    credentials: credentialStore,
+    providerRegistry: agentsAutoServices.providerRegistry,
+    routingBudget: agentsAutoServices.routingBudget,
+  });
+
+  // ---- Provider Encrypted Config & Connectivity Test API ----
+  app.get('/api/providers/configs', { preHandler: requireRead }, async () => {
+    return { configs: credentialStore.listConfigs() };
+  });
+
+  app.put('/api/providers/:id/config', { preHandler: requireHost }, async (req) => {
+    const { id } = req.params as { id: string };
+    const cleanId = id.trim().toLowerCase();
+    const exists = Boolean(findProvider(cleanId) || agentsAutoServices.providerRegistry.getCustomAdapter(cleanId));
+    if (!exists) {
+      throw new ForgeError(404, `Unknown provider: ${id}`);
+    }
+    const body = (req.body as UpdateProviderConfigRequest | undefined) ?? {};
+    const config = credentialStore.upsertConfig(cleanId, body);
+    await orchestration.refreshProviders();
+    return { config };
+  });
+
+  app.delete('/api/providers/:id/config', { preHandler: requireHost }, async (req) => {
+    const { id } = req.params as { id: string };
+    const deleted = credentialStore.deleteConfig(id);
+    await orchestration.refreshProviders();
+    return { deleted };
+  });
+
+  app.post('/api/providers/:id/test', { preHandler: requireEditor }, async (req) => {
+    const { id } = req.params as { id: string };
+    const cleanId = id.trim().toLowerCase();
+    const builtin = findProvider(cleanId);
+    let def: ProviderDef | null = builtin ?? null;
+    if (!def) {
+      const custom = agentsAutoServices.providerRegistry.getCustomAdapter(cleanId);
+      if (custom) {
+        def = {
+          id: custom.id,
+          name: custom.name,
+          command: custom.command,
+          kind: 'cli',
+          installHint: custom.installHint,
+          supportsBriefArg: true,
+          allowedEnvKeys: custom.allowedEnvKeys,
+        };
+      }
+    }
+    if (!def) {
+      throw new ForgeError(404, `Unknown provider: ${id}`);
+    }
+    return testProviderConnectivity(def, { credentials: credentialStore });
+  });
   registerAgentsAutoRoutes(app, {
     services: agentsAutoServices,
     requireAuth: async (req, reply) => {

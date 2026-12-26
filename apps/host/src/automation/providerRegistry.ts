@@ -12,7 +12,10 @@ import type {
   UpdateCustomAdapterRequest,
 } from '../../../../packages/protocol/src/agentsAuto.ts';
 import {
+  ALL_BUILTIN_PROVIDERS,
+  assessApiProviderReadiness,
   assessReadinessFromProbe,
+  runBoundedProbe,
   findProvider,
   getProviderCapabilities,
   probeVersion,
@@ -21,6 +24,7 @@ import {
   type ProviderDef,
 } from '../runtime/providers.ts';
 import { resolveExecutable } from '../runtime/resolveExecutable.ts';
+import { maskApiKey, type ProviderCredentialStore } from '../runtime/providerCredentials.ts';
 import { redactText } from '../runtime/redact.ts';
 
 const VALID_ADAPTER_ID_RE = /^[a-z0-9][a-z0-9_-]{1,39}$/;
@@ -121,6 +125,85 @@ const BUILTIN_METADATA: Record<string, BuiltinMetadata> = {
       ownedPathsOnly: true,
     },
   },
+  // Extra CLI & API-key provider metadata
+  opencode: {
+    capabilities: ['code', 'plan', 'review', 'fast'],
+    models: [{ id: 'default', label: 'CLI default', default: true }],
+    reasoningEfforts: [],
+    supportsModelFlag: true,
+    supportsEffortFlag: false,
+    permissions: { allowNetwork: true, allowShell: true, allowFileWrite: true, ownedPathsOnly: true },
+  },
+  aider: {
+    capabilities: ['code', 'review', 'fast'],
+    models: [{ id: 'default', label: 'CLI default', default: true }],
+    reasoningEfforts: [],
+    supportsModelFlag: true,
+    supportsEffortFlag: false,
+    permissions: { allowNetwork: true, allowShell: true, allowFileWrite: true, ownedPathsOnly: true },
+  },
+  'openai-api': {
+    capabilities: ['code', 'plan', 'review', 'fast', 'reasoning'],
+    models: [
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini', default: true },
+      { id: 'gpt-4.1', label: 'GPT-4.1' },
+      { id: 'o4-mini', label: 'o4-mini' },
+    ],
+    reasoningEfforts: [
+      { id: 'low', label: 'Low' },
+      { id: 'medium', label: 'Medium', default: true },
+      { id: 'high', label: 'High' },
+    ],
+    supportsModelFlag: true,
+    supportsEffortFlag: false,
+    permissions: { allowNetwork: true, allowShell: true, allowFileWrite: true, ownedPathsOnly: true },
+  },
+  'anthropic-api': {
+    capabilities: ['code', 'plan', 'review', 'reasoning'],
+    models: [
+      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4', default: true },
+      { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet' },
+      { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' },
+    ],
+    reasoningEfforts: [],
+    supportsModelFlag: true,
+    supportsEffortFlag: false,
+    permissions: { allowNetwork: true, allowShell: true, allowFileWrite: true, ownedPathsOnly: true },
+  },
+  'gemini-api': {
+    capabilities: ['code', 'plan', 'review', 'fast'],
+    models: [
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', default: true },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+    ],
+    reasoningEfforts: [],
+    supportsModelFlag: true,
+    supportsEffortFlag: false,
+    permissions: { allowNetwork: true, allowShell: true, allowFileWrite: true, ownedPathsOnly: true },
+  },
+  'openrouter-api': {
+    capabilities: ['code', 'plan', 'review', 'fast', 'reasoning'],
+    models: [
+      { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4 (OpenRouter)', default: true },
+      { id: 'openai/gpt-4.1-mini', label: 'GPT-4.1 Mini (OpenRouter)' },
+      { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash (OpenRouter)' },
+    ],
+    reasoningEfforts: [],
+    supportsModelFlag: true,
+    supportsEffortFlag: false,
+    permissions: { allowNetwork: true, allowShell: true, allowFileWrite: true, ownedPathsOnly: true },
+  },
+  'ollama-api': {
+    capabilities: ['code', 'plan', 'review', 'fast'],
+    models: [
+      { id: 'qwen2.5-coder:7b', label: 'Qwen 2.5 Coder 7B', default: true },
+      { id: 'llama3.1:8b', label: 'Llama 3.1 8B' },
+    ],
+    reasoningEfforts: [],
+    supportsModelFlag: true,
+    supportsEffortFlag: false,
+    permissions: { allowNetwork: true, allowShell: true, allowFileWrite: true, ownedPathsOnly: true },
+  },
   copilot: {
     capabilities: ['code', 'review', 'fast'],
     models: [
@@ -149,7 +232,10 @@ export interface ProviderProbeSnapshot {
 
 export interface ProviderRegistryOptions {
   /** Optional custom probe override (primarily for deterministic unit testing). */
-  probe?: (provider: { id: string; command: string; kind: 'cli' | 'simulator' }) => Promise<ProviderProbeSnapshot>;
+  /** Optional custom probe override (primarily for deterministic unit testing). */
+  probe?: (provider: { id: string; command: string; kind: 'cli' | 'api' | 'simulator' }) => Promise<ProviderProbeSnapshot>;
+  /** Optional encrypted local credential store for API keys / base URLs / models. */
+  credentials?: ProviderCredentialStore | null;
   /** Process env source for credential-key presence checks (never echoed). */
   env?: NodeJS.ProcessEnv;
 }
@@ -281,11 +367,13 @@ function buildResumeDescriptor(
 export class ProviderRegistry {
   private readonly db: DatabaseSync;
   private readonly customProbe?: ProviderRegistryOptions['probe'];
+  private readonly credentials: ProviderCredentialStore | null;
   private readonly env: NodeJS.ProcessEnv;
 
   constructor(db: DatabaseSync, opts: ProviderRegistryOptions = {}) {
     this.db = db;
     this.customProbe = opts.probe;
+    this.credentials = opts.credentials ?? null;
     this.env = opts.env ?? process.env;
   }
 
@@ -465,7 +553,7 @@ export class ProviderRegistry {
   private async runProbe(def: {
     id: string;
     command: string;
-    kind: 'cli' | 'simulator';
+    kind: 'cli' | 'api' | 'simulator';
     installHint: string;
     allowedEnvKeys?: readonly string[];
     authProbeArgs?: readonly string[];
@@ -543,6 +631,23 @@ export class ProviderRegistry {
       };
     }
 
+    const stored = this.credentials?.resolveRuntimeConfig(def.id) ?? null;
+    if (def.kind === 'api') {
+      const fullDef = findProvider(def.id);
+      if (fullDef) {
+        const apiState = await assessApiProviderReadiness(fullDef, stored, this.env, { probeOllama: false });
+        const status: ProviderRegistryStatus = apiState.readiness === 'ready' ? 'ready' : 'unavailable';
+        return {
+          resolvedPath: apiState.installed ? apiState.baseUrl : null,
+          version: apiState.model,
+          installed: apiState.installed,
+          authenticated: status === 'ready',
+          status,
+          statusDetail: redactText(apiState.readinessDetail),
+        };
+      }
+    }
+
     const resolvedPath = resolveExecutable(def.command, this.env);
     if (!resolvedPath) {
       return {
@@ -556,7 +661,12 @@ export class ProviderRegistry {
     }
 
     const version = await probeVersion(resolvedPath, 3500);
-    const assessed = assessReadinessFromProbe(def, resolvedPath, version, null, this.env);
+    const authRes = def.authProbeArgs?.length ? await runBoundedProbe(resolvedPath, def.authProbeArgs, 3500) : null;
+    const assessed = assessReadinessFromProbe(def, resolvedPath, version, authRes, this.env);
+    const hasSavedKey = Boolean(stored?.apiKey);
+    const hasEnvApiKey = (def.allowedEnvKeys ?? [])
+      .filter((k) => !k.endsWith('_BASE_URL') && !k.endsWith('_HOST'))
+      .some((k) => Boolean(this.env[k]?.trim()));
     if (!version) {
       return {
         resolvedPath,
@@ -567,7 +677,15 @@ export class ProviderRegistry {
         statusDetail: redactText(assessed.readinessDetail),
       };
     }
-    const status: ProviderRegistryStatus = assessed.readiness === 'ready' ? 'ready' : 'installed';
+    const isReady = assessed.readiness === 'ready' || hasSavedKey || (!def.authProbeArgs?.length && hasEnvApiKey);
+    const status: ProviderRegistryStatus = isReady ? 'ready' : 'installed';
+    if (assessed.readiness !== 'ready') {
+      if (hasSavedKey) {
+        assessed.readinessDetail = `Installed (${version}); saved encrypted API key configured.`;
+      } else if (!def.authProbeArgs?.length && hasEnvApiKey) {
+        assessed.readinessDetail = `Installed (${version}); API key environment variable configured.`;
+      }
+    }
     return {
       resolvedPath,
       version,
@@ -580,7 +698,7 @@ export class ProviderRegistry {
 
   async listProviders(opts: { includeSimulator?: boolean } = {}): Promise<RegisteredProvider[]> {
     const includeSimulator = opts.includeSimulator !== false;
-    const builtins = PROVIDERS.filter((p) => p.kind === 'cli' || includeSimulator);
+    const builtins = ALL_BUILTIN_PROVIDERS.filter((p) => p.kind !== 'simulator' || includeSimulator);
 
     const builtinResults = await Promise.all(
       builtins.map(async (p: ProviderDef): Promise<RegisteredProvider> => {
@@ -599,6 +717,7 @@ export class ProviderRegistry {
         };
         const caps = getProviderCapabilities(p.id);
         const probe = await this.runProbe(p);
+        const storedCfg = this.credentials?.resolveRuntimeConfig(p.id) ?? null;
         return {
           id: p.id,
           name: p.name,
@@ -622,6 +741,10 @@ export class ProviderRegistry {
           installHint: p.installHint,
           allowedEnvKeys: [...(p.allowedEnvKeys ?? [])],
           enabled: true,
+          defaultBaseUrl: storedCfg?.baseUrl ?? p.defaultBaseUrl ?? null,
+          defaultModel: storedCfg?.defaultModel ?? p.defaultModel ?? null,
+          hasApiKey: Boolean(storedCfg?.apiKey),
+          keyPreview: maskApiKey(storedCfg?.apiKey),
         };
       }),
     );
