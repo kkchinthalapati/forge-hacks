@@ -58,7 +58,8 @@ export const PROVIDERS: ProviderDef[] = [
     kind: 'cli',
     installHint: 'npm install -g @anthropic-ai/claude-code',
     supportsBriefArg: true,
-    briefArgs: (prompt) => [prompt],
+    // Without a TTY Claude cannot ask for permission, so it would refuse every edit. Allow file edits and the forge CLI only.
+    briefArgs: (prompt) => ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools=Bash(forge:*)'],
     allowedEnvKeys: [
       'ANTHROPIC_API_KEY',
       'ANTHROPIC_BASE_URL',

@@ -71,7 +71,7 @@ npm run demo:sandbox
 node scripts/create-demo-repo.mjs --with-failing-bug
 ```
 
-Then create your account in FORGE, paste the printed `.demo-sandbox/forge-demo-app` path when it asks for a project, create a mission, approve the plan, inspect live agent output (clearly labeled `Local Simulator (Demo)` unless a real CLI provider is installed & authenticated), review the verification report & diff, and explicitly merge.
+Then create your account in FORGE, paste the printed `.demo-sandbox/forge-demo-app` path when it asks for a project, create a mission with **Use demo example** (it ticks **Use the Local Simulator (Demo)**; untick it to use an installed agent CLI), approve the plan, inspect the live agent output, open the task's **Preview** tab, send feedback, review the verification report & diff, and explicitly merge.
 
 For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 

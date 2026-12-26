@@ -393,6 +393,7 @@ const MissionStep: React.FC<{
             acceptanceCriteria: splitCriteria(draft.criteria),
             maxConcurrent: 2,
             autoPropose: true,
+            useSimulator: draft.simulator,
           });
           created.current = { mission: res.mission, count: res.tasks.length };
         }

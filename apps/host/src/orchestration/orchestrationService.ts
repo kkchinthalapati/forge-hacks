@@ -338,6 +338,9 @@ export class OrchestrationService extends EventEmitter<{
     if (!input.title.trim() || !input.objective.trim()) {
       throw new ForgeError(400, 'Mission title and objective are required');
     }
+    if (input.useSimulator === true && !this.enableSimulator) {
+      throw new ForgeError(400, 'Simulator provider is disabled');
+    }
     if (!this.providersCache.length) await this.refreshProviders();
 
     const now = Date.now();
@@ -364,7 +367,7 @@ export class OrchestrationService extends EventEmitter<{
     const planResult = input.autoPropose === false
       ? null
       : planMission(mission, this.providersCache, {
-          preferSimulator: false,
+          preferSimulator: input.useSimulator === true,
           repoProfile,
           rootPath: project.rootPath,
         });
@@ -1067,6 +1070,7 @@ export class OrchestrationService extends EventEmitter<{
         },
       });
 
+      if (this.closed) return report;
       this.db.saveVerification(report);
       task.latestVerificationId = report.id;
 
@@ -1125,6 +1129,7 @@ export class OrchestrationService extends EventEmitter<{
       task.updatedAt = Date.now();
       this.db.upsertTask(task);
       await this.scanConflicts(project.id, task.missionId);
+      if (this.closed) return report;
       this.recordHookEvent({
         id: randomUUID(),
         projectId: project.id,
@@ -1325,6 +1330,12 @@ export class OrchestrationService extends EventEmitter<{
     if (!note) throw new ForgeError(400, 'Preview feedback note is required.');
     const task = this.db.getTask(taskId);
     if (!task) throw new ForgeError(404, 'Task not found');
+    if (req.triggerRepair && (task.status === 'running' || task.status === 'verifying')) {
+      throw new ForgeError(409, 'An agent or the verifier is still working on this task. Wait for it to finish, or save the feedback without a repair.');
+    }
+    if (req.triggerRepair && task.status === 'done') {
+      throw new ForgeError(409, 'This task is already merged. Create a new task for further changes.');
+    }
     const preview = await this.previews.getPreview(taskId);
     const now = Date.now();
     const digest = preview?.contentDigest ?? null;
@@ -1396,6 +1407,7 @@ export class OrchestrationService extends EventEmitter<{
     }
 
     this.notify(task.projectId, repairTriggered ? 'preview-feedback-repair' : 'preview-feedback');
+    if (repairTriggered) void this.tick(task.projectId);
     return {
       commentId: comment.id,
       messageId: msg.id,
