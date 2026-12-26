@@ -10,7 +10,7 @@ import { OrchestrationService } from '../src/orchestration/orchestrationService.
 import { resolveExecutable } from '../src/runtime/resolveExecutable.ts';
 import { SessionManager } from '../src/runtime/sessionManager.ts';
 import { ensureForgeShims } from '../src/runtime/shims.ts';
-import { createServer } from '../src/server.ts';
+import { canonicalizePathForCompare, createServer } from '../src/server.ts';
 import { VerificationEngine } from '../src/verification/verificationEngine.ts';
 
 const temps: string[] = [];
@@ -183,14 +183,21 @@ describe('Mission reliability & verification hardening', () => {
     expect(h.db.getTask(task.id)?.status).toBe('review');
     expect(h.db.getTask(task.id)?.verificationStale).toBe(false);
 
-    // Save a file in the task's worktree via Workbench route
+    // Verify canonicalizePathForCompare normalizes slashes, trailing slashes, and Windows case/short-path differences
+    const altWorktreePath = `${wt.worktreePath.replace(/\\/g, '/')}/`;
+    expect(canonicalizePathForCompare(altWorktreePath)).toBe(canonicalizePathForCompare(wt.worktreePath));
+    if (process.platform === 'win32') {
+      expect(canonicalizePathForCompare(wt.worktreePath.toUpperCase())).toBe(canonicalizePathForCompare(wt.worktreePath.toLowerCase()));
+    }
+
+    // Save a file in the task's worktree via Workbench route (using slash-normalized worktreePath)
     const writeRes = await h.server.inject({
       method: 'PUT',
       url: '/api/workbench/files/write',
       headers: { authorization: `Bearer ${h.ownerToken}` },
       payload: {
         projectId: h.project.id,
-        worktreePath: wt.worktreePath,
+        worktreePath: altWorktreePath,
         path: 'src/app.js',
         content: 'export const value = 999;\n',
       },
