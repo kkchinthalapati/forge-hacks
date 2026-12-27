@@ -903,6 +903,7 @@ export type ClientMessage =
   | { type: 'presence-update'; activeView: string | null; activeTaskId?: string | null; status?: ParticipantStatus };
 
 export * from './collabIde.ts';
+export * from './collabIdeLive.ts';
 export * from './workbench.ts';
 export * from './agentsAuto.ts';
 export * from './previewDesign.ts';
