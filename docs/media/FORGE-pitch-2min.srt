@@ -1,0 +1,128 @@
+1
+00:00:00,450 --> 00:00:02,969
+One coding agent is a superpower.
+
+2
+00:00:02,969 --> 00:00:05,795
+Five of them, on one repo, is chaos.
+
+3
+00:00:05,795 --> 00:00:07,856
+They overwrite each other.
+
+4
+00:00:07,856 --> 00:00:10,147
+They mark their own homework.
+
+5
+00:00:10,147 --> 00:00:12,743
+And you find out after the merge.
+
+6
+00:00:13,743 --> 00:00:14,746
+This is Forge.
+
+7
+00:00:14,746 --> 00:00:20,689
+Verified parallel development, for humans and agents, running on your own machine.
+
+8
+00:00:22,289 --> 00:00:23,944
+It starts with a mission.
+
+9
+00:00:23,944 --> 00:00:30,298
+You describe the outcome, and Forge proposes a task graph, where every task owns its own files.
+
+10
+00:00:30,298 --> 00:00:33,343
+Nothing runs until a human approves the plan.
+
+11
+00:00:34,443 --> 00:00:37,185
+Then the agents go to work, in parallel.
+
+12
+00:00:37,185 --> 00:00:42,739
+Each one gets its own isolated Git worktree, so your main branch isn't touched.
+
+13
+00:00:42,739 --> 00:00:47,539
+And when an agent wants to run a guarded command, it stops, and asks.
+
+14
+00:00:48,639 --> 00:00:52,859
+When an agent says it's done, Forge doesn't take its word for it.
+
+15
+00:00:52,859 --> 00:00:58,768
+A separate verifier checks the diff, the file scope, leaked secrets, tests, and the build.
+
+16
+00:00:58,768 --> 00:01:04,351
+If something fails, the evidence goes straight back to the agent for another attempt.
+
+17
+00:01:05,551 --> 00:01:08,616
+You review the diff, right next to the proof.
+
+18
+00:01:08,616 --> 00:01:14,815
+And if main has moved since, Forge rejects the old evidence, and asks you to verify again.
+
+19
+00:01:14,815 --> 00:01:17,062
+Nothing merges without a person.
+
+20
+00:01:18,162 --> 00:01:20,193
+Forge is built for teams, too.
+
+21
+00:01:20,193 --> 00:01:24,458
+In the collaborative editor, people can work on the same file.
+
+22
+00:01:24,458 --> 00:01:28,182
+Edits merge live, and real conflicts are shown to you.
+
+23
+00:01:28,182 --> 00:01:32,041
+Source stays private until the host chooses to share it.
+
+24
+00:01:33,241 --> 00:01:35,825
+Bring the agents you already use.
+
+25
+00:01:35,825 --> 00:01:39,977
+Claude, Codex, Gemini, Copilot, or a direct API key.
+
+26
+00:01:39,977 --> 00:01:41,700
+Forge is local first.
+
+27
+00:01:41,700 --> 00:01:46,478
+Its history, and your approvals, are stored on your machine.
+
+28
+00:01:47,777 --> 00:01:49,923
+Agents can write the code.
+
+29
+00:01:49,923 --> 00:01:53,060
+Forge gives you a reason to trust it.
+
+30
+00:01:53,060 --> 00:01:54,546
+Plan in parallel.
+
+31
+00:01:54,546 --> 00:01:56,114
+Verify everything.
+
+32
+00:01:56,114 --> 00:01:58,012
+Merge with confidence.
+
