@@ -672,6 +672,40 @@ export function initCollabIdeTables(db: DatabaseSync): void {
   `);
 }
 
+export interface CollabRevocationNotice {
+  roomId: string;
+  kind: 'session' | 'member' | 'invite' | 'room';
+  sessionIds?: string[];
+  memberId?: string;
+  inviteId?: string;
+  reason: string;
+}
+
+const FORBIDDEN_LIVE_PAYLOAD_KEYS = new Set([
+  'content',
+  'body',
+  'patch',
+  'operations',
+  'beforeContent',
+  'afterContent',
+  'before_content',
+  'after_content',
+  'token',
+  'sessionToken',
+  'inviteToken',
+  'tokenHash',
+  'token_hash',
+]);
+
+function stripForbiddenPayloadKeys(payload: Record<string, unknown>): Record<string, unknown> {
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(payload)) {
+    if (FORBIDDEN_LIVE_PAYLOAD_KEYS.has(key)) continue;
+    clean[key] = value;
+  }
+  return clean;
+}
+
 export interface CollabIdeServiceOptions {
   /** Called whenever reviewed buffer content changes digest, so callers can invalidate task verification. */
   onReviewedContentChanged?: (taskId: string, filePath: string, newDigest: string) => void;
@@ -688,6 +722,8 @@ export class CollabIdeService {
   private readonly now: () => number;
   private readonly onReviewedContentChanged?: (taskId: string, filePath: string, newDigest: string) => void;
   private readonly onEvent?: (event: CollabEvent) => void;
+  private readonly eventListeners = new Set<(event: CollabEvent) => void>();
+  private readonly revocationListeners = new Set<(notice: CollabRevocationNotice) => void>();
   private readonly posture: CollabPosture;
 
   constructor(db: DatabaseSync, options: CollabIdeServiceOptions = {}) {
@@ -708,6 +744,200 @@ export class CollabIdeService {
 
   getPosture(): CollabPosture {
     return { ...this.posture };
+  }
+
+  /** Subscribes to durable appended events with per-listener error isolation. */
+  subscribeEvents(listener: (event: CollabEvent) => void): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
+  }
+
+  /** Subscribes to immediate session/member/invite/room revocation notifications. */
+  subscribeRevocations(listener: (notice: CollabRevocationNotice) => void): () => void {
+    this.revocationListeners.add(listener);
+    return () => {
+      this.revocationListeners.delete(listener);
+    };
+  }
+
+  /** Notifies live subscribers that a room has been closed so sockets disconnect cleanly. */
+  notifyRoomClosed(roomId: string, reason = 'Room closed'): void {
+    this.emitRevocation({ roomId, kind: 'room', reason });
+  }
+
+  /** Returns the current latest durable event seq for a room. */
+  getLatestSeq(roomId: string): number {
+    return this.latestSeqForRoom(roomId);
+  }
+
+  /** Returns the epoch ms expiry for a persisted session, or null for synthetic/missing sessions. */
+  getSessionExpiry(sessionId: string): number | null {
+    if (sessionId.startsWith('owner:')) return null;
+    const row = this.db
+      .prepare('SELECT expires_at FROM collab_ide_sessions WHERE id = ?')
+      .get(sessionId) as { expires_at?: number } | undefined;
+    return row?.expires_at !== undefined && row?.expires_at !== null ? Number(row.expires_at) : null;
+  }
+
+  /** Checks whether an auth context is still valid (room exists, member active, session unrevoked & unexpired). */
+  isSessionActive(auth: CollabAuthContext): boolean {
+    const room = this.getRoomById(auth.roomId);
+    if (!room || room.tenantId !== auth.tenantId) return false;
+
+    const memberRow = this.getMemberRow(auth.roomId, auth.memberId);
+    if (!memberRow || (memberRow.revoked_at !== null && memberRow.revoked_at !== undefined)) {
+      return false;
+    }
+
+    if (auth.sessionId.startsWith('owner:')) {
+      return auth.role === 'host' && memberRow.role === 'host';
+    }
+
+    const row = this.db
+      .prepare('SELECT room_id, tenant_id, member_id, revoked_at, expires_at FROM collab_ide_sessions WHERE id = ?')
+      .get(auth.sessionId) as Record<string, unknown> | undefined;
+    if (!row) return false;
+    if (String(row.room_id) !== auth.roomId || String(row.tenant_id) !== auth.tenantId) return false;
+    if (String(row.member_id) !== auth.memberId) return false;
+    if (row.revoked_at !== null && row.revoked_at !== undefined) return false;
+    if (Number(row.expires_at) <= this.now()) return false;
+    return true;
+  }
+
+  /**
+   * Authorizes and redacts a durable CollabEvent for a specific room subscriber.
+   * Returns null when the event must be withheld from that subscriber (e.g. host-only admin events,
+   * another member's session events, or unconsented context items). Never leaks source content.
+   */
+  filterEventForAuth(auth: CollabAuthContext, event: CollabEvent): CollabEvent | null {
+    if (event.roomId !== auth.roomId || event.tenantId !== auth.tenantId) {
+      return null;
+    }
+
+    const cleanPayload = stripForbiddenPayloadKeys(event.payload);
+
+    // Host sees all room events (still scrubbed of any unexpected source-content keys).
+    if (auth.role === 'host') {
+      return { ...event, payload: cleanPayload };
+    }
+
+    // Host-only administrative events
+    if (event.type === 'invite.created' || event.type === 'invite.revoked') {
+      return null;
+    }
+
+    // Session events are only visible to the owning member (matches listSessions)
+    if (event.type === 'session.created' || event.type === 'session.revoked') {
+      const targetMemberId = typeof cleanPayload.memberId === 'string' ? cleanPayload.memberId : null;
+      if (targetMemberId !== auth.memberId && event.actorId !== auth.memberId && event.targetId !== auth.sessionId) {
+        return null;
+      }
+      return { ...event, payload: cleanPayload };
+    }
+
+    // Buffer events: preserve metadata-only updates without leaking summaries/content when unconsented.
+    if (
+      event.type === 'buffer.created' ||
+      event.type === 'buffer.patched' ||
+      event.type === 'buffer.merged' ||
+      event.type === 'buffer.undone' ||
+      event.type === 'buffer.redone' ||
+      event.type === 'buffer.permissions_updated' ||
+      event.type === 'buffer.deleted'
+    ) {
+      const consented = this.isBufferConsented(auth.roomId, event.targetId, cleanPayload);
+      if (!consented) {
+        delete cleanPayload.summary;
+        cleanPayload.consentRequired = true;
+      }
+      return { ...event, payload: cleanPayload };
+    }
+
+    // Pinned context items: match listPinnedFiles (hide unconsented pins from non-hosts)
+    if (event.type === 'context.pinned' || event.type === 'context.pin_stale' || event.type === 'context.pin_deleted') {
+      const consented = this.isPinnedFileConsented(auth.roomId, event.targetId, cleanPayload);
+      if (!consented) return null;
+      return { ...event, payload: cleanPayload };
+    }
+
+    if (event.type === 'context.pin_consent_updated') {
+      if (cleanPayload.shareConsent === false) {
+        return { ...event, payload: { shareConsent: false } };
+      }
+      return { ...event, payload: cleanPayload };
+    }
+
+    // Context notes: match listContextNotes (hide unconsented notes from non-hosts)
+    if (event.type === 'context.note_created' || event.type === 'context.note_deleted') {
+      const consented = this.isContextNoteConsented(auth.roomId, event.targetId, cleanPayload);
+      if (!consented) return null;
+      return { ...event, payload: cleanPayload };
+    }
+
+    if (event.type === 'context.note_consent_updated') {
+      return { ...event, payload: { shareConsent: Boolean(cleanPayload.shareConsent) } };
+    }
+
+    // Comments: strip approval note if the target buffer is not consented
+    if (event.type === 'comment.approved') {
+      const filePath = typeof cleanPayload.filePath === 'string' ? cleanPayload.filePath : null;
+      if (filePath && !this.isBufferFileConsented(auth.roomId, filePath)) {
+        delete cleanPayload.note;
+        cleanPayload.consentRequired = true;
+      }
+      return { ...event, payload: cleanPayload };
+    }
+
+    return { ...event, payload: cleanPayload };
+  }
+
+  private emitRevocation(notice: CollabRevocationNotice): void {
+    for (const listener of [...this.revocationListeners]) {
+      try {
+        listener(notice);
+      } catch {
+        // Isolate subscriber failures
+      }
+    }
+  }
+
+  private isBufferConsented(roomId: string, bufferId: string | null, payload: Record<string, unknown>): boolean {
+    if (bufferId) {
+      const row = this.db
+        .prepare('SELECT share_consent FROM collab_ide_buffers WHERE id = ? AND room_id = ?')
+        .get(bufferId, roomId) as { share_consent?: number } | undefined;
+      if (row) return Boolean(row.share_consent);
+    }
+    return payload.shareConsent === true;
+  }
+
+  private isBufferFileConsented(roomId: string, filePath: string): boolean {
+    const row = this.db
+      .prepare('SELECT share_consent FROM collab_ide_buffers WHERE room_id = ? AND file_path = ?')
+      .get(roomId, filePath) as { share_consent?: number } | undefined;
+    return row ? Boolean(row.share_consent) : true;
+  }
+
+  private isPinnedFileConsented(roomId: string, pinId: string | null, payload: Record<string, unknown>): boolean {
+    if (pinId) {
+      const row = this.db
+        .prepare('SELECT share_consent FROM collab_ide_pinned_files WHERE id = ? AND room_id = ?')
+        .get(pinId, roomId) as { share_consent?: number } | undefined;
+      if (row) return Boolean(row.share_consent);
+    }
+    return payload.shareConsent === true;
+  }
+
+  private isContextNoteConsented(roomId: string, noteId: string | null, payload: Record<string, unknown>): boolean {
+    if (noteId) {
+      const row = this.db
+        .prepare('SELECT share_consent FROM collab_ide_context_notes WHERE id = ? AND room_id = ?')
+        .get(noteId, roomId) as { share_consent?: number } | undefined;
+      if (row) return Boolean(row.share_consent);
+    }
+    return payload.shareConsent === true;
   }
 
   // ---- Mappers ----
@@ -1032,7 +1262,20 @@ export class CollabIdeService {
       payload,
       createdAt,
     };
-    this.onEvent?.(event);
+    if (this.onEvent) {
+      try {
+        this.onEvent(event);
+      } catch {
+        // Isolate subscriber failures so event persistence and other subscribers continue cleanly.
+      }
+    }
+    for (const listener of [...this.eventListeners]) {
+      try {
+        listener(event);
+      } catch {
+        // Isolate subscriber failures so one broken listener cannot affect others.
+      }
+    }
     return event;
   }
 
@@ -1168,10 +1411,10 @@ export class CollabIdeService {
     // Flag stale mission-pinned files
     const stalePins = this.db
       .prepare(
-        `SELECT id, task_id FROM collab_ide_pinned_files
+        `SELECT id, task_id, share_consent FROM collab_ide_pinned_files
          WHERE room_id = ? AND file_path = ? AND pinned_digest != ? AND stale = 0`,
       )
-      .all(auth.roomId, filePath, newDigest) as Array<{ id: string; task_id: string | null }>;
+      .all(auth.roomId, filePath, newDigest) as Array<{ id: string; task_id: string | null; share_consent: number }>;
 
     this.db
       .prepare(
@@ -1183,7 +1426,11 @@ export class CollabIdeService {
 
     for (const p of stalePins) {
       if (p.task_id) invalidatedTaskIds.add(String(p.task_id));
-      this.appendEvent(auth, 'context.pin_stale', String(p.id), { filePath, newDigest });
+      this.appendEvent(auth, 'context.pin_stale', String(p.id), {
+        filePath,
+        newDigest,
+        shareConsent: Boolean(p.share_consent),
+      });
     }
 
     // Fire verification invalidation hook for each affected task
@@ -1346,6 +1593,9 @@ export class CollabIdeService {
     const memberRow = this.getMemberRow(String(row.room_id), String(row.member_id));
     if (!memberRow || (memberRow.revoked_at !== null && memberRow.revoked_at !== undefined)) return null;
 
+    const room = this.getRoomById(String(row.room_id));
+    if (!room || room.tenantId !== String(row.tenant_id)) return null;
+
     this.db.prepare('UPDATE collab_ide_sessions SET last_seen_at = ? WHERE id = ?').run(now, String(row.id));
     this.db.prepare('UPDATE collab_ide_members SET last_seen_at = ? WHERE id = ?').run(now, String(row.member_id));
 
@@ -1417,7 +1667,12 @@ export class CollabIdeService {
     this.db.prepare('UPDATE collab_ide_invites SET revoked_at = ? WHERE id = ?').run(now, inviteId);
 
     let revokedSessions = 0;
+    let revokedSessionIds: string[] = [];
     if (revokeLinkedSessions) {
+      const linkedRows = this.db
+        .prepare('SELECT id FROM collab_ide_sessions WHERE invite_id = ? AND revoked_at IS NULL')
+        .all(inviteId) as Array<{ id: string }>;
+      revokedSessionIds = linkedRows.map((r) => String(r.id));
       const res = this.db
         .prepare('UPDATE collab_ide_sessions SET revoked_at = ? WHERE invite_id = ? AND revoked_at IS NULL')
         .run(now, inviteId);
@@ -1429,6 +1684,15 @@ export class CollabIdeService {
     );
     this.appendEvent(auth, 'invite.revoked', inviteId, { revokedSessions });
     this.appendAudit(auth, 'invite.revoked', 'invite', inviteId, `Revoked invite (revokedSessions=${revokedSessions})`);
+    if (revokedSessionIds.length > 0) {
+      this.emitRevocation({
+        roomId,
+        kind: 'invite',
+        inviteId,
+        sessionIds: revokedSessionIds,
+        reason: 'Invite revoked',
+      });
+    }
     return updated;
   }
 
@@ -1596,6 +1860,11 @@ export class CollabIdeService {
     }
 
     const now = this.now();
+    const sessionRows = this.db
+      .prepare('SELECT id FROM collab_ide_sessions WHERE member_id = ? AND room_id = ? AND revoked_at IS NULL')
+      .all(memberId, roomId) as Array<{ id: string }>;
+    const revokedSessionIds = sessionRows.map((r) => String(r.id));
+
     this.db
       .prepare('UPDATE collab_ide_members SET revoked_at = ? WHERE id = ? AND room_id = ?')
       .run(now, memberId, roomId);
@@ -1607,6 +1876,13 @@ export class CollabIdeService {
     const updated = this.mapMember(this.getMemberRow(roomId, memberId)!);
     this.appendEvent(auth, 'member.removed', memberId, { displayName: updated.displayName });
     this.appendAudit(auth, 'member.removed', 'member', memberId, `Removed member ${updated.displayName} and revoked sessions`);
+    this.emitRevocation({
+      roomId,
+      kind: 'member',
+      memberId,
+      sessionIds: revokedSessionIds,
+      reason: 'Removed from room',
+    });
     return updated;
   }
 
@@ -1643,6 +1919,13 @@ export class CollabIdeService {
     );
     this.appendEvent(auth, 'session.revoked', sessionId, { memberId: updated.memberId });
     this.appendAudit(auth, 'session.revoked', 'session', sessionId, `Revoked session for ${updated.displayName}`);
+    this.emitRevocation({
+      roomId,
+      kind: 'session',
+      sessionIds: [sessionId],
+      memberId: updated.memberId,
+      reason: 'Session revoked',
+    });
     return updated;
   }
 
@@ -2581,15 +2864,18 @@ export class CollabIdeService {
     this.assertRole(auth, ['host', 'editor']);
 
     const row = this.db
-      .prepare('SELECT file_path, pinned_by FROM collab_ide_pinned_files WHERE id = ? AND room_id = ?')
-      .get(pinId, roomId) as { file_path?: string; pinned_by?: string } | undefined;
+      .prepare('SELECT file_path, pinned_by, share_consent FROM collab_ide_pinned_files WHERE id = ? AND room_id = ?')
+      .get(pinId, roomId) as { file_path?: string; pinned_by?: string; share_consent?: number } | undefined;
     if (!row) throw new CollabIdeError(404, 'PIN_NOT_FOUND', `Pinned file not found: ${pinId}`);
     if (auth.role !== 'host' && row.pinned_by !== auth.memberId) {
       throw new CollabIdeError(403, 'ROLE_FORBIDDEN', 'Only host or pinner can remove this pinned file');
     }
 
     this.db.prepare('DELETE FROM collab_ide_pinned_files WHERE id = ? AND room_id = ?').run(pinId, roomId);
-    this.appendEvent(auth, 'context.pin_deleted', pinId, { filePath: row.file_path ?? '' });
+    this.appendEvent(auth, 'context.pin_deleted', pinId, {
+      filePath: row.file_path ?? '',
+      shareConsent: Boolean(row.share_consent),
+    });
     this.appendAudit(auth, 'context.pin_deleted', 'pinned_file', pinId, `Removed pinned file ${row.file_path ?? pinId}`);
     return { deleted: true, id: pinId };
   }
@@ -2713,15 +2999,18 @@ export class CollabIdeService {
   deleteContextNote(auth: CollabAuthContext, roomId: string, noteId: string): { deleted: true; id: string } {
     this.assertRoomBoundary(auth, roomId);
     const row = this.db
-      .prepare('SELECT title, author_id FROM collab_ide_context_notes WHERE id = ? AND room_id = ?')
-      .get(noteId, roomId) as { title?: string; author_id?: string } | undefined;
+      .prepare('SELECT title, author_id, share_consent FROM collab_ide_context_notes WHERE id = ? AND room_id = ?')
+      .get(noteId, roomId) as { title?: string; author_id?: string; share_consent?: number } | undefined;
     if (!row) throw new CollabIdeError(404, 'NOTE_NOT_FOUND', `Context note not found: ${noteId}`);
     if (auth.role !== 'host' && row.author_id !== auth.memberId) {
       throw new CollabIdeError(403, 'ROLE_FORBIDDEN', 'Only host or author can delete this note');
     }
 
     this.db.prepare('DELETE FROM collab_ide_context_notes WHERE id = ? AND room_id = ?').run(noteId, roomId);
-    this.appendEvent(auth, 'context.note_deleted', noteId, { title: row.title ?? '' });
+    this.appendEvent(auth, 'context.note_deleted', noteId, {
+      title: row.title ?? '',
+      shareConsent: Boolean(row.share_consent),
+    });
     this.appendAudit(auth, 'context.note_deleted', 'context_note', noteId, `Deleted context note "${row.title ?? noteId}"`);
     return { deleted: true, id: noteId };
   }
