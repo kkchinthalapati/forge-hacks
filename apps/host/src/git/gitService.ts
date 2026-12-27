@@ -10,10 +10,25 @@ export interface WorktreeSnapshot {
   baseBranch: string;
   baseCommit: string;
   headCommit: string;
+  headBranch: string | null;
+  headTree: string;
   treeHash: string;
   contentDigest: string;
   cleanWorkingTree: boolean;
   changedFiles: string[];
+}
+
+interface VerifiedMerge {
+  worktreePath: string;
+  snapshot: WorktreeSnapshot;
+  ownedPaths: readonly string[];
+  assertCurrent: () => void;
+}
+
+export class StaleVerificationError extends GitError {
+  constructor(reason: string) {
+    super(409, reason + ' Re-verify before merging.');
+  }
 }
 
 export const WORKTREE_DIR = '.forge/worktrees';
@@ -403,6 +418,117 @@ export class GitService {
     return parts.join('\n');
   }
 
+  // commit-tree bypasses the porcelain merge command's in-progress checks.
+  private async checkMergeState(rootPath: string): Promise<void> {
+    const dir = (await runGit(rootPath, ['rev-parse', '--absolute-git-dir'])).stdout.trim();
+    for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']) {
+      const pending = await lstat(path.join(dir, marker)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      });
+      if (pending) throw new GitError(409, `Finish the pending Git operation (${marker}) before merging.`);
+    }
+  }
+
+  private async checkCheckout(cwd: string, branch: string, oid: string): Promise<void> {
+    const status = await runGit(cwd, [
+      '--no-replace-objects', 'status', '--branch', '--porcelain=v2', '-z', '--untracked-files=all',
+    ]);
+    const parsed = parseStatus(status.stdout);
+    if (parsed.branch !== branch || !status.stdout.split('\0').includes(`# branch.oid ${oid}`)) {
+      throw new StaleVerificationError(`Branch '${branch}' changed during finalisation.`);
+    }
+    if (parsed.files.length) {
+      throw new StaleVerificationError(`Worktree content changed during finalisation on '${branch}'.`);
+    }
+  }
+
+  /**
+   * Verification runs on the task checkout alone, so a divergent three-way
+   * result was never tested. Only publish a two-parent commit whose tree is
+   * exactly the verified commit's tree. Never stage files during finalisation.
+   */
+  private async mergeVerified(
+    rootPath: string, branch: string, base: string, message: string, guard: VerifiedMerge,
+  ) {
+    const { snapshot, worktreePath, assertCurrent } = guard;
+    const { baseCommit, headCommit, headTree } = snapshot;
+    const git = (args: string[]) => runGit(rootPath, ['--no-replace-objects', ...args]);
+    if (branch === base || headCommit === baseCommit || !snapshot.cleanWorkingTree ||
+        snapshot.headBranch !== branch || snapshot.baseBranch !== base) {
+      throw new StaleVerificationError('Expected a clean verified task branch ahead of its base.');
+    }
+    const ancestor = await runGit(rootPath, [
+      '--no-replace-objects', 'merge-base', '--is-ancestor', baseCommit, headCommit,
+    ], { allowFailure: true });
+    if (ancestor.code !== 0) {
+      throw new StaleVerificationError('The verified task does not contain the current base. Integrate the base first.');
+    }
+    // Compare immutable endpoints. Include both sides of renames and reject
+    // reserved metadata which is deliberately omitted from review.
+    const paths = await git(['diff', ...SAFE_DIFF_ARGS, '--no-renames', '--name-only', '-z', baseCommit, headCommit]);
+    const outside = paths.stdout.split('\0').find(p => p &&
+      (p.startsWith('.forge/') || !pathMatchesScope(p, guard.ownedPaths)));
+    if (outside) throw new StaleVerificationError(`Verified commit changes a path outside task scope: ${outside}.`);
+
+    const candidate = await git([
+      '-c', 'user.name=FORGE', '-c', 'user.email=forge@local',
+      'commit-tree', headTree, '-p', baseCommit, '-p', headCommit,
+      '-m', message.replace(/[\r\n]+/g, ' ').slice(0, 200),
+    ]);
+    const commitHash = candidate.stdout.trim();
+    const checkout = ['-m', '-u', baseCommit, commitHash];
+    await git(['read-tree', '--dry-run', ...checkout]);
+    const [current, tree] = await Promise.all([
+      this.computeWorktreeSnapshot(worktreePath, base),
+      git(['rev-parse', '--verify', `${headCommit}^{tree}`]),
+    ]);
+    if (current.baseCommit !== baseCommit) {
+      throw new StaleVerificationError('Base branch moved or the main checkout changed during finalisation.');
+    }
+    if (!current.cleanWorkingTree || current.contentDigest !== snapshot.contentDigest ||
+        current.headCommit !== headCommit || current.headBranch !== branch || tree.stdout.trim() !== headTree) {
+      throw new StaleVerificationError('Worktree content or task branch changed during finalisation.');
+    }
+    await Promise.all([
+      this.checkCheckout(worktreePath, branch, headCommit),
+      this.checkCheckout(rootPath, base, baseCommit),
+      this.checkMergeState(rootPath),
+    ]);
+    assertCurrent();
+    // Git locks and checks BOTH refs in one transaction. A late edit cannot
+    // enter the candidate, and a moved task or base ref aborts publication.
+    const publish = await runGit(rootPath, ['update-ref', '--no-deref', '-m', 'FORGE verified merge', '--stdin'], {
+      input: `verify refs/heads/${branch} ${headCommit}\nupdate refs/heads/${base} ${commitHash} ${baseCommit}\n`,
+      allowFailure: true,
+    });
+    if (publish.code !== 0) {
+      throw new StaleVerificationError(`Could not lock or verify task and base branches: ${publish.stderr.trim()}`);
+    }
+
+    // Ref publication, checkout and SQLite cannot form a single transaction.
+    // Use a non-forcing two-tree checkout. Never reset over concurrent edits.
+    try {
+      const actual = await git(['rev-parse', 'HEAD', 'HEAD^{tree}', 'HEAD^1', 'HEAD^2', `refs/heads/${branch}`]);
+      const expected = [commitHash, headTree, baseCommit, headCommit, headCommit];
+      if (actual.stdout.trim() !== expected.join('\n') ||
+          (await git(['symbolic-ref', 'HEAD'])).stdout.trim() !== `refs/heads/${base}`) {
+        throw new Error('Branch or published merge identity changed.');
+      }
+      await git(['read-tree', ...checkout]);
+      await Promise.all([
+        this.checkCheckout(rootPath, base, commitHash),
+        this.checkCheckout(worktreePath, branch, headCommit),
+      ]);
+      assertCurrent();
+    } catch (error) {
+      throw new StaleVerificationError(
+        `Published ${commitHash} on ${base}, but finalisation failed. Inspect Git status before recovery. ${String(error)}`,
+      );
+    }
+    return { merged: true, commitHash, conflicts: [], error: null };
+  }
+
   /**
    * Explicitly merges a worktree branch into `baseBranch` using --no-ff.
    * Never pushes, never forces, and aborts cleanly if merge conflicts occur.
@@ -412,10 +538,12 @@ export class GitService {
     branchName: string,
     baseBranch: string,
     commitMessage: string,
+    verified?: VerifiedMerge,
   ): Promise<{ merged: boolean; commitHash: string | null; conflicts: string[]; error: string | null }> {
     const safeBranch = safeBranchName(branchName);
     const safeBase = safeBranchName(baseBranch);
     return this.queue(rootPath, async () => {
+      if (verified) return this.mergeVerified(rootPath, safeBranch, safeBase, commitMessage, verified);
       const dirty = await this.workspaceDirtyFiles(rootPath);
       if (dirty.length > 0) {
         return {
@@ -479,29 +607,33 @@ export class GitService {
    */
   async computeWorktreeSnapshot(worktreePath: string, baseBranch: string): Promise<WorktreeSnapshot> {
     const safeBase = safeBranchName(baseBranch);
-    const [baseRes, headRes, headTreeRes, statusRes, diffRes, cachedDiffRes] = await Promise.all([
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', `refs/heads/${safeBase}`], { allowFailure: true }),
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', 'HEAD'], { allowFailure: true }),
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', 'HEAD^{tree}'], { allowFailure: true }),
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.'], { allowFailure: true }),
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--binary', 'HEAD'], { allowFailure: true }),
-      runGit(worktreePath, [...READ_ONLY_ARGS, 'diff', ...SAFE_DIFF_ARGS, '--binary', '--cached'], { allowFailure: true }),
+    const git = (args: string[]) => runGit(worktreePath, ['--no-replace-objects', ...READ_ONLY_ARGS, ...args]);
+    // Failed reads must not collapse into a clean snapshot. Read the checked
+    // out branch and its full OID together, then resolve the tree by that OID.
+    const [baseRes, statusRes, diffRes, cachedDiffRes, tracked] = await Promise.all([
+      git(['rev-parse', '--verify', `refs/heads/${safeBase}`]),
+      git(['status', '--branch', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.']),
+      git(['diff', ...SAFE_DIFF_ARGS, '--binary', 'HEAD']),
+      git(['diff', ...SAFE_DIFF_ARGS, '--binary', '--cached']),
+      git(['ls-files', '-v', '-z']),
     ]);
-
-    let baseCommit = baseRes.code === 0 ? baseRes.stdout.trim() : '';
-    if (!baseCommit) {
-      const fallbackBase = await runGit(worktreePath, [...READ_ONLY_ARGS, 'rev-parse', safeBase], { allowFailure: true });
-      baseCommit = fallbackBase.code === 0 ? fallbackBase.stdout.trim() : 'unknown';
+    // Git status can deliberately hide edits to assume-unchanged and
+    // skip-worktree entries. Such a checkout cannot prove tree equality.
+    if (tracked.stdout.split('\0').some(entry => /^[a-zS] /.test(entry))) {
+      throw new GitError(409, 'Cannot verify hidden index entries (assume-unchanged or skip-worktree).');
     }
-    const headCommit = headRes.code === 0 ? headRes.stdout.trim() : 'unknown';
-    const headTree = headTreeRes.code === 0 ? headTreeRes.stdout.trim() : 'unknown';
-
-    const statusFiles = statusRes.code === 0
-      ? parseStatus(statusRes.stdout).files
-          .map((f) => ({ ...f, normPath: normalizeRelPath(f.path) }))
-          .filter((f) => f.normPath && !f.normPath.startsWith('.forge/'))
-          .sort((a, b) => a.normPath.localeCompare(b.normPath))
-      : [];
+    const baseCommit = baseRes.stdout.trim();
+    const status = parseStatus(statusRes.stdout);
+    const headBranch = status.branch;
+    const headCommit = statusRes.stdout.split('\0').find(line => line.startsWith('# branch.oid '))?.slice(13);
+    if (!headCommit || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(headCommit)) {
+      throw new GitError(409, 'Cannot bind verification to a committed worktree HEAD.');
+    }
+    const headTree = (await git(['rev-parse', '--verify', `${headCommit}^{tree}`])).stdout.trim();
+    const statusFiles = status.files
+      .map((f) => ({ ...f, normPath: normalizeRelPath(f.path) }))
+      .filter((f) => f.normPath && !f.normPath.startsWith('.forge/'))
+      .sort((a, b) => a.normPath.localeCompare(b.normPath));
 
     const treeHasher = createHash('sha256');
     treeHasher.update(`headTree:${headTree}\n`);
@@ -510,9 +642,9 @@ export class GitService {
       treeHasher.update(`${f.status}:${f.untracked ? 'u' : 't'}:${f.from ?? ''}:${f.normPath}\n`);
     }
     treeHasher.update('---cached-diff---\n');
-    treeHasher.update(cachedDiffRes.code === 0 ? cachedDiffRes.stdout : '');
+    treeHasher.update(cachedDiffRes.stdout);
     treeHasher.update('---worktree-diff---\n');
-    treeHasher.update(diffRes.code === 0 ? diffRes.stdout : '');
+    treeHasher.update(diffRes.stdout);
 
     // Include deterministic hashes of every non-.forge untracked file without staging it
     for (const f of statusFiles) {
@@ -542,18 +674,26 @@ export class GitService {
 
     const treeHash = treeHasher.digest('hex');
     const contentDigest = createHash('sha256')
-      .update(`head:${headCommit}\ntree:${treeHash}\n`)
+      .update(`branch:${headBranch ?? '(detached)'}\nhead:${headCommit}\ntree:${treeHash}\n`)
       .digest('hex');
 
-    const changedFiles = await this.changedFiles(worktreePath, safeBase);
+    // Do not silently substitute an empty scope on a failed diff, or resolve
+    // mutable refs again after capturing the evidence.
+    const committed = await git(['diff', ...SAFE_DIFF_ARGS, '--name-status', '-z', `${baseCommit}...${headCommit}`]);
+    const changedFiles = [...new Set([
+      ...parseNameStatus(committed.stdout).map(f => normalizeRelPath(f.path)),
+      ...statusFiles.map(f => f.normPath),
+    ].filter(p => !p.startsWith('.forge/')))].sort();
 
     return {
       baseBranch: safeBase,
       baseCommit,
       headCommit,
+      headBranch,
+      headTree,
       treeHash,
       contentDigest,
-      cleanWorkingTree: statusFiles.length === 0,
+      cleanWorkingTree: status.files.length === 0,
       changedFiles,
     };
   }

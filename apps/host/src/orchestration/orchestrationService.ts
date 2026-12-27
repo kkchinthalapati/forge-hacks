@@ -46,7 +46,7 @@ import type {
 import { buildAgentBrief, buildOneLinePrompt, sessionBriefFileName } from '../agents/brief.ts';
 import { ForgeDb, generateToken } from '../db/database.ts';
 import { listScopedFiles, readScopedFile } from '../fs/pathGuard.ts';
-import { GitService, pathMatchesScope } from '../git/gitService.ts';
+import { GitService, pathMatchesScope, StaleVerificationError, type WorktreeSnapshot } from '../git/gitService.ts';
 import { discoverProviders, findProvider } from '../runtime/providers.ts';
 import type { ProviderCredentialStore } from '../runtime/providerCredentials.ts';
 import type { ProviderRegistry } from '../automation/providerRegistry.ts';
@@ -1233,6 +1233,21 @@ export class OrchestrationService extends EventEmitter<{
       }
 
       if (this.closed) return report;
+      // A task edit during the checks must not be overwritten by the old
+      // in-memory task when saving the review.
+      const latest = this.db.getTask(taskId);
+      const active = this.db.getProject(project.id);
+      if (!latest || !active || latest.status !== 'verifying' ||
+          latest.branchName !== task.branchName || latest.worktreePath !== task.worktreePath ||
+          latest.attempts !== task.attempts || active.defaultBranch !== report.baseBranch ||
+          active.rootPath !== project.rootPath || computeConfigDigest(active, latest) !== report.configDigest) {
+        const reason = 'Task or verification configuration changed during verification. Re-verify.';
+        if (latest?.status === 'verifying' && latest.attempts === task.attempts) {
+          this.db.upsertTask({ ...latest, status: 'blocked', verificationStale: true, error: reason, updatedAt: Date.now() });
+          this.notify(project.id, 'verification-stale');
+        }
+        throw new ForgeError(409, reason);
+      }
       this.db.saveVerification(report);
       task.latestVerificationId = report.id;
 
@@ -1330,6 +1345,76 @@ export class OrchestrationService extends EventEmitter<{
     }
   }
 
+  // Re-read database state after Git awaits. Never write a stale task object
+  // over a newer review, invalidation, or concurrent change to task scope.
+  private rejectEvidence(task: Task, report: VerificationReport, reason: string): never {
+    const current = this.db.getTask(task.id);
+    if (current?.latestVerificationId === report.id && current.status === 'review' &&
+        report.taskId === current.id && report.projectId === current.projectId) {
+      this.markVerificationStale(report.id, reason);
+      current.verificationStale = true;
+      current.manualApprovalRequired = false;
+      current.updatedAt = Date.now();
+      this.db.upsertTask(current);
+      this.notify(current.projectId, 'verification-stale');
+    }
+    throw new ForgeError(409, reason);
+  }
+
+  private async reviewSnapshot(task: Task, project: Project, report: VerificationReport): Promise<WorktreeSnapshot> {
+    if (!task.worktreePath) throw new ForgeError(409, 'Task has no worktree to validate.');
+    try {
+      return await this.git.computeWorktreeSnapshot(task.worktreePath, project.defaultBranch);
+    } catch (error) {
+      return this.rejectEvidence(task, report, `Cannot validate verification snapshot: ${String(error)}. Re-verify.`);
+    }
+  }
+
+  private checkReview(task: Task, project: Project, report: VerificationReport, live: WorktreeSnapshot, merging = false): Task {
+    const current = this.db.getTask(task.id);
+    const active = this.db.getProject(project.id);
+    const evidence = this.db.getVerification(report.id);
+    if (!current || !active || !evidence || current.latestVerificationId !== report.id ||
+        current.status !== 'review' || current.verificationStale || evidence.stale ||
+        evidence.overallStatus !== report.overallStatus || evidence.mutatedDuringVerification ||
+        evidence.taskId !== current.id || evidence.projectId !== current.projectId ||
+        evidence.missionId !== current.missionId || evidence.worktreeName !== current.worktreeName ||
+        evidence.attempt !== current.attempts || evidence.contentDigest !== report.contentDigest) {
+      throw new ForgeError(409, 'Verification evidence is stale or no longer belongs to this review. Re-verify.');
+    }
+    const reject = (reason: string) => this.rejectEvidence(current, evidence, reason + ' Re-verify before proceeding.');
+    if (active.rootPath !== project.rootPath || current.worktreePath !== task.worktreePath ||
+        current.branchName !== task.branchName || !current.branchName || live.headBranch !== current.branchName) {
+      reject('Task branch or checkout changed since verification.');
+    }
+    if (evidence.baseBranch !== active.defaultBranch || live.baseBranch !== active.defaultBranch ||
+        evidence.baseCommit !== live.baseCommit) {
+      reject(`Base branch '${active.defaultBranch}' moved since verification.`);
+    }
+    if (evidence.headCommit !== live.headCommit || evidence.treeHash !== live.treeHash ||
+        evidence.contentDigest !== live.contentDigest || !live.cleanWorkingTree) {
+      reject('Worktree content changed since verification or is not fully committed.');
+    }
+    if (evidence.configDigest !== computeConfigDigest(active, current) || evidence.scopeViolations.length ||
+        evidence.checks.some(c => c.status === 'failed') ||
+        JSON.stringify(evidence.changedFiles) !== JSON.stringify(live.changedFiles)) {
+      reject('Task scope, criteria, or verification config changed since verification.');
+    }
+    if (merging) this.requireSignOff(evidence);
+    return current;
+  }
+
+  private requireSignOff(report: VerificationReport): void {
+    if (report.overallStatus === 'passed' && !report.manualSignOffRequired &&
+        !report.checks.some(c => c.status === 'incomplete')) return;
+    const signed = report.manualSignedOffBy && report.manualSignedOffAt &&
+      report.checks.every(c => c.status !== 'incomplete' || report.waivedChecks?.some(w =>
+        w.checkId === c.id && w.waivedBy === report.manualSignedOffBy && w.waivedAt === report.manualSignedOffAt));
+    if (report.overallStatus !== 'incomplete' || !signed) {
+      throw new ForgeError(409, 'Verification requires explicit manual sign-off for all incomplete checks.');
+    }
+  }
+
   async signOffVerification(
     taskId: string,
     req: SignOffVerificationRequest,
@@ -1353,46 +1438,26 @@ export class OrchestrationService extends EventEmitter<{
     if (!req.contentDigest || !report.contentDigest || req.contentDigest !== report.contentDigest) {
       throw new ForgeError(400, 'Sign-off must specify the exact contentDigest of the verification report.');
     }
-    if (!task.worktreePath) {
-      throw new ForgeError(409, 'Task has no worktree to validate snapshot against.');
-    }
-
-    const live = await this.git.computeWorktreeSnapshot(task.worktreePath, project.defaultBranch);
-    if (live.contentDigest !== report.contentDigest) {
-      this.markVerificationStale(report.id, 'Worktree content changed after verification.');
-      task.verificationStale = true;
-      task.manualApprovalRequired = false;
-      task.updatedAt = Date.now();
-      this.db.upsertTask(task);
-      this.notify(project.id, 'verification-stale');
-      throw new ForgeError(409, 'Worktree content changed since verification. Re-verify before signing off.');
-    }
-    if (report.baseCommit && live.baseCommit !== report.baseCommit) {
-      this.markVerificationStale(report.id, `Base branch '${project.defaultBranch}' moved after verification.`);
-      task.verificationStale = true;
-      task.manualApprovalRequired = false;
-      task.updatedAt = Date.now();
-      this.db.upsertTask(task);
-      this.notify(project.id, 'verification-stale');
-      throw new ForgeError(409, `Base branch '${project.defaultBranch}' moved since verification. Re-verify before signing off.`);
-    }
+    const live = await this.reviewSnapshot(task, project, report);
+    const reviewed = this.checkReview(task, project, report, live);
 
     const now = Date.now();
     const note = req.note?.trim() || 'Explicit manual sign-off for incomplete verification checks.';
-    const waivedIds = req.waivedCheckIds?.length
-      ? new Set(req.waivedCheckIds)
-      : new Set(report.checks.filter((c) => c.status === 'incomplete').map((c) => c.id));
+    const incomplete = report.checks.filter(c => c.status === 'incomplete');
+    const waivedIds = new Set(req.waivedCheckIds?.length ? req.waivedCheckIds : incomplete.map(c => c.id));
+    if (report.overallStatus !== 'incomplete' || !actor.trim() ||
+        waivedIds.size !== incomplete.length || incomplete.some(c => !waivedIds.has(c.id))) {
+      throw new ForgeError(400, 'Sign-off must cover exactly the incomplete checks of an incomplete report.');
+    }
     report.manualSignedOffBy = actor;
     report.manualSignedOffAt = now;
     report.manualSignOffNote = note;
-    report.waivedChecks = report.checks
-      .filter((c) => c.status === 'incomplete' && waivedIds.has(c.id))
-      .map((c) => ({ checkId: c.id, waivedBy: actor, waivedAt: now, reason: note }));
+    report.waivedChecks = incomplete.map(c => ({ checkId: c.id, waivedBy: actor, waivedAt: now, reason: note }));
     this.db.saveVerification(report);
 
-    task.manualApprovalRequired = false;
-    task.updatedAt = now;
-    this.db.upsertTask(task);
+    reviewed.manualApprovalRequired = false;
+    reviewed.updatedAt = now;
+    this.db.upsertTask(reviewed);
     this.db.audit(project.id, actor, 'verify.sign-off', task.title, `digest=${report.contentDigest.slice(0, 12)}`);
     this.notify(project.id, 'verification-signed-off');
     return report;
@@ -1645,40 +1710,8 @@ export class OrchestrationService extends EventEmitter<{
     }
 
     // Recompute exact live snapshot of the worktree & base branch BEFORE merging (never commit unverified files!)
-    const live = await this.git.computeWorktreeSnapshot(task.worktreePath, project.defaultBranch);
-    if (live.contentDigest !== report.contentDigest) {
-      this.markVerificationStale(report.id, 'Worktree content changed after verification (added, modified, or deleted file).');
-      task.verificationStale = true;
-      task.manualApprovalRequired = false;
-      task.updatedAt = Date.now();
-      this.db.upsertTask(task);
-      this.notify(project.id, 'verification-stale');
-      throw new ForgeError(
-        409,
-        `Worktree content changed since verification (expected ${report.contentDigest.slice(0, 12)}, got ${live.contentDigest.slice(0, 12)}). Re-verify before merging.`,
-      );
-    }
-    if (report.baseCommit && live.baseCommit !== report.baseCommit) {
-      this.markVerificationStale(report.id, `Base branch '${project.defaultBranch}' moved since verification.`);
-      task.verificationStale = true;
-      task.manualApprovalRequired = false;
-      task.updatedAt = Date.now();
-      this.db.upsertTask(task);
-      this.notify(project.id, 'verification-stale');
-      throw new ForgeError(
-        409,
-        `Base branch '${project.defaultBranch}' moved since verification (expected ${report.baseCommit.slice(0, 12)}, got ${live.baseCommit.slice(0, 12)}). Re-verify against the current base before merging.`,
-      );
-    }
-    if (report.configDigest && report.configDigest !== computeConfigDigest(project, task)) {
-      this.markVerificationStale(report.id, 'Task scope, criteria, or verification config changed since verification.');
-      task.verificationStale = true;
-      task.manualApprovalRequired = false;
-      task.updatedAt = Date.now();
-      this.db.upsertTask(task);
-      this.notify(project.id, 'verification-stale');
-      throw new ForgeError(409, 'Task scope, criteria, or verification config changed since verification. Re-verify before merging.');
-    }
+    const live = await this.reviewSnapshot(task, project, report);
+    this.checkReview(task, project, report, live);
     if (opts?.expectedContentDigest && opts.expectedContentDigest !== live.contentDigest) {
       throw new ForgeError(409, 'expectedContentDigest does not match the current worktree snapshot.');
     }
@@ -1704,28 +1737,35 @@ export class OrchestrationService extends EventEmitter<{
       }
     }
 
-    if (!live.cleanWorkingTree) {
-      await this.git.commitAllInWorktree(task.worktreePath, `forge(${task.id.slice(0, 8)}): ${task.title}`);
-    }
     const message = commitMessage?.trim() || `merge(forge): ${task.title} [${task.id.slice(0, 8)}]`;
-    const res = await this.git.mergeBranch(project.rootPath, task.branchName, project.defaultBranch, message);
+    let reviewed = task;
+    const assertCurrent = () => {
+      reviewed = this.checkReview(task, project, report, live, true);
+    };
+    const res = await this.git.mergeBranch(project.rootPath, task.branchName, project.defaultBranch, message, {
+      worktreePath: task.worktreePath, snapshot: live, ownedPaths: task.ownedPaths, assertCurrent,
+    }).catch((error: unknown) => {
+      if (error instanceof StaleVerificationError) this.rejectEvidence(task, report, error.message);
+      throw error;
+    });
     if (!res.merged || !res.commitHash) {
-      throw new ForgeError(409, res.error ?? 'Merge failed and was aborted cleanly.');
+      throw new ForgeError(409, res.error ?? 'Merge failed.');
     }
 
     const now = Date.now();
-    task.status = 'done';
-    task.mergedAt = now;
-    task.mergedCommit = res.commitHash;
-    task.verificationStale = false;
-    task.manualApprovalRequired = false;
-    task.updatedAt = now;
-    this.db.upsertTask(task);
-    this.db.audit(project.id, actor, 'task.merge', task.title, `commit=${res.commitHash} digest=${live.contentDigest.slice(0, 12)}`);
+    reviewed.status = 'done';
+    reviewed.mergedAt = now;
+    reviewed.mergedCommit = res.commitHash;
+    reviewed.verificationStale = false;
+    reviewed.manualApprovalRequired = false;
+    reviewed.updatedAt = now;
+    this.db.upsertTask(reviewed);
+    this.db.audit(project.id, actor, 'task.merge', reviewed.title,
+      `commit=${res.commitHash} report=${report.id} base=${live.baseCommit} head=${live.headCommit} tree=${live.headTree} digest=${live.contentDigest}`);
     await this.scanConflicts(project.id, task.missionId);
     this.notify(project.id, 'task-merged');
     void this.tick(project.id);
-    return { task, commitHash: res.commitHash };
+    return { task: reviewed, commitHash: res.commitHash };
   }
 
   // ---- Approvals, Hooks, Comments, Handoffs, Messages & Context ----
