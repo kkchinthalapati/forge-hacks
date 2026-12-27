@@ -125,7 +125,7 @@ const DEMO_STEPS: DemoStep[] = [
   },
 ];
 
-const RELEASE_VERSION = '0.1.1';
+const RELEASE_VERSION = '0.1.2';
 const RELEASE_BASE = `https://github.com/kkchinthalapati/forge-hacks/releases/download/v${RELEASE_VERSION}`;
 const LOCAL_INSTALLER = '/downloads/FORGE-Setup.exe';
 const LOCAL_MANIFEST = '/downloads/release-manifest.json';
