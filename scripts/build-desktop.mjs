@@ -65,7 +65,16 @@ const targets =
     : process.platform === 'darwin'
       ? ['--mac', 'dmg']
       : ['--linux', 'AppImage', 'deb'];
-run(process.execPath, ['node_modules/electron-builder/cli.js', '--config', 'desktop/builder.cjs', ...targets, `--${process.arch}`, '--publish', 'never']);
+// Strip empty signing env vars so electron-builder cleanly uses ad-hoc/unsigned builds when CI secrets are unset.
+const builderEnv = { ...process.env };
+for (const key of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
+  if (!builderEnv[key] || !builderEnv[key].trim()) delete builderEnv[key];
+}
+const runBuilder = (file, args, cwd = root) => {
+  const result = spawnSync(file, args, { cwd, env: builderEnv, stdio: 'inherit', shell: process.platform === 'win32' && file.endsWith('.cmd') });
+  if (result.error || result.status !== 0) throw result.error ?? new Error(`${file} exited with ${result.status}`);
+};
+runBuilder(process.execPath, ['node_modules/electron-builder/cli.js', '--config', 'desktop/builder.cjs', ...targets, `--${process.arch}`, '--publish', 'never']);
 
 const expected = expectedArtifactsFor(process.platform, process.arch);
 const entries = [];
