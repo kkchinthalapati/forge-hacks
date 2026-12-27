@@ -986,6 +986,7 @@ export const App: React.FC = () => {
         tasks={missionTasks}
         providers={snapshot.providers}
         sessions={missionSessions}
+        participants={participants}
         verifications={snapshot.verifications}
         comments={projectComments}
         openConflicts={openConflicts}

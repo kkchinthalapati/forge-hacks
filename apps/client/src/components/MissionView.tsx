@@ -8,6 +8,7 @@ import type {
   Mission,
   Project,
   ProviderInfo,
+  RoomParticipant,
   Task,
   VerificationReport,
 } from '@forge/protocol';
@@ -30,6 +31,7 @@ import { nextAction, pipelineCounts, type NavView } from '../lib/workflow.ts';
 import { MissionReviewTimeline } from './MissionReviewTimeline.tsx';
 import { PlanPreviewPanel } from './PlanPreviewPanel.tsx';
 import { Badge, Button, Dot, EmptyState, IconButton, Panel, Segmented, SimulatorBadge, StatusBadge, WorktreeNotice, cx } from './ui.tsx';
+import { LiveSwarmPulse } from './LiveSwarmPulse.tsx';
 
 interface MissionViewProps {
   mission: Mission;
@@ -37,6 +39,7 @@ interface MissionViewProps {
   tasks: Task[];
   providers: ProviderInfo[];
   sessions?: AgentSession[];
+  participants?: RoomParticipant[];
   verifications?: VerificationReport[];
   comments?: AnchoredComment[];
   openConflicts: ConflictRecord[];
@@ -64,6 +67,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
   tasks,
   providers,
   sessions = [],
+  participants = [],
   verifications = [],
   comments = [],
   openConflicts,
@@ -83,7 +87,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
   onRefresh,
   notify,
 }) => {
-  const [missionTab, setMissionTab] = useState<'overview' | 'timeline'>('overview');
+  const [missionTab, setMissionTab] = useState<'overview' | 'timeline' | 'pulse'>('overview');
   const action = nextAction(mission, tasks, openConflicts, tasks.filter((t) => pausedTaskIds.has(t.id)).length);
   const counts = pipelineCounts(tasks);
   const planMode = mission.status === 'planning' || mission.status === 'awaiting-approval';
@@ -134,12 +138,30 @@ export const MissionView: React.FC<MissionViewProps> = ({
             options={[
               { value: 'overview', label: 'Pipeline & tasks' },
               { value: 'timeline', label: 'Review timeline' },
+              { value: 'pulse', label: 'Swarm pulse' },
             ]}
           />
         </div>
       )}
 
-      {!planMode && missionTab === 'timeline' ? (
+      {!planMode && missionTab === 'pulse' ? (
+        <LiveSwarmPulse
+          mission={mission}
+          project={project}
+          tasks={tasks}
+          sessions={sessions}
+          participants={participants}
+          verifications={verifications}
+          comments={comments}
+          openConflicts={openConflicts}
+          pausedTaskIds={pausedTaskIds}
+          messages={messages}
+          handoffs={handoffs}
+          selectedTaskId={selectedTaskId}
+          isViewer={isViewer}
+          onSelectTask={onSelectTask}
+        />
+      ) : missionTab === 'timeline' ? (
         <MissionReviewTimeline
           mission={mission}
           tasks={tasks}
