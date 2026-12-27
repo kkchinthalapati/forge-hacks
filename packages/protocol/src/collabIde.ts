@@ -1,5 +1,5 @@
 // Shared wire types and DTOs for FORGE Workstream 1: Collaborative IDE & Team Management.
-// Runtime-free: both host (Node 24) and client (Vite/React) import types only.
+// Shared DTOs and the durable event vocabulary used by the live parser.
 
 export type CollabRole = 'host' | 'editor' | 'viewer';
 
@@ -9,36 +9,39 @@ export type CollabContextNoteKind = 'decision' | 'handoff' | 'note';
 
 export type CollabCommentStatus = 'open' | 'resolved';
 
-export type CollabEventType =
-  | 'room.created'
-  | 'member.joined'
-  | 'member.updated'
-  | 'member.removed'
-  | 'invite.created'
-  | 'invite.revoked'
-  | 'session.created'
-  | 'session.revoked'
-  | 'buffer.created'
-  | 'buffer.patched'
-  | 'buffer.merged'
-  | 'buffer.undone'
-  | 'buffer.redone'
-  | 'buffer.consent_updated'
-  | 'buffer.permissions_updated'
-  | 'buffer.deleted'
-  | 'presence.updated'
-  | 'comment.created'
-  | 'comment.updated'
-  | 'comment.approved'
-  | 'comment.stale'
-  | 'comment.deleted'
-  | 'context.pinned'
-  | 'context.pin_consent_updated'
-  | 'context.pin_stale'
-  | 'context.pin_deleted'
-  | 'context.note_created'
-  | 'context.note_consent_updated'
-  | 'context.note_deleted';
+export const COLLAB_EVENT_TYPES = [
+  'room.created',
+  'member.joined',
+  'member.updated',
+  'member.removed',
+  'invite.created',
+  'invite.revoked',
+  'session.created',
+  'session.revoked',
+  'buffer.created',
+  'buffer.patched',
+  'buffer.merged',
+  'buffer.undone',
+  'buffer.redone',
+  'buffer.consent_updated',
+  'buffer.permissions_updated',
+  'buffer.deleted',
+  'presence.updated',
+  'comment.created',
+  'comment.updated',
+  'comment.approved',
+  'comment.stale',
+  'comment.deleted',
+  'context.pinned',
+  'context.pin_consent_updated',
+  'context.pin_stale',
+  'context.pin_deleted',
+  'context.note_created',
+  'context.note_consent_updated',
+  'context.note_deleted',
+] as const;
+
+export type CollabEventType = typeof COLLAB_EVENT_TYPES[number];
 
 export interface CollabPosture {
   localFirst: true;

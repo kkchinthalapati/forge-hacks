@@ -1342,6 +1342,10 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
       const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
       return Boolean(token && safeCompare(token, ownerToken));
     },
+    live: {
+      isOriginAllowed,
+      resolveOwnerToken: (token) => Boolean(token && safeCompare(token, ownerToken)),
+    },
   });
 
   const workbenchHandle: WorkbenchRouteHandle = registerWorkbenchRoutes(app, {
