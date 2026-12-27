@@ -33,6 +33,8 @@ import type {
   CollabRoomSnapshot,
   CollabSearchResult,
 } from '../../../../packages/protocol/src/collabIde.ts';
+import { getActiveAuth } from '../lib/api.ts';
+import { createCollabIdeLiveTransport, type CollabLiveStatus } from '../lib/collabIdeLive.ts';
 import {
   Badge,
   Button,
@@ -57,6 +59,7 @@ export interface CollabIdePanelProps {
   currentUser?: { id: string; name: string; role?: CollabRole } | null;
   onOpenFile?: (filePath: string, line?: number) => void;
   roomId?: string | null;
+  authTokenProvider?: () => string | null;
 }
 
 type TabKey = 'editor' | 'context' | 'team' | 'audit';
@@ -89,6 +92,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
   currentUser = null,
   onOpenFile,
   roomId: roomIdProp = null,
+  authTokenProvider,
 }) => {
   const [tab, setTab] = useState<TabKey>('editor');
   const [snapshot, setSnapshot] = useState<CollabRoomSnapshot | null>(null);
@@ -133,8 +137,12 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
   const [auditVerify, setAuditVerify] = useState<CollabAuditVerifyResult | null>(null);
   const [replayedEvents, setReplayedEvents] = useState<CollabEvent[]>([]);
   const [replayCursor, setReplayCursor] = useState(0);
+  const [liveStatus, setLiveStatus] = useState<CollabLiveStatus>('connecting');
 
   const clientIdRef = useRef(`ui-${Math.random().toString(36).slice(2, 10)}`);
+  const draftContentRef = useRef('');
+  const draftBaseVersionRef = useRef(1);
+  const serverBufferRef = useRef<{ id: string; content: string; version: number } | null>(null);
 
   const effectiveRole: CollabRole = roleProp ?? snapshot?.currentMember?.role ?? currentUser?.role ?? 'viewer';
   const isHost = effectiveRole === 'host';
@@ -223,12 +231,83 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
       setDraftContent('');
       setDraftBaseVersion(1);
       setConflicts([]);
+      draftContentRef.current = '';
+      draftBaseVersionRef.current = 1;
+      serverBufferRef.current = null;
       return;
     }
-    setDraftContent(activeBuffer.content);
-    setDraftBaseVersion(activeBuffer.version);
-    setConflicts([]);
+
+    const previous = serverBufferRef.current;
+    const changedBuffer = previous?.id !== activeBuffer.id;
+    if (changedBuffer) {
+      setDraftContent(activeBuffer.content);
+      setDraftBaseVersion(activeBuffer.version);
+      setConflicts([]);
+      draftContentRef.current = activeBuffer.content;
+      draftBaseVersionRef.current = activeBuffer.version;
+      serverBufferRef.current = {
+        id: activeBuffer.id,
+        content: activeBuffer.content,
+        version: activeBuffer.version,
+      };
+      return;
+    }
+
+    const localDraftChanged = draftContentRef.current !== (previous?.content ?? activeBuffer.content);
+    if (!localDraftChanged) {
+      setDraftContent(activeBuffer.content);
+      setDraftBaseVersion(activeBuffer.version);
+      setConflicts([]);
+      draftContentRef.current = activeBuffer.content;
+      draftBaseVersionRef.current = activeBuffer.version;
+    } else if (activeBuffer.version > (previous?.version ?? draftBaseVersionRef.current)) {
+      setConflicts([{
+        startLine: 1,
+        endLine: Math.max(1, activeBuffer.content.split('\n').length),
+        baseLines: (previous?.content ?? '').split('\n'),
+        oursLines: activeBuffer.content.split('\n'),
+        theirsLines: draftContentRef.current.split('\n'),
+        reason: 'Remote changes arrived while this buffer has an unsaved local draft.',
+      }]);
+      setError('Remote changes cannot safely overwrite your unsaved draft. Keep the local draft or discard it explicitly.');
+    }
+
+    serverBufferRef.current = {
+      id: activeBuffer.id,
+      content: activeBuffer.content,
+      version: activeBuffer.version,
+    };
   }, [activeBuffer?.id, activeBuffer?.version, activeBuffer?.content]);
+
+  useEffect(() => {
+    if (!roomId) {
+      setLiveStatus('disconnected');
+      return;
+    }
+
+    const getToken = authTokenProvider ?? (() => getActiveAuth().token);
+    const transport = createCollabIdeLiveTransport({
+      roomId,
+      getToken,
+      initialCursor: snapshot?.latestSeq ?? replayCursor,
+      onStatus: (status) => setLiveStatus(status),
+      onError: (code, message) => {
+        setError(code === 'FORBIDDEN' || code === 'UNAUTHORIZED'
+          ? `${code}: ${message}`
+          : message);
+      },
+      onEvent: async (event) => {
+        setReplayedEvents((current) => {
+          if (current.some((item) => item.id === event.id)) return current;
+          return [event, ...current].slice(0, 100);
+        });
+        setReplayCursor((current) => Math.max(current, event.seq));
+        await loadSnapshot(true);
+      },
+    });
+    transport.start();
+    return () => transport.close();
+  }, [roomId, authTokenProvider, loadSnapshot]);
 
   const activeComments = useMemo(() => {
     if (!snapshot || !activeBuffer) return [];
@@ -288,6 +367,24 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
           summary: 'Manual IDE patch',
         }),
       });
+      if (res.status === 'conflict') {
+        setConflicts(res.conflicts);
+        setError(res.conflicts.length > 0
+          ? 'Concurrent edit conflict detected. Keep or explicitly discard the local draft before retrying.'
+          : 'Concurrent edit conflict detected. The local draft was preserved.');
+        await loadSnapshot(true);
+        return;
+      }
+      setDraftContent(res.buffer.content);
+      setDraftBaseVersion(res.buffer.version);
+      draftContentRef.current = res.buffer.content;
+      draftBaseVersionRef.current = res.buffer.version;
+      serverBufferRef.current = {
+        id: res.buffer.id,
+        content: res.buffer.content,
+        version: res.buffer.version,
+      };
+      setConflicts([]);
       await loadSnapshot(true);
       notify(res.status === 'merged' ? 'Merged cleanly with concurrent edits' : `Saved v${res.buffer.version}`);
     } catch (err) {
@@ -658,6 +755,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
       );
       setReplayedEvents(res.events);
       setReplayCursor(res.nextSeq);
+      await loadSnapshot(true);
       notify(`Replayed ${res.events.length} ordered events`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to replay events');
@@ -674,7 +772,6 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
         body: JSON.stringify({
           clientId: clientIdRef.current,
           activeFilePath: activeBuffer.filePath,
-          cursor: { line: commentLine, column: 1 },
           status: isDirty ? 'editing' : 'active',
         }),
       });
@@ -683,6 +780,15 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
       // Non-fatal presence heartbeat
     }
   };
+
+  useEffect(() => {
+    if (!roomId || !activeBuffer) return;
+    const heartbeat = window.setInterval(() => {
+      void handleHeartbeatPresence();
+    }, 20_000);
+    void handleHeartbeatPresence();
+    return () => window.clearInterval(heartbeat);
+  }, [roomId, activeBuffer?.id, activeBuffer?.filePath, isDirty, fetchJson]);
 
   const handleCopyToken = async (value: string) => {
     try {
@@ -727,7 +833,9 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
 
   if (!snapshot) return null;
 
-  const activePresence = snapshot.presence;
+  const activePresence = snapshot.presence.filter((presence) =>
+    presence.status !== 'offline' && presence.expiresAt > Date.now()
+  );
   const lineCount = Math.max(1, draftContent.split('\n').length);
 
   return (
@@ -743,6 +851,13 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
             {snapshot.room.code}
           </Badge>
           <RoleBadge role={effectiveRole} />
+          <Badge
+            tone={liveStatus === 'connected' ? 'ok' : liveStatus === 'reconnecting' ? 'warn' : 'neutral'}
+            title={liveStatus === 'connected' ? 'Live transport connected' : `Live transport ${liveStatus}`}
+          >
+            <Dot tone={liveStatus === 'connected' ? 'ok' : liveStatus === 'reconnecting' ? 'warn' : 'neutral'} />
+            {liveStatus === 'connected' ? 'Live' : liveStatus === 'reconnecting' ? 'Reconnecting' : liveStatus}
+          </Badge>
           <Badge tone="ok" title={snapshot.posture.summary}>
             <Dot tone="ok" />
             Local-first · Host never exposed
@@ -1049,6 +1164,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                       readOnly={!canEdit}
                       onChange={(e) => {
                         setDraftContent(e.target.value);
+                        draftContentRef.current = e.target.value;
                         const cursorPos = e.target.selectionStart ?? 0;
                         const ln = e.target.value.slice(0, cursorPos).split('\n').length;
                         setCommentLine(ln);
@@ -1067,8 +1183,26 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                         <AlertTriangle className="h-3.5 w-3.5" />
                         {conflicts.length} conflicting hunk(s) detected
                       </div>
-                      <Button size="sm" variant="secondary" onClick={() => void loadSnapshot(true)}>
-                        Reload server version
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        if (!activeBuffer) return;
+                        setDraftContent(activeBuffer.content);
+                        setDraftBaseVersion(activeBuffer.version);
+                        draftContentRef.current = activeBuffer.content;
+                        draftBaseVersionRef.current = activeBuffer.version;
+                        serverBufferRef.current = {
+                          id: activeBuffer.id,
+                          content: activeBuffer.content,
+                          version: activeBuffer.version,
+                        };
+                        setConflicts([]);
+                        setError(null);
+                        notify('Discarded the local draft; server version restored');
+                      }}
+                    >
+                      Discard local draft
                       </Button>
                     </div>
                     {conflicts.map((c, idx) => (
