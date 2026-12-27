@@ -37,7 +37,7 @@ function initGitRepo(dir: string): void {
   execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
 }
 
-async function setupHost(opts?: { lanEnabled?: boolean; withRepo?: boolean }) {
+async function setupHost(opts?: { lanEnabled?: boolean; withRepo?: boolean; publicOrigin?: string }) {
   const dataDir = makeTempDir('forge-collab-data-');
   const repoDir = opts?.withRepo ? makeTempDir('forge-collab-repo-') : null;
   if (repoDir) initGitRepo(repoDir);
@@ -61,6 +61,7 @@ async function setupHost(opts?: { lanEnabled?: boolean; withRepo?: boolean }) {
     db,
     port: 4317,
     lanEnabled: opts?.lanEnabled ?? false,
+    publicOrigin: opts?.publicOrigin,
     roomCode: 'FRG482',
   });
   const server = await createServer({
@@ -69,6 +70,7 @@ async function setupHost(opts?: { lanEnabled?: boolean; withRepo?: boolean }) {
     clientDistDir: path.join(dataDir, 'nonexistent-dist'),
     lanEnabled: opts?.lanEnabled ?? false,
     port: 4317,
+    allowedOrigins: opts?.publicOrigin ? [opts.publicOrigin] : undefined,
     roomManager,
   });
 
@@ -351,6 +353,40 @@ describe('Orchestration hardening', () => {
 });
 
 describe('Multiplayer room, RBAC, kick, hooks, comments, handoffs & WS', () => {
+  it('generates HTTPS invite links and QR codes for a host behind a proxy', async () => {
+    const publicOrigin = 'https://forge.example.com';
+    const h = await setupHost({ publicOrigin });
+    try {
+      const result = await h.server.inject({
+        method: 'POST',
+        url: '/api/room/invite',
+        headers: { authorization: `Bearer ${h.ownerToken}`, origin: publicOrigin },
+        payload: { role: 'viewer' },
+      });
+      expect(result.statusCode).toBe(200);
+      const invite = result.json();
+      const joinUrl = new URL(invite.publicUrl);
+      expect(joinUrl.origin).toBe(publicOrigin);
+      expect(joinUrl.pathname).toBe('/join');
+      expect(invite.qrSvg).toBe(generateQrSvg(joinUrl.href, { ecLevel: 'M', sizePx: 220 }));
+
+      const join = await h.server.inject({
+        method: 'POST',
+        url: '/api/room/join',
+        headers: { origin: publicOrigin },
+        payload: {
+          roomCode: joinUrl.searchParams.get('code'),
+          joinToken: joinUrl.searchParams.get('token'),
+          displayName: 'Remote viewer',
+        },
+      });
+      expect(join.statusCode).toBe(200);
+      expect(join.json().participant.role).toBe('viewer');
+    } finally {
+      await h.cleanup();
+    }
+  });
+
   it('enforces room invites, normalized room codes, RBAC (host/editor/viewer), and revoke/kick', async () => {
     const h = await setupHost({ withRepo: true });
     try {

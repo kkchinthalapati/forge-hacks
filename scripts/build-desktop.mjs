@@ -39,6 +39,7 @@ run(npm, ['run', 'build']);
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(host, { recursive: true });
 cpSync(path.join(root, 'apps/host/src'), path.join(host, 'src'), { recursive: true });
+cpSync(path.join(root, 'packages/protocol/package.json'), path.join(stage, 'forge/packages/protocol/package.json'));
 cpSync(path.join(root, 'packages/protocol/src'), path.join(stage, 'forge/packages/protocol/src'), { recursive: true });
 cpSync(path.join(root, 'apps/client/dist'), path.join(stage, 'forge/apps/client/dist'), {
   recursive: true,

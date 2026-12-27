@@ -157,8 +157,8 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
   const participants = room?.participants ?? [];
   const activeInvites = (room?.invitesSummary ?? []).filter((i) => !i.revoked);
 
-  const transportMode: 'cloud' | 'lan' | 'local' =
-    cloudStatus?.mode === 'cloud' ? 'cloud' : room?.lanEnabled ? 'lan' : 'local';
+  const transportMode = room?.publicOrigin ? 'internet'
+    : cloudStatus?.mode === 'cloud' ? 'cloud' : room?.lanEnabled ? 'lan' : 'local';
 
   return (
     <Modal
@@ -209,10 +209,10 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                 <div className="mt-0.5 mono text-[22px] font-semibold tracking-[0.14em] text-fg">{room.roomCode}</div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={room.lanEnabled ? 'ok' : 'warn'}>
-                  {room.lanEnabled ? 'On your network' : 'This machine only'}
+                <Badge tone={room.publicOrigin || room.lanEnabled ? 'ok' : 'warn'}>
+                  {room.publicOrigin ? 'Internet access' : room.lanEnabled ? 'On your network' : 'This machine only'}
                 </Badge>
-                {cloudStatus && (
+                {cloudStatus && (!room.publicOrigin || cloudStatus.mode === 'cloud') && (
                   <Badge tone={cloudStatus.mode === 'cloud' ? 'ok' : 'neutral'}>
                     {cloudStatus.mode === 'cloud' ? 'Cloud relay' : 'Code stays local'}
                     {cloudStatus.e2eeEnabled ? ', end-to-end encrypted' : ''}
@@ -230,7 +230,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
             </div>
           )}
 
-          {room && !room.lanEnabled && (
+          {room && !room.lanEnabled && !room.publicOrigin && (
             <p className="rounded-lg border border-warn/25 bg-warn/[0.06] px-4 py-2.5 text-[12.5px] leading-relaxed text-fg-muted">
               Phones and other laptops can&apos;t reach this host yet. Restart it with{' '}
               <span className="mono text-[12px] text-fg">npm start -- --lan</span> to let them in.
@@ -282,11 +282,12 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
               }
             />
             <TransportCard
-              active={transportMode === 'cloud'}
+              active={transportMode === 'cloud' || transportMode === 'internet'}
               icon={<Cloud className="h-3.5 w-3.5" />}
-              title="Cloud Relay"
+              title={room?.publicOrigin ? 'Internet' : 'Cloud Relay'}
               detail={
-                cloudStatus?.mode === 'cloud'
+                room?.publicOrigin ? 'Teammates can join using the HTTPS invite link.'
+                : cloudStatus?.mode === 'cloud'
                   ? cloudStatus.connected
                     ? 'Connected (zero-code metadata sync active).'
                     : 'Configured · syncing when reachable.'
@@ -309,7 +310,9 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                     QR unavailable
                   </div>
                 )}
-                <span className="text-[12px] text-fg-subtle">Scan to join from a phone</span>
+                <span className="text-[12px] text-fg-subtle">
+                  {qrUrl ? 'Scan to join from a phone' : 'Copy the invite link to share it'}
+                </span>
               </div>
 
               <div className="flex min-w-0 flex-col justify-center gap-2.5">
@@ -355,7 +358,16 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                   </div>
                 </div>
 
-                {invite.lanUrls.length > 0 && (() => {
+                {invite.publicUrl && (
+                  <CopyUrlRow
+                    label="Internet invite URL"
+                    url={formatInviteUrl(invite.publicUrl)}
+                    copied={copiedKey === 'public'}
+                    onCopy={() => copy('public', formatInviteUrl(invite.publicUrl!))}
+                  />
+                )}
+
+                {!invite.publicUrl && invite.lanUrls.length > 0 && (() => {
                   const primaryUrl = invite.lanUrls[0]!;
                   const extraUrls = invite.lanUrls.slice(1);
                   const primaryFinal = formatInviteUrl(primaryUrl);
@@ -396,12 +408,12 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                   );
                 })()}
 
-                <CopyUrlRow
+                {!invite.publicUrl && <CopyUrlRow
                   label="Local URL (this machine)"
                   url={formatInviteUrl(invite.localUrl)}
                   copied={copiedKey === 'local'}
                   onCopy={() => copy('local', formatInviteUrl(invite.localUrl))}
-                />
+                />}
               </div>
             </div>
           )}
