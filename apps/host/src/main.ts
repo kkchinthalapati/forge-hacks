@@ -41,6 +41,12 @@ function loadOrCreateToken(dataDir: string): string {
 }
 
 async function main() {
+  const configuredOrigin = process.env.FORGE_PUBLIC_ORIGIN?.trim();
+  const publicUrl = configuredOrigin ? new URL(configuredOrigin) : undefined;
+  if (publicUrl && (publicUrl.protocol !== 'https:' || publicUrl.href !== `${publicUrl.origin}/`)) {
+    throw new Error('FORGE_PUBLIC_ORIGIN must be an HTTPS origin without a path, credentials, query, or fragment');
+  }
+  const publicOrigin = publicUrl?.origin;
   const dataDir = defaultDataDir();
   mkdirSync(dataDir, { recursive: true });
   const ownerToken = loadOrCreateToken(dataDir);
@@ -61,7 +67,7 @@ async function main() {
     apiUrl,
     enableSimulator,
   });
-  const roomManager = new RoomManager({ db, port, lanEnabled });
+  const roomManager = new RoomManager({ db, port, lanEnabled, publicOrigin });
 
   await orchestration.refreshProviders();
   const onboarding = new OnboardingStore(path.join(dataDir, 'onboarding.json'));
@@ -73,6 +79,7 @@ async function main() {
     devMode,
     lanEnabled,
     port,
+    allowedOrigins: publicOrigin ? [publicOrigin] : undefined,
     roomManager,
     onboarding,
   });
@@ -81,7 +88,7 @@ async function main() {
 
   console.log(`[forge] listening on ${apiUrl} (bind: ${bindHost})`);
   console.log(`[forge] room code: ${roomManager.roomCode}`);
-  console.log(`[forge] open: ${apiUrl}/#token=${ownerToken}`);
+  if (!publicOrigin) console.log(`[forge] open: ${apiUrl}/#token=${ownerToken}`);
   if (lanEnabled) {
     const { lanUrls } = roomManager.buildUrls();
     for (const url of lanUrls) {

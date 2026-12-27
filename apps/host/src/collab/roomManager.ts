@@ -107,6 +107,7 @@ export interface RoomManagerOptions {
   db: ForgeDb;
   port: number;
   lanEnabled?: boolean;
+  publicOrigin?: string;
   roomCode?: string;
 }
 
@@ -114,6 +115,7 @@ export class RoomManager {
   readonly roomCode: string;
   readonly lanEnabled: boolean;
   readonly port: number;
+  readonly publicOrigin?: string;
   private readonly db: ForgeDb;
   private readonly participants = new Map<string, RoomParticipant>();
   private readonly participantSessions = new Map<string, ParticipantSessionRecord>();
@@ -126,6 +128,7 @@ export class RoomManager {
     this.db = opts.db;
     this.port = opts.port;
     this.lanEnabled = Boolean(opts.lanEnabled);
+    this.publicOrigin = opts.publicOrigin;
     this.roomCode = normalizeRoomCode(opts.roomCode ?? generateRoomCode());
 
     const now = Date.now();
@@ -163,6 +166,14 @@ export class RoomManager {
     const safeTtl = Math.max(1, Math.min(24 * 60, ttlMinutes));
     const expiresAt = Date.now() + safeTtl * 60_000;
     const id = randomUUID();
+    const query = `/join?code=${encodeURIComponent(this.roomCode)}&token=${encodeURIComponent(joinToken)}`;
+    const { localUrl, lanUrls } = this.buildUrls(query);
+    const publicUrl = this.publicOrigin ? `${this.publicOrigin}${query}` : undefined;
+    const qrTarget = publicUrl ?? (this.lanEnabled ? lanUrls[0] : undefined) ?? localUrl;
+    // The built-in encoder supports payloads up to 134 bytes. Longer links are still copyable.
+    const qrSvg = Buffer.byteLength(qrTarget, 'utf8') <= 134
+      ? generateQrSvg(qrTarget, { ecLevel: 'M', sizePx: 220 })
+      : '';
 
     this.db.createRoomInvite({
       id,
@@ -173,17 +184,13 @@ export class RoomManager {
       createdAt: Date.now(),
     });
 
-    const query = `/join?code=${encodeURIComponent(this.roomCode)}&token=${encodeURIComponent(joinToken)}`;
-    const { localUrl, lanUrls } = this.buildUrls(query);
-    const qrTarget = (this.lanEnabled && lanUrls.length > 0 ? lanUrls[0] : localUrl)!;
-    const qrSvg = generateQrSvg(qrTarget, { ecLevel: 'M', sizePx: 220 });
-
     return {
       roomCode: this.roomCode,
       joinToken,
       role,
       lanUrls,
       localUrl,
+      publicUrl,
       expiresAt,
       qrSvg,
     };
@@ -363,6 +370,7 @@ export class RoomManager {
     return {
       roomCode: this.roomCode,
       lanEnabled: this.lanEnabled,
+      publicOrigin: this.publicOrigin,
       participants: this.listParticipants(),
       invitesSummary: this.db.listRoomInvites(),
     };

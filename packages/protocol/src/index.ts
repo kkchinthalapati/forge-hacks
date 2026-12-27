@@ -568,6 +568,7 @@ export interface RoomInvite {
   role: RoomRole;
   lanUrls: string[];
   localUrl: string;
+  publicUrl?: string;
   expiresAt: number;
   qrSvg: string;
 }
@@ -584,6 +585,7 @@ export interface RoomInviteSummary {
 export interface RoomState {
   roomCode: string;
   lanEnabled: boolean;
+  publicOrigin?: string;
   participants: RoomParticipant[];
   invitesSummary: RoomInviteSummary[];
 }
