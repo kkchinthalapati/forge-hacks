@@ -19,7 +19,7 @@ import {
   MessageSquare,
   Shield,
   ShieldCheck,
-  Transfer,
+  ArrowRightLeft,
   Circle,
   CircleDot,
   CircleAlert,
@@ -505,7 +505,7 @@ export const LiveSwarmPulse: React.FC<LiveSwarmPulseProps> = ({
                 const to = participants.find((p) => p.id === h.toParticipantId);
                 return (
                   <span key={h.id} className="flex items-center gap-1.5 text-fg-muted">
-                    <Transfer className="h-3 w-3 text-run" />
+                    <ArrowRightLeft className="h-3 w-3 text-run" />
                     {from?.displayName ?? h.fromParticipantId} →
                     {to?.displayName ?? h.toParticipantId}
                   </span>

@@ -7,8 +7,6 @@ A reproducible two-participant walkthrough of the collaborative IDE, limited to 
 ## Before you start
 
 - Node 24 or newer. The guest script needs no packages.
-- The live transport must be on your branch. At the time of testing the backend half was still uncommitted work.
-- The client must build. At the time of testing it did not ([finding 2](#open-findings)); the browser steps were verified with that one import corrected in a throwaway copy.
 
 Save this as `guest.mjs` anywhere outside the repository:
 
@@ -161,7 +159,7 @@ Ordered by effect on the demo. "Test" names are in `apps/host/test/collab-live-t
 | # | Problem | Where | Evidence |
 |---|---|---|---|
 | 1 | **A second browser cannot join.** The UI creates invites but never calls `POST /api/collab/invites/accept`. The `/collab/join` address has no page, and its `#token=` is mistaken for an owner token. | `apps/client/src/App.tsx`, `components/CollabIdePanel.tsx` | Opened in Chrome |
-| 2 | **The client does not build.** `Transfer` is not an export of the installed `lucide-react`. | `apps/client/src/components/LiveSwarmPulse.tsx:22` (uncommitted) | `vite build` |
+| 2 | **Fixed.** The client did not build because of a missing `lucide-react` icon. | `apps/client/src/components/LiveSwarmPulse.tsx` | `vite build` now succeeds |
 | 3 | **A browser that missed more than 100 events stops updating.** On `replay-complete` with `hasMore: true` it never asks for the next page, so the host keeps holding back live events. | `apps/client/src/lib/collabIdeLive.ts`, `handleReplay` | Test: "catches up on more than one page" (stuck at 100 of 152) |
 | 4 | **The host loses live updates 12 hours after a room is created.** The owner token is tied to the room's original session without checking that it has expired. REST keeps working; the socket closes with 4003. | `apps/host/src/collab/collabIdeStore.ts`, `ensureHostAuthForRoom` | Test: "lets the owner token go live" |
 | 5 | **REST replay leaks what the socket hides.** Any viewer calling `/events` gets summaries of unshared files, unshared note titles, and host-only invite events. | `collabIdeRoutes.ts`, `GET /events`: does not use `filterEventForAuth` | Test: "applies the same redaction" |
