@@ -125,10 +125,13 @@ const DEMO_STEPS: DemoStep[] = [
   },
 ];
 
+const RELEASE_VERSION = '0.1.1';
+const RELEASE_BASE = `https://github.com/kkchinthalapati/forge-hacks/releases/download/v${RELEASE_VERSION}`;
 const LOCAL_INSTALLER = '/downloads/FORGE-Setup.exe';
 const LOCAL_MANIFEST = '/downloads/release-manifest.json';
 const LOCAL_SUMS = '/downloads/SHA256SUMS.txt';
-const RELEASES_PAGE = 'https://github.com/kkchinthalapati/forge-hacks/releases';
+const RELEASES_PAGE = `https://github.com/kkchinthalapati/forge-hacks/releases/tag/v${RELEASE_VERSION}`;
+const RELEASE_SUMS = `${RELEASE_BASE}/SHA256SUMS.txt`;
 const REPO_PAGE = 'https://github.com/kkchinthalapati/forge-hacks';
 
 function formatMb(bytes: number): string {
@@ -250,6 +253,8 @@ export function LandingPage() {
   const activeIsLocal = activePlatform.key === 'win-x64' && hasLocalWindows;
   const activeIsVerifiedRemote = Boolean(activeArtifact?.published === true && activeArtifact.status === 'verified');
 
+  const activeDownloadUrl = activeIsLocal ? LOCAL_INSTALLER : `${RELEASE_BASE}/${activePlatform.filename}`;
+
   return (
     <div className="site-shell">
       <a href="#main-content" className="skip-link">
@@ -264,10 +269,10 @@ export function LandingPage() {
           <nav aria-label="Main navigation">
             <a href="#workflow">Workflow</a>
             <a href="#demo">Walkthrough</a>
-            <a href="#install">Installation</a>
+            <a href="#install">Downloads</a>
           </nav>
-          <a className="header-workspace" href={activeIsLocal ? LOCAL_INSTALLER : '#install'}>
-            {activeIsLocal ? 'Local installer' : 'Setup guide'} <ArrowUpRight size={15} aria-hidden="true" />
+          <a className="header-workspace" href={activeDownloadUrl}>
+            Download <Download size={15} aria-hidden="true" />
           </a>
         </div>
       </header>
@@ -285,15 +290,9 @@ export function LandingPage() {
               </p>
 
               <div className="hero-actions">
-                {activeIsLocal ? (
-                  <a className="download-button" href={LOCAL_INSTALLER}>
-                    <Download size={17} aria-hidden="true" /> Download for Windows
-                  </a>
-                ) : (
-                  <a className="download-button" href="#install">
-                    <Terminal size={17} aria-hidden="true" /> {hasLocalWindows ? 'Platform status & install' : 'Run from source'}
-                  </a>
-                )}
+                <a className="download-button" href={activeDownloadUrl}>
+                  <Download size={17} aria-hidden="true" /> Download for {activePlatform.shortLabel}
+                </a>
                 <a className="demo-link" href="#demo">
                   Simulated walkthrough <ArrowDown size={16} aria-hidden="true" />
                 </a>
@@ -301,19 +300,12 @@ export function LandingPage() {
 
               <div className="platform-note">
                 <Monitor size={15} aria-hidden="true" />
-                {localReady === 'checking' ? (
-                  <span>Checking local installer availability…</span>
-                ) : activeIsLocal ? (
-                  <span>
-                    Windows x64 local installer served here
-                    {manifest ? ` · v${manifest.version}${manifest.signed ? ' · signed' : ' · unsigned'}` : ''}
-                    {activeArtifact ? ` · ${formatMb(activeArtifact.sizeBytes)}` : ''}
-                  </span>
-                ) : (
-                  <span>
-                    {activePlatform.label}: not published as a verified download yet — inspect release status or run from source below.
-                  </span>
-                )}
+                <span>
+                  {activePlatform.label} · v{RELEASE_VERSION} ·{' '}
+                  <a href={RELEASE_SUMS} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>
+                    SHA256SUMS.txt
+                  </a>
+                </span>
               </div>
             </div>
 
