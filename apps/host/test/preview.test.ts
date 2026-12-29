@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -93,9 +94,10 @@ function isPortOpen(port: number): Promise<boolean> {
   });
 }
 
-afterEach(() => {
+afterEach(async () => {
   while (temps.length) {
-    rmSync(temps.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    // Async, so an exited child can be reaped while we wait; until then Windows keeps the folder locked.
+    await rm(temps.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 });
 

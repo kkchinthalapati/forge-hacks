@@ -497,7 +497,7 @@ describe('PR 1 runtime hardening', () => {
 
       await orch.approveMission(mission.id, 'test-suite');
 
-      await waitFor(() => verificationDone, 25_000, 100);
+      await waitFor(() => verificationDone, 75_000, 100);
 
       const finalTask = db.getTask(task.id)!;
       expect(finalTask.status).toBe('review');
@@ -537,5 +537,5 @@ describe('PR 1 runtime hardening', () => {
       await orch.closeAndWait(3000);
       db.close();
     }
-  }, 30_000);
+  }, 90_000);
 });

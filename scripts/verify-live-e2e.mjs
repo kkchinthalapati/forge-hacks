@@ -121,7 +121,7 @@ async function main() {
   }
   const problems = [];
   const open = async (name) => {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: SHOTS ? 1.5 : 1 });
     context.setDefaultTimeout(12_000);
     const page = await context.newPage();
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));

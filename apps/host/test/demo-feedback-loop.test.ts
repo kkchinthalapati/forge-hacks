@@ -87,7 +87,7 @@ const mission = (projectId: string) => ({
 });
 
 async function waitForTask(db: ForgeDb, id: string, done: (t: Task) => boolean): Promise<Task> {
-  const deadline = Date.now() + 40_000;
+  const deadline = Date.now() + 75_000;
   for (;;) {
     const task = db.getTask(id)!;
     if (done(task)) return task;

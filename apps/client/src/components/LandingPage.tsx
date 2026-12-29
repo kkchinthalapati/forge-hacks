@@ -111,7 +111,7 @@ const DEMO_STEPS: DemoStep[] = [
   },
 ];
 
-const RELEASE_VERSION = '0.1.2';
+const RELEASE_VERSION = '0.1.3';
 const RELEASE_BASE = `https://github.com/kkchinthalapati/forge-hacks/releases/download/v${RELEASE_VERSION}`;
 const LOCAL_INSTALLER = '/downloads/FORGE-Setup.exe';
 const LOCAL_MANIFEST = '/downloads/release-manifest.json';
@@ -336,6 +336,16 @@ export function LandingPage() {
           </div>
           <figure>
             <img src="/screens/replay.webp" width="1192" height="820" loading="lazy" alt="Mission replay: a lane for each task with its runs, checks and human decisions, and a scrubber below." />
+          </figure>
+        </section>
+
+        <section className="lp-section lp-wrap lp-split">
+          <div>
+            <h2>Edit the same file together, live</h2>
+            <p>Send a link and a teammate joins from their browser, with no account. You see each other&apos;s cursors, separate edits merge as you type, and when two people change the same line FORGE asks instead of guessing.</p>
+          </div>
+          <figure>
+            <img src="/screens/shared-editor.webp" width="1192" height="640" loading="lazy" alt="Shared editor: two people editing one file, with the other person's named cursor on line five." />
           </figure>
         </section>
 

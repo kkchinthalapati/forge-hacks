@@ -1,8 +1,19 @@
 # Live multiplayer demo
 
-A reproducible two-participant walkthrough of the collaborative IDE, limited to what was run and seen working on 27 December 2026.
+Two people can edit one file from two browsers. `npm run test:e2e:live` runs that path end to end: a guest joins by link, both type at once, a same-line conflict is shown, the host saves to the project, and revoking the invite removes the guest.
 
-**Status: a host in the browser plus a guest in a terminal works. Two people in two browsers does not work yet**, because no page in the client redeems a collaboration invite ([finding 1](#open-findings)). The guest below uses the same invite, REST and WebSocket endpoints a browser guest would.
+## In two browsers
+
+1. Run `npm run build`, then `npm start`, and open the printed link.
+2. Open **Collab IDE**, open a file from the project, and turn on **Share with room**.
+3. In **Team & Access**, create an **Editor** invite. Choose **Join as a guest in a new tab**, or send the link. For another machine, start FORGE with `npm start -- --lan`.
+4. Type in both windows. Separate edits merge as you type, and each person's cursor carries their name.
+5. Turn **Live** off in one window and change the same line in both. When you sync, choose **Use shared version** or **Keep my version**.
+6. Choose **Save to project**. If the file changed on disk in the meantime, FORGE refuses to overwrite it.
+
+## From a terminal
+
+The rest of this page drives the same invite, REST and WebSocket endpoints from a script. It is useful for testing reconnection.
 
 ## Before you start
 
@@ -97,9 +108,9 @@ You should see a **Live** badge at the top of the panel.
 
 ### 2. Share a file
 
-1. In **Shared Editor**, select **New buffer**, enter `src/demo.ts`, and press Enter.
-2. Type three lines and select **Sync patch**.
-3. Turn on **shareConsent**. Until you do, guests get the file name but not the source, and cannot edit.
+1. In **Shared Editor**, select **Open a file**, enter `src/demo.ts`, and press Enter.
+2. Type three lines and select **Sync now**.
+3. Turn on **Share with room**. Until you do, guests get the file name but not the source, and cannot edit.
 
 ### 3. Join as a second participant
 
@@ -111,8 +122,6 @@ node guest.mjs http://127.0.0.1:4317 <token> Bob
 ```
 
 The guest prints `joined "FORGE Local Room" as editor`, the room history, then `caught up at #N`.
-
-Use the token itself, not a link. Opening the invite's `/collab/join` address in a browser shows a login page with "That token was rejected or has expired."
 
 ### 4. Edit together
 
@@ -129,12 +138,12 @@ Bob appears in the host's participant list. Presence lasts 30 seconds unless ren
 ### 6. Cause a real conflict
 
 1. In the guest, run `show` so it holds the current version.
-2. In the host's editor, change line 2 and select **Sync patch**.
+2. In the host's editor, change line 2 and select **Sync now**.
 3. In the guest, run `edit 2 bob disagrees`. Do not run `show` first.
 
 The guest prints `409 conflict` with the base, host and guest text for line 2. The host's text is kept.
 
-To see it from the host's side, type in the editor without syncing, then have the guest edit the same line. The panel reports conflicting hunks and keeps the unsaved draft. **Discard local draft** takes the server version.
+To see it from the host's side, turn **Live** off, type in the editor, then have the guest edit the same line. The panel shows both versions and keeps your draft until you choose one.
 
 ### 7. Disconnect, then recover
 
@@ -144,33 +153,18 @@ To see it from the host's side, type in the editor without syncing, then have th
 
 The guest receives exactly the events it missed, once each, then `caught up`.
 
-Keep the gap under 100 events if you demonstrate this by taking a browser offline ([finding 3](#open-findings)). The terminal guest has no such limit.
-
 ### 8. Survive a restart
 
 Stop the host with Ctrl+C and run `npm start` again. The guest prints a closed connection; run `resume`. The room, file, session and history are still there, and numbering continues.
 
 This one was verified by the automated test rather than by hand.
 
-## Open findings
+## Fixed since the 27 December run
 
-Ordered by effect on the demo. "Test" names are in `apps/host/test/collab-live-transport.test.ts`; those tests fail today and should pass once fixed.
-
-| # | Problem | Where | Evidence |
-|---|---|---|---|
-| 1 | **A second browser cannot join.** The UI creates invites but never calls `POST /api/collab/invites/accept`. The `/collab/join` address has no page, and its `#token=` is mistaken for an owner token. | `apps/client/src/App.tsx`, `components/CollabIdePanel.tsx` | Opened in Chrome |
-| 2 | **Fixed.** The client did not build because of a missing `lucide-react` icon. | `apps/client/src/components/LiveSwarmPulse.tsx` | `vite build` now succeeds |
-| 3 | **A browser that missed more than 100 events stops updating.** On `replay-complete` with `hasMore: true` it never asks for the next page, so the host keeps holding back live events. | `apps/client/src/lib/collabIdeLive.ts`, `handleReplay` | Test: "catches up on more than one page" (stuck at 100 of 152) |
-| 4 | **The host loses live updates 12 hours after a room is created.** The owner token is tied to the room's original session without checking that it has expired. REST keeps working; the socket closes with 4003. | `apps/host/src/collab/collabIdeStore.ts`, `ensureHostAuthForRoom` | Test: "lets the owner token go live" |
-| 5 | **REST replay leaks what the socket hides.** Any viewer calling `/events` gets summaries of unshared files, unshared note titles, and host-only invite events. | `collabIdeRoutes.ts`, `GET /events`: does not use `filterEventForAuth` | Test: "applies the same redaction" |
-| 6 | **An edit can be discarded but reported as successful.** If two members send the same `clientEventId`, the second gets `200 duplicate` and their text is lost. | `collabIdeStore.ts`, `findEventByClientId`: matches on room only | Test: "does not report another member's edit" |
-| 7 | **Failed writes leave data behind.** A comment reusing a `clientEventId` returns 500 but is saved, with no event for other participants. Writes are not in a transaction. | `collabIdeStore.ts`, `createComment` and other multi-statement writes | Test: "leaves no partial state" |
-| 8 | **Credentials in an edit summary are stored and broadcast.** The revision row is redacted and shortened; the event is neither. | `collabIdeStore.ts`, `patchBuffer` event payload | Test: "does not persist or broadcast a credential" |
-| 9 | **A replay page above 256 events disconnects the client as "slow".** The contract allows 500. The shipped client asks for 100, so it is unaffected today. | `collabIdeRoutes.ts`, `sendReplayPage` against `DEFAULT_MAX_QUEUED_MESSAGES` | Test: "serves a maximum-size replay page" |
+The nine problems listed in the first version of this page are fixed, and each has a test in `apps/host/test/collab-live-transport.test.ts` or in the browser walkthrough: guests can join in a browser, long gaps replay in full, the owner's connection outlives the first session, REST replay hides what the socket hides, retried edits are never credited to the wrong person, failed writes leave nothing behind, and credentials are removed from event summaries.
 
 ## Not verified
 
-- Two people in two browsers, for the reason in finding 1.
 - Two machines over a network (`--lan`). Everything ran on one computer.
 - Undo and redo over the live connection.
 - Long sessions, or more than twelve simultaneous connections in a room.

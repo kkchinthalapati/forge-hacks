@@ -1208,9 +1208,6 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                   <Badge tone="neutral" className="mono">
                     v{activeBuffer.version}
                   </Badge>
-                  <Badge tone="faint" className="mono" title={activeBuffer.contentDigest}>
-                    {shortDigest(activeBuffer.contentDigest)}
-                  </Badge>
                 </div>
               ) : (
                 'Editor'

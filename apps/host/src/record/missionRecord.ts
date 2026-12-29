@@ -1,3 +1,4 @@
+import { findProvider } from '../runtime/providers.ts';
 import type {
   MissionEvent,
   MissionEventOutcome,
@@ -27,6 +28,9 @@ export function buildMissionRecord(db: ForgeDb, missionId: string, now = Date.no
     .sort((a, b) => a.startedAt - b.startedAt);
   const sessions = db.listSessions(ALL_ROWS).filter(inMission);
   const agentNames = new Set(sessions.map((s) => s.name));
+  // A session's name repeats its task title, which every event already carries.
+  const agentLabels = new Map(sessions.map((s) => [s.name, findProvider(s.providerId)?.name.replace(' (Demo)', '') ?? s.providerId]));
+  const who = (name: string) => agentLabels.get(name) ?? name;
   const actorKind = (name: string): MissionEvent['actorKind'] =>
     agentNames.has(name) ? 'agent' : /^forge\b/i.test(name) ? 'forge' : 'human';
 
@@ -66,7 +70,7 @@ export function buildMissionRecord(db: ForgeDb, missionId: string, now = Date.no
       id: `${s.id}:start`,
       at: s.startedAt,
       kind: 'agent-started',
-      title: `${s.name} started`,
+      title: `${who(s.name)} started`,
       detail: s.branchName ? `Working in its own worktree on ${s.branchName}` : titleOf(s.taskId),
       outcome: 'running',
     });
@@ -77,7 +81,7 @@ export function buildMissionRecord(db: ForgeDb, missionId: string, now = Date.no
         id: `${s.id}:end`,
         at: s.endedAt,
         kind: 'agent-finished',
-        title: failed ? `${s.name} exited with code ${s.exitCode}` : `${s.name} finished`,
+        title: failed ? `${who(s.name)} exited with code ${s.exitCode}` : `${who(s.name)} finished`,
         detail: titleOf(s.taskId),
         outcome: failed ? 'bad' : 'neutral',
       });
@@ -107,7 +111,7 @@ export function buildMissionRecord(db: ForgeDb, missionId: string, now = Date.no
         taskId: a.taskId,
         actor,
         actorKind: actorKind(actor),
-        title: `${a.status === 'approved' ? 'Approved' : 'Denied'}: ${a.title}`,
+        title: `${a.status === 'approved' ? 'Approved' : 'Denied'}: ${a.title.replace(/^Approve /, '')}`,
         detail: a.decisionNote ?? a.command ?? '',
         outcome: a.status === 'approved' ? 'good' : 'bad',
       });
@@ -151,7 +155,7 @@ export function buildMissionRecord(db: ForgeDb, missionId: string, now = Date.no
       taskId: m.taskId,
       actor: m.fromName,
       actorKind: m.fromKind,
-      title: m.kind === 'message' ? `${m.fromName} wrote` : `${m.fromName}: ${m.kind}`,
+      title: m.kind === 'message' ? `${who(m.fromName)} wrote` : `${who(m.fromName)}: ${m.kind}`,
       detail: m.body,
       outcome: m.kind === 'blocker' ? 'bad' : 'neutral',
     });

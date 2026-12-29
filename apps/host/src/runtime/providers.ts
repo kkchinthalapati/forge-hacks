@@ -479,18 +479,29 @@ export function runBoundedProbe(resolvedPath: string, probeArgs: readonly string
     const cmdLine = quotedArgs ? `""${resolvedPath}" ${quotedArgs}"` : `""${resolvedPath}""`;
     const args = isWinCmd ? ['/d', '/s', '/c', cmdLine] : spec.args;
     try {
-      execFile(
+      let timedOut = false;
+      let timer: NodeJS.Timeout | undefined;
+      const child = execFile(
         file,
         args,
-        { timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: isWinCmd },
+        { windowsHide: true, windowsVerbatimArguments: isWinCmd },
         (err, stdout, stderr) => {
+          clearTimeout(timer);
           const out = typeof stdout === 'string' ? stdout : String(stdout ?? '');
           const errOut = typeof stderr === 'string' ? stderr : String(stderr ?? '');
           const raw = `${out}\n${errOut}`.trim();
-          const timedOut = Boolean((err as { killed?: boolean } | null)?.killed);
-          resolve({ ok: !err, output: raw.slice(0, 2048), stdout: out, stderr: errOut, timedOut });
+          resolve({ ok: !err && !timedOut, output: raw.slice(0, 2048), stdout: out, stderr: errOut, timedOut });
         },
       );
+      timer = setTimeout(() => {
+        timedOut = true;
+        // Behind cmd.exe the CLI is a grandchild, so killing the direct child would leave it running.
+        if (process.platform === 'win32' && child.pid) {
+          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => child.kill());
+        } else {
+          child.kill();
+        }
+      }, timeoutMs);
     } catch {
       resolve({ ok: false, output: '', stdout: '', stderr: '', timedOut: false });
     }

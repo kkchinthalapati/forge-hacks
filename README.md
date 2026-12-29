@@ -1,8 +1,45 @@
 # FORGE
 
-> **Verified Parallel Development** — A local-first collaborative environment where humans and autonomous coding agents plan, isolate, coordinate, independently verify, and review software changes together.
+**Many agents. One careful merge.** FORGE runs coding agents side by side on your machine, each in its own Git worktree. It checks their work independently, and nothing reaches your branch until a person says so.
 
-Built for **ForgeHacks 2026**.
+Built for **ForgeHacks 2026**. [Live site](https://forge-coldd1.vercel.app) · [Downloads](https://github.com/kkchinthalapati/forge-hacks/releases/latest) · [Three-minute demo script](docs/DEMO.md)
+
+![Mission Control during a run: one agent waits for approval, one task is ready to review, one is queued](apps/client/public/screens/mission-control.webp)
+
+## Try it in five minutes
+
+You need Node.js 24+ and Git 2.30+. No account, API key or agent CLI is required: the built-in simulator runs the whole flow and is always labelled as simulated.
+
+```bash
+git clone https://github.com/kkchinthalapati/forge-hacks.git
+cd forge-hacks
+npm install
+npm run build
+npm run demo:sandbox   # makes a small practice repo and prints its path
+npm start              # prints the link to open
+```
+
+1. Open the printed link, create a local account, and paste the practice repo's path when asked for a project.
+2. Choose **Use demo example**, then **Propose plan**, then **Approve plan & start agents**.
+3. Approve the commands the agents ask to run. The first attempt has a planted bug. The verifier catches it and sends it back.
+4. Read the checks and the diff in **Review & Merge**, sign off, and merge.
+5. Open **Replay** to step through the mission, and **Evidence report** for a single file showing what was checked and who approved it.
+6. Open **Collab IDE**, open a file, create an invite, and use **Join as a guest in a new tab** to edit it from two places at once.
+
+## What makes it different
+
+| | |
+|---|---|
+| **Checks the agent can't influence** | A separate verifier runs outside the agent: diff, file scope, secrets, acceptance criteria, types, tests, build. Evidence is tied to the exact files and base commit. If either changes, the merge is refused until the checks run again. |
+| **Fair verdicts** | If a check fails, FORGE runs it on the untouched base commit too. A suite that was already red goes to a person instead of using up the agent's repair attempts. |
+| **Collisions caught before they cost you** | Overlapping file ownership and live diffs that touch each other are flagged, and one click makes one task wait for the other. |
+| **Live shared editing** | Two people edit one file in two browsers with named cursors. Separate edits merge as you type. Changes to the same line become a visible choice, never a silent overwrite. Guests join by link, and files stay private until the host shares them. |
+| **Mission replay** | Every run, approval, check and merge on one timeline you can play back. |
+| **Evidence report** | One self-contained HTML file with checks, diffs, sign-offs and a SHA-256 of its embedded data. It contains no scripts, so it is safe to attach to a pull request. |
+
+![Mission replay with a lane per task and diamonds for human decisions](apps/client/public/screens/replay.webp)
+
+![Two people editing one file, with the guest's named cursor](apps/client/public/screens/shared-editor.webp)
 
 ## Core Workflow
 
@@ -31,7 +68,7 @@ Built for **ForgeHacks 2026**.
 
 ## Expanded Workspace
 
-Centered around **Mission Review**, FORGE includes integrated surfaces for daily development and collaboration:
+Daily tools sit under **Workspace**. **Plugins** and **SSH Workspaces** work but are still experimental, so they sit under **Labs**:
 
 - **Collab IDE** — Room-isolated collaborative editing with 3-way merge & conflict detection, per-client undo/redo, presence & cursors, `shareConsent` default-off gating, revision-aware comments, stale approval rejection, pinned context with freshness tracking, expiring/revocable invites, immediate session revocation, `sinceSeq` replay, and hash-chained audit history.
 - **Workbench** — Scoped file tree, quick-open (`Ctrl+P`), safe syntax-highlighted multi-tab editor with `pathGuard` and external-change `409` conflict checks, multi-session terminal (`origin: 'human' | 'agent'`, honest `mode: 'pty' | 'shell-pipe'`, consent gate, redaction, cleanup), persistent split layouts, safe rich previews (Markdown, JSON, CSV, image, sandboxed HTML), and guarded Git workflows (never force-pushes; explicit confirmation for writes/PRs).
@@ -47,31 +84,12 @@ Centered around **Mission Review**, FORGE includes integrated surfaces for daily
 - **Git 2.30+**
 - Optional: installed CLI coding agents (`claude`, `codex`, `gemini`, `agy`, `copilot`, `opencode`, `aider`) **or** Direct API keys (`openai-api`, `anthropic-api`, `gemini-api`, `openrouter-api`, `ollama-api`) with zero CLI install required. See [docs/PROVIDERS.md](docs/PROVIDERS.md) for setup, encrypted local key storage, and limitations. Includes a built-in **Local Simulator (Demo)** runner so anyone can run the full workflow offline without API keys.
 
-## Quick Start
+## More ways to run it
 
-For desktop packaging and setup details, see [docs/DESKTOP.md](docs/DESKTOP.md) and [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md). Public signed desktop installers are marked unpublished until native signing/notarization certificates are configured and release URLs pass verification (`node scripts/generate-release-manifest.mjs --verify-urls`).
-
-```bash
-git clone https://github.com/kkchinthalapati/forge-hacks.git
-cd forge-hacks
-npm install
-npm run build
-npm start
-```
-
-Open the URL printed in the terminal (`http://127.0.0.1:4317/#token=...`).
-
-### Try the End-to-End Demo Sandbox
-
-Create a disposable, zero-dependency Git repository with a loopback-only web app (`127.0.0.1:4173`) and real `node:test` suites:
-
-```bash
-npm run demo:sandbox
-# Optional deterministic failing bug for verification failure & repair demos:
-node scripts/create-demo-repo.mjs --with-failing-bug
-```
-
-Then create your account in FORGE, paste the printed `.demo-sandbox/forge-demo-app` path when it asks for a project, create a mission with **Use demo example** (it ticks **Use the Local Simulator (Demo)**; untick it to use an installed agent CLI), approve the plan, inspect the live agent output, open the task's **Preview** tab, send feedback, review the verification report & diff, and explicitly merge.
+- **Real agents:** untick **Use the Local Simulator (Demo)** when you create a mission. FORGE never falls back to the simulator silently.
+- **With teammates on your network:** `npm start -- --lan`, then **Share room**.
+- **A practice repo with a real bug:** `node scripts/create-demo-repo.mjs --with-failing-bug`.
+- **Desktop app:** installers are on [GitHub Releases](https://github.com/kkchinthalapati/forge-hacks/releases/latest). They are unsigned, so your system will warn you. See [docs/DESKTOP.md](docs/DESKTOP.md).
 
 For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 
@@ -80,16 +98,17 @@ For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 ```bash
 npm run dev            # Run Fastify host + Vite client concurrently
 npm run typecheck      # Strict TypeScript check across all workspaces
-npm test               # Full host unit, integration, Git, auth & security tests, plus client theme tests
+npm test               # Full host unit, integration, Git, auth & security tests, plus client tests
 npm run build          # Production build of Mission Control client
-npm run test:e2e       # Playwright E2E mutation walkthrough against a live host
+npm run test:e2e       # Browser walkthrough of every screen against a live host
+npm run test:e2e:live  # Two browsers edit one file, a mission merges, replay and evidence open
 npm run security:scan  # Zero-dependency secret & forbidden-file check
 node scripts/generate-release-manifest.mjs --dry-run
 ```
 
 ## Themes
 
-Seven built-in themes, plus import for your own or any VS Code colour theme. Open **Appearance** from the sidebar. See [docs/BRAND.md](docs/BRAND.md) for the theme format and brand rules.
+Eight built-in themes, light by default, plus import for your own or any VS Code colour theme. Open **Appearance** from the sidebar. See [docs/BRAND.md](docs/BRAND.md) for the theme format and brand rules.
 
 ## Architecture
 
@@ -108,16 +127,13 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design, security bou
 - `apps/host/src/orchestration` — Task DAG planner, conflict detector, scheduler, orchestration state machine
 - `apps/host/src/db` — SQLite persistence (`node:sqlite`), hashed agent tokens, audit log
 - `apps/host/src/git` — Safe shell-free Git wrapper, worktree isolation, diff/review, `--no-ff` merge gate
-- `apps/host/src/verification` — Independent verification engine (diff, scope, secrets, criteria, pipeline)
+- `apps/host/src/verification` — Independent verification engine (diff, scope, secrets, criteria, pipeline, comparison with the base commit)
+- `apps/host/src/record` — Mission timeline and the self-contained evidence report
 - `apps/client` — React 19 + Vite + Tailwind v4 Mission Control interface & responsive mobile companion
 
 ## Provenance
 
 See [docs/PROVENANCE.md](docs/PROVENANCE.md) for an explicit record of newly authored ForgeHacks components vs. modules adapted from prior private FORGE work.
-
-## Four-Developer Team Split
-
-See [docs/TEAM_EXECUTION_PLAN.md](docs/TEAM_EXECUTION_PLAN.md) for exact directory ownership, dependencies, and the 6-day delivery schedule.
 
 ## License
 
