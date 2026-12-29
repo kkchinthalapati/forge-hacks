@@ -407,10 +407,10 @@ const NextStep: React.FC<{
   const tint: Record<typeof action.kind, string> = {
     needs: 'bg-needs/12',
     approve: 'bg-brand/10',
-    conflicts: 'bg-warn/12',
+    conflicts: 'border border-line-strong bg-surface',
     merge: 'bg-ok/10',
     done: 'bg-ok/10',
-    attention: 'bg-bad/10',
+    attention: 'border border-bad/50 bg-surface',
     watch: 'bg-raised',
     empty: 'bg-raised',
   };
@@ -508,7 +508,7 @@ const Pipeline: React.FC<{ counts: ReturnType<typeof pipelineCounts>; onNavigate
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-x-6 @lg:grid-cols-3 @3xl:flex">
+      <div className="grid grid-cols-3 gap-x-4 @3xl:flex @3xl:gap-x-6">
         {stages.map((s) => (
           <button
             key={s.key}
@@ -516,7 +516,7 @@ const Pipeline: React.FC<{ counts: ReturnType<typeof pipelineCounts>; onNavigate
             onClick={() => s.view && onNavigate(s.view)}
             className="group flex flex-1 flex-col gap-1.5 border-t border-line-strong py-3 text-left transition-colors hover:border-fg"
           >
-            <span className={cx('headline text-[44px] leading-[0.85] tabular-nums', s.value ? 'text-fg' : 'text-fg-faint')}>{s.value}</span>
+            <span className={cx('headline text-[34px] leading-[0.85] @3xl:text-[44px] tabular-nums', s.value ? 'text-fg' : 'text-fg-faint')}>{s.value}</span>
             <span className="flex items-center gap-1.5 text-[13px] text-fg-muted group-hover:text-fg">
               <Dot tone={s.value ? s.tone : 'faint'} live={s.live} />
               {s.label}

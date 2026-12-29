@@ -134,10 +134,10 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
     <aside
       ref={asideRef}
       data-inspector
-      className="fixed inset-y-0 right-0 z-30 flex w-full max-w-[360px] shrink-0 flex-col border-l border-line bg-surface shadow-2xl lg:static lg:z-auto lg:w-[340px] lg:max-w-none lg:shadow-none"
+      className="fixed inset-y-0 right-0 z-30 flex w-full max-w-[360px] shrink-0 flex-col border-l border-line bg-surface shadow-dialog lg:static lg:z-auto lg:w-[340px] lg:max-w-none lg:shadow-none"
       aria-label="Task details"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
         <span className="mono text-[12px] text-fg-faint">task {shortId(task.id)}</span>
         <div className="flex items-center gap-0.5">
           {editable && (
@@ -153,7 +153,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
 
       <div className="flex-1 overflow-y-auto">
         <div className="px-4 pb-4">
-          <h3 className="text-[15px] font-semibold leading-snug text-fg">{task.title}</h3>
+          <h3 className="headline text-[26px] leading-[1.05] text-fg">{task.title}</h3>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <StatusBadge meta={meta} />
             {isSim && <SimulatorBadge />}
@@ -264,14 +264,14 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
               const rm = providerReadinessMeta(p);
               return (
                 <option key={p.id} value={p.id}>
-                  {p.name} — {rm.label}
+                  {p.name} · {rm.label}
                 </option>
               );
             })}
           </select>
           {isSim && (
             <p className="mt-1.5 text-[12px] text-warn">
-              SIMULATED provider — runs scripted demo output, not real AI execution.
+              SIMULATED provider: runs scripted demo output, not real AI execution.
             </p>
           )}
           {providerLocked && <p className="mt-1.5 text-[12px] text-fg-subtle">Locked once an agent has started work on this task.</p>}
@@ -285,7 +285,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
               ))}
             </div>
           ) : (
-            <p className="text-[13px] text-warn">No file scope — any change will fail the scope check.</p>
+            <p className="text-[13px] text-warn">No file scope. Any change will fail the scope check.</p>
           )}
         </Section>
 
@@ -409,7 +409,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
               placeholder="Send guidance or @mention…"
               ariaLabel="Send guidance to the agent"
             />
-            <Button type="submit" size="md" variant="secondary" busy={sending} disabled={!msg.trim()} aria-label="Send" className="w-8 px-0">
+            <Button type="submit" size="md" variant="secondary" busy={sending} disabled={!msg.trim()} aria-label="Send" className="w-9 !px-0">
               {!sending && <Send className="h-3.5 w-3.5" />}
             </Button>
           </div>

@@ -55,11 +55,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({ notice, initialEmail = '', o
 
   return (
     <BrandScene>
-      <div className="m-auto w-full max-w-sm">
+      <div className="m-auto w-full max-w-md">
         <Wordmark />
         <form key={mode} onSubmit={submit} className="mt-10 space-y-4">
           <div>
-            <h1 className="headline text-[26px] leading-tight text-fg">{mode === 'login' ? 'Log in' : 'Connect with a host token'}</h1>
+            <h1 className="headline text-[44px] leading-[0.98] text-fg">{mode === 'login' ? 'Log in' : 'Connect with a host token'}</h1>
             <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-subtle">
               {mode === 'login' ? (
                 <>

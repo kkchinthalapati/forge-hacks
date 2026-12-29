@@ -176,7 +176,7 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
                   const rm = providerReadinessMeta(p);
                   return (
                     <option key={p.id} value={p.id}>
-                      {p.name} — {rm.label}
+                      {p.name} · {rm.label}
                     </option>
                   );
                 })}
@@ -184,7 +184,7 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
               {isSimulatorProvider(providerId, providers) && (
                 <div className="flex items-center gap-2 text-[12px] text-warn">
                   <SimulatorBadge />
-                  <span>Offline demo output — not real AI execution.</span>
+                  <span>Offline demo output, not real AI execution.</span>
                 </div>
               )}
             </div>

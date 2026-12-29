@@ -110,7 +110,7 @@ export function checkStatusMeta(status: CheckStatus | 'running' | 'pending'): { 
     case 'failed':
       return { label: 'Failed', tone: 'bad', hint: 'Check failed and blocks merge.' };
     case 'incomplete':
-      return { label: 'Incomplete', tone: 'needs', hint: 'Not automatically verified — requires configuration or manual sign-off.' };
+      return { label: 'Incomplete', tone: 'needs', hint: 'Not verified automatically. It needs configuration or manual sign-off.' };
     case 'warning':
       return { label: 'Warning', tone: 'warn', hint: 'Needs human awareness before merging.' };
     case 'running':
@@ -161,7 +161,7 @@ export function providerReadinessMeta(provider: ProviderInfo | undefined | null)
       readiness: 'simulator',
       label: 'SIMULATED',
       tone: 'warn',
-      hint: provider.readinessDetail ?? 'Offline simulator provider — generates scripted demo changes, not real AI execution.',
+      hint: provider.readinessDetail ?? 'Offline simulator. It generates scripted demo changes, not real AI execution.',
       isSimulator: true,
     };
   }
@@ -196,7 +196,7 @@ export function providerReadinessMeta(provider: ProviderInfo | undefined | null)
         readiness,
         label: 'SIMULATED',
         tone: 'warn',
-        hint: provider.readinessDetail ?? 'Offline simulator provider — not real AI execution.',
+        hint: provider.readinessDetail ?? 'Offline simulator, not real AI execution.',
         isSimulator: true,
       };
     default:

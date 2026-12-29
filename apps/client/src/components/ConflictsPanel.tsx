@@ -46,7 +46,7 @@ export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({
   };
 
   return (
-    <div className="mx-auto flex max-w-[1000px] flex-col gap-5">
+    <div className="mx-auto flex max-w-[1280px] flex-col gap-6">
       <PageHeader
         title="Conflicts"
         description="FORGE watches for tasks that claim the same files, live diffs that collide across worktrees, and dependencies that can't be satisfied. Resolve them here before they turn into merge conflicts."
@@ -82,14 +82,14 @@ export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({
       )}
 
       {closed.length > 0 && (
-        <details className="group rounded-lg border border-line bg-surface">
-          <summary className="flex items-center gap-2 px-4 py-2.5 text-[13.5px] text-fg-subtle hover:text-fg">
+        <details className="group border-y border-line">
+          <summary className="flex items-center gap-2 py-2.5 text-[13.5px] text-fg-subtle hover:text-fg">
             <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
             {closed.length} resolved or dismissed
           </summary>
           <ul className="divide-y divide-line border-t border-line">
             {closed.map((c) => (
-              <li key={c.id} className="flex items-start gap-3 px-4 py-2.5 text-[13.5px]">
+              <li key={c.id} className="flex items-start gap-3 py-2.5 text-[13.5px]">
                 <Badge tone="faint" className="mt-px">
                   {c.status}
                 </Badge>
@@ -158,16 +158,16 @@ const ConflictCard: React.FC<{
   };
 
   return (
-    <li className="rounded-lg border border-line bg-surface">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+    <li className="border-t-2 border-fg pb-2">
+      <div className="flex flex-wrap items-center gap-2 pt-3">
         <Dot tone={severityTone[c.severity]} />
-        <span className="text-[13.5px] font-medium text-fg">{conflictKindLabel(c.kind)}</span>
+        <h3 className="headline text-[22px] leading-none text-fg">{conflictKindLabel(c.kind)}</h3>
         <Badge tone={severityTone[c.severity]}>{c.severity}</Badge>
         <span className="ml-auto text-[12px] text-fg-faint">detected {relativeTime(c.createdAt)}</span>
       </div>
 
-      <div className="space-y-3 px-4 py-3.5">
-        <p className="text-[14px] leading-relaxed text-fg">{c.summary}</p>
+      <div className="space-y-3 py-3">
+        <p className="max-w-[80ch] text-[15px] leading-relaxed text-fg">{c.summary}</p>
 
         {involved.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -227,7 +227,7 @@ const ConflictCard: React.FC<{
                 const rm = providerReadinessMeta(p);
                 return (
                   <option key={p.id} value={p.id}>
-                    {p.name} — {rm.label}
+                    {p.name} · {rm.label}
                   </option>
                 );
               })}
@@ -246,11 +246,11 @@ const ConflictCard: React.FC<{
       </div>
 
       {!isViewer && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 pb-2">
           {first && second && (
             <Button size="sm" variant="primary" busy={busy === 'serialize'} disabled={busy !== null} onClick={() => resolve('serialize')}>
               Run in order
-              <span className="flex max-w-[360px] items-center gap-1 truncate font-normal text-canvas/70">
+              <span className="flex max-w-[360px] items-center gap-1 truncate font-normal opacity-80">
                 · {first.title} <ArrowRight className="h-3 w-3 shrink-0" /> {second.title}
               </span>
             </Button>
@@ -272,7 +272,7 @@ const ConflictCard: React.FC<{
             </Button>
           )}
           <Button size="sm" variant="ghost" busy={busy === 'dismiss'} disabled={busy !== null} onClick={() => resolve('dismiss')}>
-            Dismiss — overlap is fine
+            Dismiss, overlap is fine
           </Button>
         </div>
       )}

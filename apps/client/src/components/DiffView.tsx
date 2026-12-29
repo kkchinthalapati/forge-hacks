@@ -340,7 +340,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
       {isBinaryPatch ? (
         <div className="p-6 text-center text-[13.5px] text-fg-subtle">
-          Binary file changed — textual diff is not available for this asset.
+          Binary file changed, so there is no text diff.
         </div>
       ) : viewMode === 'unified' ? (
         <table ref={tableRef} className="w-full border-collapse mono text-[13px] leading-[20px]">

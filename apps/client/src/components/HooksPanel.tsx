@@ -168,7 +168,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
   };
 
   return (
-    <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
+    <div className="mx-auto flex max-w-[1280px] flex-col gap-5">
       <PageHeader
         title="Live hooks & guardrails"
         description="Every tool call, approval and handoff in this room, live. Guardrail changes apply to the next agent action."
@@ -193,7 +193,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
                 isViewer
                   ? 'Read-only viewer cannot trigger hook probes'
                   : shellGateOff
-                    ? 'approve-shell-commands is OFF — enable it below so this probe triggers Needs You'
+                    ? 'approve-shell-commands is off. Turn it on below so this probe triggers Needs You'
                     : 'Fire a live PreToolUse Bash probe to light up Needs You across connected screens'
               }
               onClick={() => void onTestApprovalGate()}

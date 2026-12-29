@@ -502,7 +502,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                     </p>
                     {selected.keyEnvOrPathRef && (
                       <p className="mt-0.5 mono text-[12px] text-fg-faint">
-                        key ref: {selected.keyEnvOrPathRef} (reference only — raw key never stored)
+                        key ref: {selected.keyEnvOrPathRef} (reference only, the key itself is never stored)
                       </p>
                     )}
                   </div>
@@ -745,7 +745,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
 
             {form.authMode === 'key-ref' && (
               <label className="block text-[12px] text-fg-muted">
-                Key reference (env:VAR or path — NEVER raw private keys)
+                Key reference (env:VAR or a path, never the private key itself)
                 <input required value={form.keyEnvOrPathRef} onChange={(e) => setForm({ ...form, keyEnvOrPathRef: e.target.value })} placeholder="env:MY_SSH_KEY_PATH" className="field mt-1 h-8 mono text-[13px]" />
               </label>
             )}

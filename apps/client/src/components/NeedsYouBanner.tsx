@@ -149,10 +149,10 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
             compact ? 'rounded-lg border' : 'z-[55] border-b-2',
           )}
         >
-          <div className={cx('flex flex-col gap-2.5', compact ? 'p-3' : 'px-5 py-3')}>
+          <div className={cx('flex flex-col gap-2.5', compact ? 'p-3' : 'px-4 py-3 sm:px-6')}>
             <div className="flex items-center gap-2.5">
               {waiting.length > 0 && <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-needs animate-needs-ring" aria-hidden="true" />}
-              <h2 className="headline text-[17px] text-fg">{heading}</h2>
+              <h2 className="headline text-[24px] leading-none text-fg">{heading}</h2>
               {isViewer ? (
                 <Badge tone="neutral" className="ml-auto">
                   Read-only viewer
@@ -160,7 +160,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
               ) : (
                 !compact &&
                 waiting.length > 0 && (
-                  <span className="ml-auto text-[13px] text-fg-muted">
+                  <span className="ml-auto text-[13px] text-fg-muted max-md:hidden">
                     Press <Kbd>N</Kbd> then <Kbd>Enter</Kbd> to approve
                   </span>
                 )
@@ -177,11 +177,11 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
                   <li
                     key={a.id}
                     className={cx(
-                      'rounded-lg border bg-canvas px-3.5 py-3',
+                      'rounded-md border bg-surface px-3.5 py-2.5',
                       outcome ? (outcome.decision === 'approved' ? 'border-ok/50' : 'border-bad/50') : 'border-needs/45',
                     )}
                   >
-                    <div className={cx('flex gap-3', compact ? 'flex-col' : 'items-center justify-between')}>
+                    <div className={cx('flex gap-3', compact ? 'flex-col' : 'items-center justify-between max-md:flex-col max-md:items-stretch')}>
                       <div className="min-w-0 flex-1 space-y-1.5">
                         {a.command ? (
                           <code className="flex items-start gap-2 mono text-[15px] font-medium leading-snug text-fg">

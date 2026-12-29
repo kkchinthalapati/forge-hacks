@@ -5,6 +5,7 @@ import {
   Code2,
   Eye,
   GitPullRequest,
+  LayoutList,
   Menu,
   Plug,
   Server,
@@ -15,6 +16,7 @@ import {
 import { cx } from './ui.tsx';
 
 export type MobileCompanionTab =
+  | 'mission'
   | 'review'
   | 'collab'
   | 'workbench'
@@ -24,7 +26,8 @@ export type MobileCompanionTab =
   | 'ssh';
 
 export interface MobileCompanionBarProps {
-  activeTab: MobileCompanionTab;
+  /** Null when the open view has no tab here. */
+  activeTab: MobileCompanionTab | null;
   onSelectTab: (tab: MobileCompanionTab) => void;
   /** Live count of pending approvals / Needs You items. */
   needsYouCount?: number;
@@ -48,16 +51,17 @@ interface NavItem {
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
+  { id: 'mission', label: 'Mission', description: 'Live board and next step', icon: LayoutList },
   { id: 'review', label: 'Review', description: 'Mission review, diffs & approvals', icon: GitPullRequest },
   { id: 'collab', label: 'Collab', description: 'Shared IDE, comments & team', icon: Users },
   { id: 'workbench', label: 'Workbench', description: 'Editor, terminal & Git workflows', icon: Code2 },
   { id: 'agents', label: 'Agents', description: 'Fleet sessions & orchestration', icon: Bot },
   { id: 'preview', label: 'Preview', description: 'App preview & design feedback', icon: Eye },
-  { id: 'plugins', label: 'Plugins', description: 'Extensions & permissions', icon: Plug },
-  { id: 'ssh', label: 'SSH', description: 'Remote SSH workspaces', icon: Server },
+  { id: 'plugins', label: 'Plugins', description: 'Labs: sandboxed extensions', icon: Plug },
+  { id: 'ssh', label: 'SSH', description: 'Labs: remote workspaces', icon: Server },
 ];
 
-const PRIMARY_IDS: readonly MobileCompanionTab[] = ['review', 'collab', 'workbench', 'agents'];
+const PRIMARY_IDS: readonly MobileCompanionTab[] = ['mission', 'review', 'collab', 'agents'];
 
 export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
   activeTab,
@@ -127,7 +131,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
             <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               {isOffline
-                ? 'Offline — changes may not sync until connection resumes'
+                ? 'Offline. Changes may not sync until connection resumes'
                 : 'Reconnecting to FORGE host…'}
             </span>
           </div>
@@ -185,7 +189,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
             onClick={() => setDrawerOpen(true)}
             className={cx(
               'relative flex min-h-[52px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-run',
-              !PRIMARY_IDS.includes(activeTab)
+              !(activeTab && PRIMARY_IDS.includes(activeTab))
                 ? 'text-fg'
                 : 'text-fg-subtle hover:bg-hover/60 hover:text-fg-muted',
             )}
@@ -199,7 +203,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
       {/* Bottom Sheet Drawer */}
       {drawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/65"
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/45"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) {
               setDrawerOpen(false);
@@ -213,7 +217,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            className="max-h-[82vh] overflow-y-auto rounded-t-2xl border-t border-line-strong bg-surface pb-[calc(16px+env(safe-area-inset-bottom))] shadow-[0_-16px_48px_rgba(0,0,0,0.6)]"
+            className="max-h-[82vh] overflow-y-auto rounded-t-lg border-t border-line-strong bg-surface pb-[calc(16px+env(safe-area-inset-bottom))] shadow-dialog"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
@@ -260,7 +264,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
                   />
                   <span className="text-[14px] font-medium">
                     {safeNeedsCount > 0
-                      ? `Needs you — ${safeNeedsCount} pending item${safeNeedsCount === 1 ? '' : 's'}`
+                      ? `Needs you: ${safeNeedsCount} pending item${safeNeedsCount === 1 ? '' : 's'}`
                       : 'Open Mission Review'}
                   </span>
                 </span>

@@ -77,6 +77,17 @@ type Toast = { id: number; kind: 'ok' | 'err'; text: string };
 type EditorState = { mode: 'add' } | { mode: 'edit'; task: Task } | null;
 type HandoffState = { task: Task | null; session?: AgentSession | null } | null;
 
+const MOBILE_TAB: Partial<Record<NavView, MobileCompanionTab>> = {
+  mission: 'mission',
+  review: 'review',
+  collab: 'collab',
+  workbench: 'workbench',
+  fleet: 'agents',
+  'agents-auto': 'agents',
+  'design-browser': 'preview',
+  plugins: 'plugins',
+  ssh: 'ssh',
+};
 const NO_APPROVALS: ApprovalRequest[] = [];
 const NO_SESSIONS: AgentSession[] = [];
 const VALID_VIEWS: ReadonlySet<string> = new Set(NAV.map((n) => n.id));
@@ -505,7 +516,11 @@ export const App: React.FC = () => {
   );
   // For display only. The editor and handoff dialogs get the stored titles.
   const boardTasks = useMemo(
-    () => missionTasks.map((t) => ({ ...t, title: shortTaskTitle(t.title, activeMission?.title) })),
+    () => missionTasks.map((t) => ({
+        ...t,
+        title: shortTaskTitle(t.title, activeMission?.title),
+        planBaseline: t.planBaseline && { ...t.planBaseline, title: shortTaskTitle(t.planBaseline.title, activeMission?.title) },
+      })),
     [missionTasks, activeMission?.title],
   );
   const missionTaskIds = useMemo(() => new Set(missionTasks.map((t) => t.id)), [missionTasks]);
@@ -1303,24 +1318,11 @@ export const App: React.FC = () => {
       {/* Mobile Companion Bar (<768px) */}
       {activeProject && (
         <MobileCompanionBar
-          activeTab={
-            view === 'collab'
-              ? 'collab'
-              : view === 'workbench'
-                ? 'workbench'
-                : view === 'agents-auto' || view === 'fleet'
-                  ? 'agents'
-                  : view === 'design-browser'
-                    ? 'preview'
-                    : view === 'plugins'
-                      ? 'plugins'
-                      : view === 'ssh'
-                        ? 'ssh'
-                        : 'review'
-          }
+          activeTab={MOBILE_TAB[view] ?? null}
           onSelectTab={(next: MobileCompanionTab) => {
             setFollowingId(null);
             const map: Record<MobileCompanionTab, NavView> = {
+              mission: 'mission',
               review: activeMission ? 'review' : 'mission',
               collab: 'collab',
               workbench: 'workbench',

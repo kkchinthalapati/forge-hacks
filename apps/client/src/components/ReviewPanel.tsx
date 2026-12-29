@@ -42,6 +42,7 @@ import {
   verificationOverallMeta,
 } from '../lib/status.ts';
 import { DiffView } from './DiffView.tsx';
+import { EvidenceButton } from './EvidenceButton.tsx';
 import { MissionReviewTimeline } from './MissionReviewTimeline.tsx';
 import { PreviewPanel } from './PreviewPanel.tsx';
 import { ScopedFileBrowser } from './ScopedFileBrowser.tsx';
@@ -170,9 +171,10 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
             { value: 'timeline', label: 'Mission timeline' },
           ]}
         />
-        <span className="text-[12px] text-fg-subtle">
-          Every merge is bound to the exact verified <span className="mono text-fg-muted">contentDigest</span> and <span className="mono text-fg-muted">baseCommit</span>.
-        </span>
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="hidden text-[13px] text-fg-subtle xl:inline">You can only merge the exact files that were checked.</span>
+          {mission && <EvidenceButton size="sm" missionId={mission.id} onError={(m) => notify('err', m)} />}
+        </div>
       </div>
 
       {panelView === 'timeline' && mission ? (
@@ -204,7 +206,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
           <nav aria-label="Tasks to review" className="flex w-[212px] shrink-0 flex-col gap-4 overflow-y-auto max-md:w-full 2xl:w-[248px]">
             {groups.map((g) => (
               <div key={g.key}>
-                <h3 className="mb-1 px-2 text-[12px] font-medium text-fg-faint">
+                <h3 className="mb-1 px-2 text-[13px] font-semibold text-fg">
                   {g.label} <span className="ml-1 tabular-nums">{g.tasks.length}</span>
                 </h3>
                 <ul>
@@ -227,7 +229,7 @@ export const ReviewPanel: React.FC<ReviewPanelProps> = ({
                           aria-current={sel ? 'true' : undefined}
                           className={cx(
                             'flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-[13.5px] transition-colors',
-                            sel ? 'bg-hover text-fg' : 'text-fg-muted hover:bg-raised hover:text-fg',
+                            sel ? 'bg-hover font-semibold text-fg' : 'text-fg-muted hover:bg-raised hover:text-fg',
                           )}
                         >
                           <span className="flex items-center gap-2">
@@ -421,8 +423,8 @@ const TaskReview: React.FC<{
     try {
       const r = await api.verifyTask(task.id);
       if (r.overallStatus === 'passed') notify('ok', 'All automated checks passed.');
-      else if (r.overallStatus === 'incomplete') notify('ok', 'Verification incomplete — manual sign-off required before merge.');
-      else notify('err', 'Verification failed — see the failing checks.');
+      else if (r.overallStatus === 'incomplete') notify('ok', 'Verification incomplete: manual sign-off required before merge.');
+      else notify('err', 'Verification failed. See the failing checks.');
       onRefresh?.();
     } catch (err) {
       notify('err', (err as Error).message);
@@ -498,11 +500,11 @@ const TaskReview: React.FC<{
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 max-md:flex-none">
       {/* Header + merge gate */}
-      <div className="rounded-lg border border-line bg-surface">
-        <div className="flex flex-wrap items-start justify-between gap-4 px-4 py-3.5">
+      <div className="border-y border-line-strong">
+        <div className="flex flex-wrap items-center justify-between gap-4 py-3.5">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="headline truncate text-[17px] text-fg">{task.title}</h2>
+              <h2 className="headline text-[28px] leading-[1.05] text-fg">{task.title}</h2>
               <StatusBadge meta={meta} />
               {isSim && <SimulatorBadge />}
               {isStale && <Badge tone="bad">Stale evidence</Badge>}
@@ -636,7 +638,7 @@ const TaskReview: React.FC<{
             <span>
               Signed off by <strong className="text-fg">{report.manualSignedOffBy ?? 'reviewer'}</strong> on digest{' '}
               <span className="mono text-ok">{truncateHash(report.contentDigest, 10)}</span>
-              {report.manualSignOffNote ? ` — "${report.manualSignOffNote}"` : ''}
+              {report.manualSignOffNote ? `: "${report.manualSignOffNote}"` : ''}
             </span>
           </div>
         )}
@@ -943,9 +945,9 @@ const MergeGate: React.FC<{
     );
   }
   const reason = isViewer
-    ? 'Viewer mode — merge locked'
+    ? 'Viewers cannot merge'
     : isStale
-      ? 'Stale evidence — re-verify first'
+      ? 'Stale evidence, verify again first'
       : requiresSignOff
         ? 'Sign-off required before merge'
         : task.status === 'running'

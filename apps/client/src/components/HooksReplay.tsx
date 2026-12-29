@@ -316,7 +316,7 @@ export const HooksReplay: React.FC<HooksReplayProps> = ({
                     setCursor(idx);
                   }}
                   aria-current={isActive ? 'step' : undefined}
-                  title={`#${idx + 1} ${ev.eventType} (${ev.decision}) — ${ev.summary}`}
+                  title={`#${idx + 1} ${ev.eventType} (${ev.decision}): ${ev.summary}`}
                   className={cx(
                     'inline-flex h-6 shrink-0 items-center gap-1 rounded border px-1.5 mono text-[11px] tabular-nums transition-colors',
                     isBroken

@@ -100,7 +100,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
       <EmptyState
         icon={<Network className="h-6 w-6" />}
         title="No tasks to graph yet"
-        body="Create a mission or add tasks — dependencies between them will show up here."
+        body="Create a mission or add tasks. Dependencies between them show up here."
       />
     );
   }
@@ -109,13 +109,13 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-auto rounded-lg border border-line bg-[radial-gradient(circle,var(--color-line)_1px,transparent_1px)] bg-[length:16px_16px]">
+      <div className="overflow-auto border-y-2 border-y-fg">
         <div className="relative" style={{ width: layout.width, height: layout.height, minWidth: '100%' }}>
           {/* Column labels */}
           {Array.from({ length: layout.columns }, (_, i) => (
             <span
               key={i}
-              className="absolute top-1.5 text-[11px] font-medium text-fg-faint"
+              className="absolute top-2 text-[13px] font-semibold text-fg"
               style={{ left: PAD + i * (NODE_W + COL_GAP) }}
             >
               {i === 0 ? 'Starts immediately' : `Wave ${i + 1}`}
@@ -193,13 +193,13 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
                     )}
                   </span>
                 </div>
-                <div className="line-clamp-2 text-[13.5px] font-medium leading-snug text-fg">{task.title}</div>
+                <div className="line-clamp-2 text-[15px] font-semibold leading-snug text-fg">{task.title}</div>
                 <div className="flex items-center justify-between gap-2 text-[12px] text-fg-faint">
                   <span className="truncate mono" title={task.ownedPaths.join(', ')}>
                     {task.ownedPaths[0] ?? 'no scope'}
                     {task.ownedPaths.length > 1 && ` +${task.ownedPaths.length - 1}`}
                   </span>
-                  <span className="shrink-0 truncate">{providerName(task.providerId)}</span>
+                  <span className="min-w-0 max-w-[60%] truncate">{providerName(task.providerId)}</span>
                 </div>
               </button>
             );

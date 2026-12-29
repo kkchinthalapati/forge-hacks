@@ -16,7 +16,7 @@ export const ProjectFields: React.FC<{
       label="Absolute path"
       hint={
         <>
-          Trying the demo? Run <span className="mono text-fg-subtle">npm run demo:sandbox</span> and paste the path it prints — it ends in{' '}
+          Trying the demo? Run <span className="mono text-fg-subtle">npm run demo:sandbox</span> and paste the path it prints. It ends in{' '}
           <span className="mono text-fg-subtle">.demo-sandbox{isWindows ? '\\' : '/'}forge-demo-app</span>.
         </>
       }
@@ -190,7 +190,7 @@ export const MissionModal: React.FC<{
       title="New mission"
       description={
         <>
-          Describe the goal for <span className="text-fg-muted">{project.name}</span>. FORGE proposes a task plan for you to review — nothing runs until you
+          Describe the goal for <span className="text-fg-muted">{project.name}</span>. FORGE proposes a task plan for you to review. Nothing runs until you
           approve it.
         </>
       }

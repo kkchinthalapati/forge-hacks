@@ -1,50 +1,35 @@
 import React from 'react';
-import { ForgeMark, TemperStops } from './ForgeMark.tsx';
 
-/** Bars enter from the right, drop at 45° and fuse into the trunk: the mark's geometry at poster size. */
-const TRUNK_X = 210;
-const BARS = [
-  { y: 96, from: 900 },
-  { y: 226, from: 900 },
-  { y: 356, from: 760 },
-  { y: 486, from: 900 },
+/** Four lanes run in parallel, turn at 45° and join one trunk: the product in one picture. */
+const TRUNK = 196;
+const WIDTH = 62;
+const BEND = 104;
+const LANES = [
+  { y: 92, from: 900, color: 'var(--temper-1)' },
+  { y: 196, from: 720, color: 'var(--temper-2)' },
+  { y: 300, from: 900, color: 'var(--temper-3, var(--temper-1))' },
 ];
-const BAR = 74;
-const BEND = 118;
-
-const barPath = ({ y, from }: (typeof BARS)[number], first: boolean) =>
-  first ? `M${from} ${y}H${TRUNK_X + BEND}L${TRUNK_X} ${y + BEND}V1000` : `M${from} ${y}H${TRUNK_X + BEND}L${TRUNK_X} ${y + BEND}`;
 
 /** Splits signed-out screens: form on the left, the brand on the right (large screens only). */
 export const BrandScene: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <div className="flex h-full">
-    <main className="flex min-w-0 flex-1 overflow-y-auto p-6">{children}</main>
-    <aside className="relative hidden w-[52%] max-w-[900px] shrink-0 overflow-hidden border-l border-line bg-surface lg:block" aria-hidden="true">
-      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 800 900" preserveAspectRatio="xMinYMin slice" fill="none">
-        <defs>
-          <linearGradient id="scene-temper" x1="800" y1="60" x2="180" y2="880" gradientUnits="userSpaceOnUse">
-            <TemperStops />
-          </linearGradient>
-        </defs>
-        {/* Lowest bar first, so each one tucks under the bar that joins above it. */}
-        {[...BARS].reverse().map((bar, i) => {
-          const d = barPath(bar, i === BARS.length - 1);
+  <div className="flex h-full bg-canvas">
+    <main className="flex min-w-0 flex-1 overflow-y-auto p-6 sm:p-10">{children}</main>
+    <aside className="hidden w-[50%] max-w-[860px] shrink-0 flex-col border-l border-line bg-surface lg:flex" aria-hidden="true">
+      <svg className="min-h-0 w-full flex-1" viewBox="0 0 800 560" preserveAspectRatio="xMinYMax slice" fill="none">
+        {[...LANES].reverse().map((l) => {
+          const d = `M${l.from} ${l.y}H${TRUNK + BEND}L${TRUNK} ${l.y + BEND}V${l.y + BEND + 60}`;
           return (
-            <g key={bar.y} strokeLinejoin="round">
-              <path d={d} stroke="var(--color-surface)" strokeWidth={BAR + 14} />
-              <path d={d} stroke="url(#scene-temper)" strokeWidth={BAR} />
-              {/* One light edge, from above. */}
-              <path d={`M${bar.from} ${bar.y - BAR / 2 + 1}H${TRUNK_X + BEND}`} stroke="#fff" strokeOpacity="0.3" strokeWidth="2" />
+            <g key={l.y} strokeLinejoin="miter">
+              <path d={d} stroke="var(--color-surface)" strokeWidth={WIDTH + 16} />
+              <path d={d} stroke={l.color} strokeWidth={WIDTH} />
             </g>
           );
         })}
+        <path d={`M${TRUNK} ${LANES[2]!.y + BEND + 24}V600`} stroke="var(--color-fg)" strokeWidth={WIDTH} />
       </svg>
-      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-surface from-65% to-transparent px-10 pb-10 pt-32">
-        <p className="headline max-w-[15ch] text-balance text-[40px] leading-[1.04] text-fg">Parallel agents, verified before they merge.</p>
-        <p className="mt-4 flex items-center gap-2.5 text-[14px] text-fg-muted">
-          <ForgeMark size={18} />
-          Nothing reaches your branch until you approve it.
-        </p>
+      <div className="border-t-2 border-fg px-10 py-9">
+        <p className="headline max-w-[16ch] text-balance text-[clamp(40px,4.4vw,64px)] leading-[0.96] text-fg">Parallel agents, verified before they merge.</p>
+        <p className="mt-4 text-[15px] text-fg-muted">Nothing reaches your branch until you approve it.</p>
       </div>
     </aside>
   </div>

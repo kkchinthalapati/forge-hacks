@@ -490,7 +490,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
       setActionNotice({
         tone: 'ok',
         text: res.verificationInvalidated
-          ? 'Sent to repair — verification invalidated.'
+          ? 'Sent to repair. The old verification no longer counts.'
           : res.message,
       });
       onRepairTriggered?.(res.feedback);
@@ -580,7 +580,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
             <div className="flex items-start gap-2 text-fg-muted">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-bad" aria-hidden="true" />
               <span>
-                <strong className="text-bad">Preview digest is stale</strong> — preview{' '}
+                <strong className="text-bad">Preview digest is stale</strong>: preview{' '}
                 <code className="mono text-fg">{shortDigest(previewDigest)}</code> vs worktree{' '}
                 <code className="mono text-fg">{shortDigest(currentDigest)}</code>
                 {branchName ? ` on ${branchName}` : ''}

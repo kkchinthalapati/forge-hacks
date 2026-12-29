@@ -142,8 +142,8 @@ const StepForm: React.FC<{
         if (canSubmit) void run('submit', onSubmit);
       }}
     >
-      <h1 className="headline text-[26px] leading-tight text-fg">{title}</h1>
-      <p className="mt-1.5 text-[14px] leading-relaxed text-fg-subtle">{body}</p>
+      <h1 className="headline text-[44px] leading-[0.98] text-fg">{title}</h1>
+      <p className="mt-3 max-w-[56ch] text-[15px] leading-relaxed text-fg-muted">{body}</p>
       <div className="mt-6 space-y-4">{children}</div>
       {error && (
         <div className="mt-4">
@@ -251,8 +251,8 @@ const GOALS: Array<{ id: OnboardingGoal; label: string }> = [
 const STACK = ['typescript','javascript','python','rust','go','java','c++','c#','php','ruby','swift','kotlin'];
 
 const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
-  <fieldset className="rounded-lg border border-line bg-surface p-3.5">
-    <legend className="px-1 text-[13.5px] font-semibold text-fg">{title}</legend>
+  <fieldset className="border-t border-line-strong pt-1">
+    <legend className="pr-3 text-[16px] font-semibold text-fg">{title}</legend>
     {hint && <p className="-mt-0.5 mb-2.5 text-[13px] leading-relaxed text-fg-subtle">{hint}</p>}
     {children}
   </fieldset>
@@ -260,7 +260,7 @@ const Section: React.FC<{ title: string; hint?: string; children: React.ReactNod
 const Chips: React.FC<{ options: Array<{id:string;label:string}>; selected: string[]; onToggle:(id:string)=>void }> = ({options,selected,onToggle}) => (
   <div className="flex flex-wrap gap-1.5">{options.map((o)=>(
     <button key={o.id} type="button" aria-pressed={selected.includes(o.id)} onClick={()=>onToggle(o.id)}
-      className={cx('rounded-full border px-2.5 py-1 text-[13px]', selected.includes(o.id)?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
+      className={cx('rounded-md border px-2.5 py-1 text-[13px]', selected.includes(o.id)?'border-fg bg-fg text-canvas':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
   ))}</div>
 );
 const Choice: React.FC<{ label:string; value:string; options:Array<{id:string;label:string}>; onChange:(v:string)=>void }> = ({label,value,options,onChange}) => (
@@ -268,7 +268,7 @@ const Choice: React.FC<{ label:string; value:string; options:Array<{id:string;la
     <span className="w-36 shrink-0 text-[13.5px] text-fg-muted">{label}</span>
     <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={label}>{options.map((o)=>(
       <button key={o.id} type="button" role="radio" aria-checked={value===o.id} onClick={()=>onChange(o.id)}
-        className={cx('rounded-md border px-2.5 py-1 text-[13px]', value===o.id?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
+        className={cx('rounded-md border px-2.5 py-1 text-[13px]', value===o.id?'border-fg bg-fg text-canvas':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
     ))}</div>
   </div>
 );
@@ -297,7 +297,7 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
   return (
     <StepForm
       title="Make FORGE yours"
-      body="Everything here is optional, stored only on this machine, and changeable later. Skip anything you'd rather decide in context — nothing is shared anywhere by default."
+      body="Everything here is optional, stored only on this machine, and changeable later. Skip anything you'd rather decide later. Nothing is shared by default."
       submitLabel="Save & continue"
       canSubmit
       onSubmit={() => update({ completeStep: 'preferences', preferences: draft })}
@@ -307,7 +307,7 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
       <Section title="About you" hint="Shapes defaults, explanations, and what FORGE surfaces first.">
         <div className="grid gap-2 sm:grid-cols-2">
           {ROLES.map((r) => (
-            <label key={r.id} className={cx('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5', draft.role === r.id ? 'border-fg-subtle bg-raised' : 'border-line-strong hover:bg-raised')}>
+            <label key={r.id} className={cx('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5', draft.role === r.id ? 'border-fg bg-surface' : 'border-line-strong hover:bg-raised')}>
               <input type="radio" name="role" className="mt-0.5" checked={draft.role === r.id} onChange={() => set('role', r.id)} />
               <span><span className="block text-[14px] font-medium text-fg">{r.label}</span>
               <span className="mt-0.5 block text-[13px] text-fg-subtle">{r.body}</span></span>
@@ -353,10 +353,10 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
         <Toggle label="Reduce motion" body="Calms animations across FORGE." checked={draft.reduceMotion} onChange={(v) => set('reduceMotion', v)} />
       </Section>
 
-      <Section title="Privacy — your call" hint="FORGE is local-first: this profile lives in a private file on this machine, never leaves it on its own, and both choices below start off.">
+      <Section title="Privacy" hint="FORGE is local-first: this profile lives in a private file on this machine, never leaves it on its own, and both choices below start off.">
         <Toggle label="Remember my preferences for agents" body="Lets agents use the profile above (stack, goals, style) when planning work for you."
           checked={draft.privacy.agentMemory} onChange={(v) => set('privacy', { ...draft.privacy, agentMemory: v })} />
-        <Toggle label="Share anonymous usage stats" body="Opt-in only. Counts of features used — never code, prompts, or project names."
+        <Toggle label="Share anonymous usage stats" body="Opt-in only. Counts of features used, never code, prompts, or project names."
           checked={draft.privacy.shareUsageStats} onChange={(v) => set('privacy', { ...draft.privacy, shareUsageStats: v })} />
       </Section>
     </StepForm>

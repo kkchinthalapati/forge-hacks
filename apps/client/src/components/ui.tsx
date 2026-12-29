@@ -149,7 +149,7 @@ export const SimulatorBadge: React.FC<{ className?: string; label?: string }> = 
   <Badge
     tone="warn"
     className={cx('h-[18px] px-1.5 text-[11px] font-semibold', className)}
-    title="Offline simulator provider — generates scripted demo changes, not real AI execution."
+    title="Offline simulator. It generates scripted demo changes, not real AI execution."
   >
     <FlaskConical className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
     {label}
@@ -303,9 +303,8 @@ export const EmptyState: React.FC<{
   body?: React.ReactNode;
   action?: React.ReactNode;
   className?: string;
-}> = ({ icon, title, body, action, className }) => (
-  <div className={cx('flex flex-col items-start border-t-2 border-fg py-8 text-left', className)}>
-    {icon && <div className="mb-3 text-fg-faint">{icon}</div>}
+}> = ({ title, body, action, className }) => (
+  <div className={cx('flex flex-col items-start py-6 text-left', className)}>
     <p className="headline text-[28px] leading-[1.05] text-fg">{title}</p>
     {body && <p className="mt-2 max-w-[56ch] text-[14px] leading-relaxed text-fg-muted">{body}</p>}
     {action && <div className="mt-5">{action}</div>}
@@ -372,7 +371,7 @@ export function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} onKeyDown={onRovingKeyDown} className="inline-flex rounded-md border border-line-strong bg-surface p-0.5">
+    <div role="radiogroup" aria-label={label} onKeyDown={onRovingKeyDown} className="inline-flex max-w-full overflow-x-auto rounded-md border border-line-strong bg-surface p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -382,7 +381,7 @@ export function Segmented<T extends string>({
           tabIndex={value === o.value ? 0 : -1}
           onClick={() => onChange(o.value)}
           className={cx(
-            'h-7 rounded-sm px-3 text-[13px] transition-colors',
+            'h-7 shrink-0 whitespace-nowrap rounded-sm px-3 text-[13px] transition-colors',
             value === o.value ? 'bg-fg font-medium text-canvas' : 'text-fg-muted hover:text-fg',
           )}
         >

@@ -354,7 +354,7 @@ const TimelineTaskCard: React.FC<{
     try {
       const r = await api.verifyTask(task.id);
       if (r.overallStatus === 'passed') notify('ok', `Verification passed for "${task.title}".`);
-      else if (r.overallStatus === 'incomplete') notify('ok', `Verification incomplete — explicit sign-off required.`);
+      else if (r.overallStatus === 'incomplete') notify('ok', 'Verification incomplete. A person needs to sign off.');
       else notify('err', `Verification failed for "${task.title}".`);
       onRefresh?.();
     } catch (err) {
@@ -435,7 +435,7 @@ const TimelineTaskCard: React.FC<{
   const blockers = useMemo(() => {
     const list: Array<{ tone: 'bad' | 'needs' | 'warn'; text: string }> = [];
     if (isStale) {
-      list.push({ tone: 'bad', text: 'Verification is stale — re-verify before merging.' });
+      list.push({ tone: 'bad', text: 'Verification is stale. Verify again before merging.' });
     }
     if (requiresSignOff) {
       list.push({ tone: 'needs', text: 'Manual sign-off required for incomplete/unconfigured checks.' });
@@ -453,10 +453,10 @@ const TimelineTaskCard: React.FC<{
       });
     }
     if (latestSession?.state === 'stopped' && task.status !== 'done') {
-      list.push({ tone: 'warn', text: 'Agent session is stopped/interrupted — recover or retry.' });
+      list.push({ tone: 'warn', text: 'Agent session is stopped. Recover it or retry.' });
     }
     if (preview?.stale) {
-      list.push({ tone: 'warn', text: 'Active app preview is stale — restart to inspect latest code.' });
+      list.push({ tone: 'warn', text: 'Active app preview is stale. Restart it to see the latest code.' });
     }
     return list;
   }, [isStale, requiresSignOff, unmergedParents, task.status, task.providerId, providerNeedsAuth, provider?.name, latestSession?.state, preview?.stale]);
@@ -802,7 +802,7 @@ const TimelineTaskCard: React.FC<{
                   <p className="mt-0.5 text-[12px]">
                     Bound to digest <span className="mono">{truncateHash(latestReport.contentDigest, 12)}</span>
                     {latestReport.manualSignedOffAt ? ` · ${relativeTime(latestReport.manualSignedOffAt)}` : ''}
-                    {latestReport.manualSignOffNote ? ` — "${latestReport.manualSignOffNote}"` : ''}
+                    {latestReport.manualSignOffNote ? `: "${latestReport.manualSignOffNote}"` : ''}
                   </p>
                 </div>
               </div>
@@ -892,15 +892,15 @@ const TimelineTaskCard: React.FC<{
                 <Lock className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {isViewer
-                    ? 'Viewer mode — merge requires Editor or Host approval.'
+                    ? 'Viewers cannot merge. Ask an editor or the host.'
                     : isStale
-                      ? 'Merge locked — verification is stale. Re-verify this worktree first.'
+                      ? 'Merge locked: verification is stale. Verify this worktree again first.'
                       : !latestReport
-                        ? 'Merge locked — waiting for verification report.'
+                        ? 'Merge locked: waiting for verification report.'
                         : latestReport.overallStatus === 'failed'
-                          ? 'Merge locked — verification failed.'
+                          ? 'Merge locked: verification failed.'
                           : requiresSignOff
-                            ? 'Merge locked — submit manual sign-off for incomplete checks.'
+                            ? 'Merge locked: submit manual sign-off for incomplete checks.'
                             : `Merge locked while task is "${meta.label}".`}
                 </span>
               </div>

@@ -84,12 +84,12 @@ export function nextAction(mission: Mission, tasks: Task[], openConflicts: Confl
 
   if (mission.status === 'planning' || mission.status === 'awaiting-approval') {
     const conflictNote = openConflicts.length
-      ? ` ${plural(openConflicts.length, 'conflict')} detected — fix scopes or dependencies first, or they will be flagged during the run.`
+      ? ` ${plural(openConflicts.length, 'conflict')} detected. Fix scopes or dependencies first, or they will be flagged during the run.`
       : '';
     return {
       kind: 'approve',
       title: 'Review the plan, then approve',
-      body: `FORGE proposed ${plural(tasks.length, 'task')}. Check each task's file scope, agent and dependencies. Edit or add tasks as needed — nothing runs until you approve.${conflictNote}`,
+      body: `FORGE proposed ${plural(tasks.length, 'task')}. Check each task's file scope, agent and dependencies. Edit or add tasks as needed. Nothing runs until you approve.${conflictNote}`,
     };
   }
 

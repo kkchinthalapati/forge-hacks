@@ -306,7 +306,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
                     >
                       {(discovery?.candidates ?? []).map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.label} — {c.command} {c.args.join(' ')} ({c.source})
+                          {c.label}: {c.command} {c.args.join(' ')} ({c.source})
                         </option>
                       ))}
                       <option value="__custom__">Custom loopback command…</option>
@@ -405,7 +405,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
 
             {isViewer && (
               <p className="text-[13px] text-fg-subtle">
-                Viewer mode — only Editors or Hosts can start, restart, stop, or submit feedback on local previews.
+                Viewers can watch only. Editors and the host can start, restart and stop previews or send feedback.
               </p>
             )}
           </form>
@@ -489,7 +489,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
               <p className="flex items-center gap-2 text-fg-muted">
                 <ShieldAlert className="h-4 w-4 shrink-0 text-bad" aria-hidden="true" />
                 <span>
-                  <strong className="text-bad">Code changed since preview started</strong> —{' '}
+                  <strong className="text-bad">Code changed since preview started</strong>.{' '}
                   {preview.staleReason ?? 'restart to inspect the latest revision.'}
                 </span>
               </p>

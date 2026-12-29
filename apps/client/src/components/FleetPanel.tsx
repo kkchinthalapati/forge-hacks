@@ -257,7 +257,7 @@ const SessionTerminal: React.FC<{
       setStdinDraft('');
       notify('ok', 'Input sent to agent stdin.');
     } else {
-      notify('err', 'WebSocket not connected — could not send stdin.');
+      notify('err', 'Not connected to the host, so the input was not sent.');
     }
   };
 
@@ -345,7 +345,7 @@ const SessionTerminal: React.FC<{
             items={mentionItems}
             disabled={!live}
             ariaLabel="Send stdin to agent session"
-            placeholder={live ? 'Send input or type @agent / @human / @task…' : 'Session exited — stdin closed'}
+            placeholder={live ? 'Send input or type @agent / @human / @task…' : 'Session exited, input closed'}
             onSubmitShortcut={submitStdin}
             className="mono text-[13px]"
           />

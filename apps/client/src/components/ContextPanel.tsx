@@ -43,14 +43,14 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
   };
 
   return (
-    <div className="mx-auto flex max-w-[1100px] flex-col gap-5">
+    <div className="mx-auto flex max-w-[1280px] flex-col gap-6">
       <PageHeader
         title="Project context"
         description="Shared memory for humans and agents: conventions, architecture decisions and discoveries. Entries marked for briefs are injected into every new agent's instructions."
       />
-      <div className={isViewer ? 'grid gap-4' : 'grid gap-4 lg:grid-cols-[340px_minmax(0,1fr)]'}>
+      <div className={isViewer ? 'grid gap-4' : 'grid gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_340px]'}>
         {!isViewer && (
-        <form onSubmit={submit} className="flex h-fit flex-col gap-4 rounded-lg border border-line bg-surface p-4">
+        <form onSubmit={submit} className="flex h-fit flex-col gap-4 border-t-2 border-fg pt-4 lg:order-last">
           <div>
             <span className="mb-1.5 block text-[13px] font-medium text-fg-muted">Type</span>
             <Segmented label="Context type" value={kind} options={KINDS} onChange={setKind} />
@@ -58,7 +58,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
           <Field label="Title">
             {(id) => <input id={id} className="field" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. All handlers return typed errors" />}
           </Field>
-          <Field label="Details" hint="Never store secrets or API keys here — this text is shared with agents.">
+          <Field label="Details" hint="Never store secrets or API keys here. This text is shared with agents.">
             {(id) => (
               <textarea
                 id={id}
@@ -80,15 +80,15 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
         </form>
         )}
 
-        <div className="flex flex-col gap-2.5">
+        <div className="divide-y divide-line border-t-2 border-fg">
           {entries.length ? (
             entries.map((entry) => (
-              <article key={entry.id} className="group rounded-lg border border-line bg-surface px-4 py-3">
+              <article key={entry.id} className="group py-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="neutral">{entry.kind}</Badge>
-                      <h4 className="text-[14px] font-medium text-fg">{entry.title}</h4>
+                      <h4 className="text-[16px] font-semibold text-fg">{entry.title}</h4>
                     </div>
                     <p className="mt-1 text-[12px] text-fg-faint">
                       {entry.authorName} · {relativeTime(entry.createdAt)} · {entry.includeInBrief ? 'in agent briefs' : 'reference only'}
@@ -108,7 +108,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
                   </IconButton>
                   )}
                 </div>
-                <p className="mt-2 whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg-muted">{entry.body}</p>
+                <p className="mt-2 max-w-[75ch] whitespace-pre-wrap text-[14px] leading-relaxed text-fg-muted">{entry.body}</p>
               </article>
             ))
           ) : (
