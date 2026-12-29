@@ -125,6 +125,9 @@ function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'task';
 }
 
+/** How often a verification restarts because the base branch moved under it. */
+const MAX_BASE_MOVE_RERUNS = 3;
+
 export class OrchestrationService extends EventEmitter<{
   changed: [projectId: string | null, reason: string];
   output: [sessionId: string, chunk: string, seq: number];
@@ -1210,14 +1213,24 @@ export class OrchestrationService extends EventEmitter<{
       // Commit agent worktree changes so diffs/reviews are reproducible and inspectable
       await this.git.commitAllInWorktree(task.worktreePath, `forge(${task.id.slice(0, 8)}): ${task.title}`);
 
-      const report = await this.verifier.verifyTask({
+      const worktreePath = task.worktreePath;
+      const runChecks = () => this.verifier.verifyTask({
         project,
         task,
-        worktreePath: task.worktreePath,
+        worktreePath,
         onProgress: (checkName, status) => {
           this.emit('verificationProgress', task.id, checkName, status);
         },
       });
+      let report = await runChecks();
+      // Another task merging mid-check is normal in parallel work and not this task's
+      // fault: check again on the new base. Changed files are still an invalidation.
+      for (let rerun = 0; rerun < MAX_BASE_MOVE_RERUNS && report.mutatedDuringVerification && !this.closed; rerun += 1) {
+        const now = await this.git.computeWorktreeSnapshot(worktreePath, project.defaultBranch);
+        if (now.contentDigest !== report.contentDigest) break;
+        this.db.audit(project.id, 'forge-verifier', 'verify.rerun', task.title, `${project.defaultBranch} moved during verification`);
+        report = await runChecks();
+      }
 
       if (this.closed) return report;
       this.db.saveVerification(report);

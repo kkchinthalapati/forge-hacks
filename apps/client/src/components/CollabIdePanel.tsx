@@ -1113,7 +1113,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
 
       {/* ---- TAB 1: SHARED EDITOR ---- */}
       {tab === 'editor' && (
-        <div className="grid min-h-[420px] grid-cols-1 gap-3 lg:grid-cols-12">
+        <div className="grid min-h-[420px] shrink-0 auto-rows-max grid-cols-1 gap-3 lg:auto-rows-auto lg:grid-cols-12">
           {/* Buffer sidebar */}
           <Panel
             title="Files"

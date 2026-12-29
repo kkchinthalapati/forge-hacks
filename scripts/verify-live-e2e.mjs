@@ -56,6 +56,7 @@ async function runMission(projectId) {
     useSimulator: true,
   });
   await api('POST', `/api/missions/${mission.id}/approve`, {});
+  let progress = 'no tasks yet';
   await until(
     'every task to merge',
     async () => {
@@ -64,6 +65,13 @@ async function runMission(projectId) {
         await api('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' }).catch(() => {});
       }
       const mine = snap.tasks.filter((t) => t.missionId === mission.id);
+      progress = mine
+        .map((t) => {
+          const checks = snap.verifications.find((v) => v.id === t.latestVerificationId)?.checks ?? [];
+          const open = checks.filter((c) => c.status !== 'passed' && c.status !== 'skipped').map((c) => `${c.name} ${c.status}`);
+          return `${t.title}: ${t.mergedAt ? 'merged' : t.status}, attempt ${t.attempts}${t.error ? `, ${t.error}` : ''}${open.length ? ` [${open.join('; ')}]` : ''}`;
+        })
+        .join('\n  ');
       for (const t of mine.filter((x) => x.status === 'review')) {
         const report = snap.verifications.find((v) => v.id === t.latestVerificationId);
         if (!report || report.stale || t.verificationStale) {
@@ -79,7 +87,9 @@ async function runMission(projectId) {
       return mine.length === tasks.length && mine.every((t) => t.mergedAt);
     },
     180_000,
-  );
+  ).catch((err) => {
+    throw new Error(`${err.message}\n  ${progress}`);
+  });
   return mission.id;
 }
 

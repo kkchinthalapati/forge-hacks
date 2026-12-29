@@ -430,6 +430,34 @@ describe('Mission reliability & verification hardening', () => {
     await expect(h.orch.triggerVerification(task.id)).rejects.not.toThrow(/already running/);
   });
 
+  it('checks a task again when a sibling merge moves main during its verification', async () => {
+    const h = await setupHost(true);
+    const script = path.join(h.dataDir, 'check.cjs');
+    const marker = path.join(h.dataDir, 'merged-once');
+    writeFileSync(script, `
+      const fs = require('fs');
+      if (fs.existsSync(${JSON.stringify(marker)})) process.exit(0);
+      fs.writeFileSync(${JSON.stringify(marker)}, '');
+      require('child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', 'commit', '--allow-empty', '-m', 'sibling'], { cwd: ${JSON.stringify(h.repoDir)} });
+    `);
+    const project = h.db.getProject(h.project.id)!;
+    h.db.upsertProject({ ...project, verifyConfig: { ...project.verifyConfig, testCmd: `node "${script}"` } });
+
+    const { mission } = await h.orch.createMission({
+      projectId: h.project.id, title: 'Parallel merge', objective: 'Merge during a check', acceptanceCriteria: [], autoPropose: false,
+    });
+    const task = await h.orch.addManualTask(mission.id, { title: 'Edit app.js', ownedPaths: ['src/**'], providerId: 'simulator' });
+    const wt = await h.git.createWorktree(h.repoDir, task.id, `forge/${task.id}`, 'main');
+    writeFileSync(path.join(wt.worktreePath, 'src', 'app.js'), 'export const value = 3;\n', 'utf8');
+    h.db.upsertTask({ ...task, status: 'running', attempts: 1, ...wt });
+
+    const report = await h.orch.triggerVerification(task.id);
+    expect(report.mutatedDuringVerification).toBe(false);
+    expect(report.stale).toBe(false);
+    expect(report.overallStatus).not.toBe('failed');
+    expect(h.db.getTask(task.id)?.status).toBe('review');
+  }, 60_000);
+
   it('addManualTask() does not hardcode an unavailable claude provider when providerId is omitted', async () => {
     const restorePath = isolatePath();
     cleanups.push(restorePath);
