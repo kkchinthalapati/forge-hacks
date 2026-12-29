@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFile, lstat, mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { GitDiffResult, GitFileChange, GitReview } from '@forge/protocol';
@@ -169,6 +169,31 @@ export class GitService {
       }
       return { worktreeName: safeName, worktreePath: wtPath, branchName: safeBranch };
     });
+  }
+
+  /**
+   * Runs `fn` against a clean, throwaway checkout of one commit, then removes it.
+   * It lives inside `.forge/` so tools that look upward for node_modules find the
+   * same ones a task worktree does.
+   */
+  async withBaselineCheckout<T>(rootPath: string, commit: string, fn: (checkoutPath: string) => Promise<T>): Promise<T> {
+    if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new GitError(400, 'A full commit hash is required.');
+    const checkoutPath = await this.queue(rootPath, async () => {
+      await this.ensureForgeExcluded(rootPath);
+      const target = await resolveInside(rootPath, `.forge/baseline/${commit.slice(0, 12)}-${randomUUID().slice(0, 8)}`);
+      await mkdir(path.dirname(target), { recursive: true });
+      await runGit(rootPath, ['worktree', 'add', '--detach', target, commit]);
+      return target;
+    });
+    try {
+      return await fn(checkoutPath);
+    } finally {
+      await this.queue(rootPath, async () => {
+        // The checkout is ours alone and holds only build output, so force is safe here.
+        await runGit(rootPath, ['worktree', 'remove', '--force', checkoutPath], { allowFailure: true });
+        await runGit(rootPath, ['worktree', 'prune'], { allowFailure: true });
+      });
+    }
   }
 
   async commitAllInWorktree(worktreePath: string, message: string): Promise<{ committed: boolean; hash: string | null }> {

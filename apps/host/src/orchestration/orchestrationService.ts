@@ -1058,6 +1058,7 @@ export class OrchestrationService extends EventEmitter<{
       branchName: wt.branchName,
       briefMarkdown,
       oneLinePrompt: buildOneLinePrompt(task, briefRelPath, repair),
+      allowedCommands: Object.values(project.verifyConfig).filter((cmd): cmd is string => typeof cmd === 'string' && Boolean(cmd.trim())),
       agentToken: token,
       apiUrl: this.apiUrl,
       binDir: this.binDir,

@@ -27,6 +27,8 @@ export interface StartSessionInput {
   branchName: string | null;
   briefMarkdown: string;
   oneLinePrompt: string;
+  /** Exact project check commands the agent may run without a prompt (Claude only). */
+  allowedCommands?: string[];
   agentToken: string;
   apiUrl: string;
   binDir: string;
@@ -665,7 +667,7 @@ export class SessionManager extends EventEmitter<{
       let cliArgs: string[];
       if (builtinProvider) {
         cliArgs = builtinProvider.supportsBriefArg && builtinProvider.briefArgs
-          ? builtinProvider.briefArgs(input.oneLinePrompt)
+          ? builtinProvider.briefArgs(input.oneLinePrompt, input.allowedCommands)
           : [];
         if (
           effectiveModel &&
