@@ -8,6 +8,7 @@ import {
   FolderPlus,
   LayoutList,
   Network,
+  Palette,
   Plus,
   Search,
   Share2,
@@ -18,6 +19,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { DEFAULT_HOOK_RECIPES, roleLabel, taskStatusMeta } from '../lib/status.ts';
+import { themeVars } from '../lib/theme.ts';
+import { BUILT_IN_THEMES } from '../lib/themes.ts';
+import { selectTheme, useThemes } from '../lib/themeStore.ts';
 import type { NavView } from '../lib/workflow.ts';
 import { Badge, Dot, Kbd, ParticipantAvatar, cx } from './ui.tsx';
 
@@ -38,6 +42,7 @@ export interface CommandPaletteProps {
   onSelectTask: (taskId: string) => void;
   onFollowParticipant: (p: RoomParticipant) => void;
   onOpenShare: () => void;
+  onOpenAppearance: () => void;
   onOpenNewMission: () => void;
   onOpenNewTask: () => void;
   onOpenNewProject: () => void;
@@ -47,7 +52,7 @@ export interface CommandPaletteProps {
   onTogglePolicy: (ruleKey: string, nextEnabled: boolean) => void;
 }
 
-type Category = 'Navigation' | 'Actions' | 'Hook Recipes' | 'Tasks' | 'Participants';
+type Category = 'Navigation' | 'Actions' | 'Themes' | 'Hook Recipes' | 'Tasks' | 'Participants';
 
 interface CommandItem {
   id: string;
@@ -61,7 +66,7 @@ interface CommandItem {
   run: () => void;
 }
 
-const CATEGORY_ORDER: Category[] = ['Navigation', 'Actions', 'Tasks', 'Participants', 'Hook Recipes'];
+const CATEGORY_ORDER: Category[] = ['Navigation', 'Actions', 'Tasks', 'Participants', 'Hook Recipes', 'Themes'];
 
 /** Scores a fuzzy match (exact > prefix > word boundary > subsequence). Returns -1 for no match. */
 function fuzzyScore(query: string, target: string): number {
@@ -119,6 +124,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectTask,
   onFollowParticipant,
   onOpenShare,
+  onOpenAppearance,
   onOpenNewMission,
   onOpenNewTask,
   onOpenNewProject,
@@ -127,6 +133,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onTestApprovalGate,
   onTogglePolicy,
 }) => {
+  const themes = useThemes();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -189,6 +196,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       icon: <Share2 className="h-4 w-4" />,
       run: onOpenShare,
     });
+    items.push({
+      id: 'action:appearance',
+      category: 'Actions',
+      label: 'Appearance',
+      sublabel: `Change or import a theme · ${themes.active.name}`,
+      keywords: 'appearance theme themes import colours colors dark light mode font vs code',
+      icon: <Palette className="h-4 w-4" />,
+      run: onOpenAppearance,
+    });
+    for (const theme of [...BUILT_IN_THEMES, ...themes.custom]) {
+      items.push({
+        id: `theme:${theme.id}`,
+        category: 'Themes',
+        label: `Theme: ${theme.name}`,
+        sublabel: theme.description,
+        keywords: `theme appearance ${theme.name}`,
+        icon: <span className="temper h-4 w-4 rounded-sm" style={{ '--temper': themeVars(theme)['--temper'] } as React.CSSProperties} />,
+        right: theme.id === themes.active.id ? <Badge className="h-[18px] text-[10px]">Current</Badge> : undefined,
+        run: () => selectTheme(theme),
+      });
+    }
 
     if (hasProject) {
       items.push({
@@ -353,7 +381,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onNavigate,
     onSelectTask,
     onFollowParticipant,
+    themes,
     onOpenShare,
+    onOpenAppearance,
     onOpenNewMission,
     onOpenNewTask,
     onOpenNewProject,
@@ -459,7 +489,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[min(78vh,560px)] w-full max-w-[580px] flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)]"
+        className="flex max-h-[min(78vh,560px)] w-full max-w-[580px] flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-dialog"
         onKeyDown={onKeyDown}
       >
         <h2 id={titleId} className="sr-only">
@@ -520,7 +550,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               return (
                 <React.Fragment key={item.id}>
                   {showHeader && (
-                    <div className="px-2.5 pb-1 pt-2.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-fg-faint first:pt-1">
+                    <div className="px-2.5 pb-1 pt-2.5 text-[10.5px] font-medium text-fg-faint first:pt-1">
                       {item.category}
                     </div>
                   )}

@@ -71,7 +71,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
             )}
           </Field>
           <label className="flex items-center gap-2 text-[12.5px] text-fg-muted">
-            <input type="checkbox" className="accent-[#ededef]" checked={includeInBrief} onChange={(e) => setIncludeInBrief(e.target.checked)} />
+            <input type="checkbox" checked={includeInBrief} onChange={(e) => setIncludeInBrief(e.target.checked)} />
             Include in agent briefs
           </label>
           <Button type="submit" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} busy={busy} disabled={!title.trim() || !body.trim()}>

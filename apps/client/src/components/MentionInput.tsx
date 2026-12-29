@@ -80,7 +80,7 @@ export const MentionInput: React.FC<MentionInputProps> = ({
           role="listbox"
           aria-label="Mention suggestions"
           className={cx(
-            'absolute left-0 right-0 z-40 max-h-52 overflow-y-auto rounded-lg border border-line-strong bg-raised p-1 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.75)]',
+            'absolute left-0 right-0 z-40 max-h-52 overflow-y-auto rounded-lg border border-line-strong bg-raised p-1 shadow-pop',
             dropDirection === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5',
           )}
         >

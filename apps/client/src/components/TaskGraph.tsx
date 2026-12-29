@@ -18,7 +18,7 @@ const COL_GAP = 72;
 const ROW_GAP = 20;
 const PAD = 24;
 
-const EDGE = { idle: '#3a3a41', done: '#46b47e', focus: '#b4b4bb' };
+const EDGE = { idle: 'var(--color-line-hover)', done: 'var(--color-ok)', focus: 'var(--color-brand-light)' };
 
 export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, providers, selectedTaskId, onSelectTask }) => {
   const layout = useMemo(() => {
@@ -109,13 +109,13 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-auto rounded-lg border border-line bg-[radial-gradient(circle,#1d1d21_1px,transparent_1px)] bg-[length:16px_16px]">
+      <div className="overflow-auto rounded-lg border border-line bg-[radial-gradient(circle,var(--color-line)_1px,transparent_1px)] bg-[length:16px_16px]">
         <div className="relative" style={{ width: layout.width, height: layout.height, minWidth: '100%' }}>
           {/* Column labels */}
           {Array.from({ length: layout.columns }, (_, i) => (
             <span
               key={i}
-              className="absolute top-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-fg-faint"
+              className="absolute top-1.5 text-[10.5px] font-medium text-fg-faint"
               style={{ left: PAD + i * (NODE_W + COL_GAP) }}
             >
               {i === 0 ? 'Starts immediately' : `Wave ${i + 1}`}
@@ -172,10 +172,10 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
                 className={cx(
                   'absolute flex flex-col justify-between rounded-lg border bg-surface px-3 py-2.5 text-left transition-[border-color,opacity] duration-150',
                   selected
-                    ? 'border-fg-subtle bg-raised'
+                    ? 'border-brand-light bg-raised'
                     : hasConflict
                       ? 'border-warn/50 hover:border-warn'
-                      : 'border-line-strong hover:border-[#45454d]',
+                      : 'border-line-strong hover:border-line-hover',
                   dim && 'opacity-55',
                 )}
               >

@@ -159,7 +159,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
                   {showBadge && (
                     <span
                       aria-hidden="true"
-                      className="absolute -right-2.5 -top-1.5 min-w-[18px] rounded-full bg-needs px-1 text-center mono text-[10px] font-semibold leading-[16px] text-[#170c04]"
+                      className="absolute -right-2.5 -top-1.5 min-w-[18px] rounded-full bg-needs px-1 text-center mono text-[10px] font-semibold leading-[16px] text-on-needs"
                     >
                       {safeNeedsCount > 99 ? '99+' : safeNeedsCount}
                     </span>
@@ -296,7 +296,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
                       <span className="block truncate text-[11.5px] text-fg-faint">{item.description}</span>
                     </span>
                     {item.id === 'review' && safeNeedsCount > 0 && (
-                      <span className="rounded-full bg-needs px-2 py-0.5 mono text-[10.5px] font-semibold text-[#170c04]">
+                      <span className="rounded-full bg-needs px-2 py-0.5 mono text-[10.5px] font-semibold text-on-needs">
                         {safeNeedsCount > 99 ? '99+' : safeNeedsCount}
                       </span>
                     )}

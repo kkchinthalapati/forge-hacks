@@ -179,11 +179,11 @@ function tokenizeLine(line: string, language: string): Token[] {
 
 const TOKEN_CLASS: Record<Token['kind'], string> = {
   plain: 'text-fg',
-  keyword: 'text-[#8db7ff] font-medium',
-  string: 'text-[#7fd49d]',
+  keyword: 'text-run font-medium',
+  string: 'text-ok',
   comment: 'text-fg-faint italic',
-  number: 'text-[#f2c26e]',
-  tag: 'text-[#e58c8a]',
+  number: 'text-warn',
+  tag: 'text-bad',
 };
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
@@ -1917,7 +1917,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="min-h-0 flex-1 overflow-y-auto bg-[#0b0d13] p-2 mono text-[11.5px] leading-relaxed">
+                    <div className="min-h-0 flex-1 overflow-y-auto bg-canvas p-2 mono text-[11.5px] leading-relaxed">
                       {activeTerminal.truncated && (
                         <div className="mb-1 text-[10.5px] text-warn">[older output truncated]</div>
                       )}

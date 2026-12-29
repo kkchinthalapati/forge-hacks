@@ -179,7 +179,7 @@ const ConflictCard: React.FC<{
                   <button
                     type="button"
                     onClick={() => onSelectTask(t.id)}
-                    className="flex max-w-[320px] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[12.5px] text-fg hover:border-[#40404a]"
+                    className="flex max-w-[320px] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[12.5px] text-fg hover:border-line-hover"
                   >
                     <Dot tone={meta.tone} live={meta.live} />
                     <span className="truncate">{t.title}</span>

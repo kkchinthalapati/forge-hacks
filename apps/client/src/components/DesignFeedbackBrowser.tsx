@@ -934,7 +934,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                       setScreenshotInfo(null);
                     }
                   }}
-                  className="mt-0.5 accent-[#3456d9]"
+                  className="mt-0.5"
                 />
                 <span>
                   I consent to attaching an optional screenshot image (PNG, JPEG, or WebP, max 1.5 MB) to this task&apos;s local feedback record.

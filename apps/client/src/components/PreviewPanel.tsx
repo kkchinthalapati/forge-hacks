@@ -357,7 +357,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
                     type="checkbox"
                     checked={confirmed}
                     onChange={(e) => setConfirmed(e.target.checked)}
-                    className="mt-0.5 accent-[#3456d9]"
+                    className="mt-0.5"
                   />
                   <span>
                     I approve running this command inside this task&apos;s worktree on localhost (<span className="mono text-fg">127.0.0.1</span>).
@@ -618,7 +618,7 @@ export const PreviewPanel: React.FC<PreviewPanelProps> = ({
                 type="checkbox"
                 checked={triggerRepair}
                 onChange={(e) => setTriggerRepair(e.target.checked)}
-                className="accent-[#eb8544]"
+                className="accent-needs"
               />
               <span>
                 Trigger repair attempt <span className="text-fg-subtle">(invalidates current verification and clears manual sign-off)</span>

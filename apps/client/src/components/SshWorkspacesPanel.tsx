@@ -605,7 +605,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                         type="checkbox"
                         checked={confirmed}
                         onChange={(e) => setConfirmed(e.target.checked)}
-                        className="accent-[#eb8544]"
+                        className="accent-needs"
                         disabled={!selected.permissions.allowExec}
                       />
                       <span>I confirm running this command on <code className="mono text-fg">{selected.host}</code> inside the permitted path scope.</span>

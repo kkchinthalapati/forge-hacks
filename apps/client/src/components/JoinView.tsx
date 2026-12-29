@@ -11,12 +11,14 @@ import type {
   ServerEvent,
   WorkspaceSnapshot,
 } from '@forge/protocol';
-import { ArrowRightLeft, ExternalLink, LogOut, Send, Shield, Users } from 'lucide-react';
+import { ArrowRightLeft, ExternalLink, LogOut, Palette, Send, Shield, Users } from 'lucide-react';
 import { useOpenApprovals } from '../lib/approvals.ts';
 import { api, clearGuestSession, getGuestSession, setGuestSession } from '../lib/api.ts';
 import { buildMentionItems } from '../lib/mentions.ts';
 import { hookDecisionMeta, hookEventTone, relativeTime } from '../lib/status.ts';
 import { MentionInput } from './MentionInput.tsx';
+import { AppearanceModal } from './AppearanceModal.tsx';
+import { ForgeMark, Wordmark } from './ForgeMark.tsx';
 import { NeedsYouBanner } from './NeedsYouBanner.tsx';
 import { Badge, Button, Dot, IconButton, ParticipantAvatar, RoleBadge, cx } from './ui.tsx';
 
@@ -48,6 +50,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
   const [conn, setConn] = useState<'connecting' | 'live' | 'offline' | 'kicked'>('connecting');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [showAppearance, setShowAppearance] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const notify = (kind: 'ok' | 'err', text: string) => {
@@ -227,12 +230,9 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
     return (
       <div className="flex min-h-full items-center justify-center bg-canvas px-4 py-10">
         <form onSubmit={submitJoin} className="w-full max-w-sm rounded-lg border border-line-strong bg-surface p-6">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded bg-fg mono text-[12px] font-bold text-canvas">F</span>
-            <span className="text-[14px] font-semibold tracking-[0.02em] text-fg">FORGE Room</span>
-          </div>
+          <Wordmark suffix="Room" />
 
-          <h1 className="mt-5 text-[18px] font-semibold text-fg">Join a live session</h1>
+          <h1 className="headline mt-7 text-[24px] leading-tight text-fg">Join a live session</h1>
           <p className="mt-1 text-[12.5px] leading-relaxed text-fg-subtle">
             Watch the agents work and approve their requests from here.
           </p>
@@ -304,7 +304,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
       {/* Sticky mobile header */}
       <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] backdrop-blur sm:px-4 sm:pb-3 sm:pt-[calc(0.75rem+env(safe-area-inset-top))]">
         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas">F</span>
+          <ForgeMark size={28} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="truncate mono text-[12px] font-semibold text-fg sm:text-[12.5px]">{room?.roomCode ?? 'FORGE'}</span>
@@ -321,6 +321,9 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
           <Button variant="secondary" className="h-9" aria-label="Open desktop view" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
             <span className="hidden sm:inline">Full app</span>
           </Button>
+          <IconButton label="Appearance" className="h-9 w-9" onClick={() => setShowAppearance(true)}>
+            <Palette className="h-4 w-4" />
+          </IconButton>
           <IconButton label="Leave room" className="h-9 w-9" onClick={leave}>
             <LogOut className="h-4 w-4" />
           </IconButton>
@@ -342,7 +345,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
 
         {/* Connected Avatars */}
         <section className="rounded-lg border border-line bg-surface p-3.5">
-          <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">
+          <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-medium text-fg-faint">
             <Users className="h-3.5 w-3.5" />
             In this room ({participants.length})
           </div>
@@ -443,11 +446,13 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
         </div>
       )}
 
+      {showAppearance && <AppearanceModal onClose={() => setShowAppearance(false)} notify={notify} />}
+
       {toast && (
         <div
           role={toast.kind === 'err' ? 'alert' : 'status'}
           className={cx(
-            'fixed left-4 right-4 z-50 mx-auto max-w-md rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)]',
+            'fixed left-4 right-4 z-50 mx-auto max-w-md rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-pop',
             isViewer ? 'bottom-4' : 'bottom-[calc(5rem+env(safe-area-inset-bottom))]',
             toast.kind === 'ok' ? 'text-fg' : 'text-bad',
           )}

@@ -152,7 +152,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
           <div className={cx('flex flex-col gap-2.5', compact ? 'p-3' : 'px-5 py-3')}>
             <div className="flex items-center gap-2.5">
               {waiting.length > 0 && <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-needs animate-needs-ring" aria-hidden="true" />}
-              <h2 className="text-[15px] font-semibold text-fg">{heading}</h2>
+              <h2 className="headline text-[17px] text-fg">{heading}</h2>
               {isViewer ? (
                 <Badge tone="neutral" className="ml-auto">
                   Read-only viewer

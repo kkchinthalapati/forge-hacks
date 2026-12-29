@@ -3,7 +3,9 @@ import type { Mission, Project, ProviderInfo } from '@forge/protocol';
 import { Check, FolderGit2 } from 'lucide-react';
 import { api, ApiError, type OnboardingGoal, type OnboardingPreferences, type OnboardingRole, type OnboardingStatus, type OnboardingStep } from '../lib/api.ts';
 import { applyPersonalization, downloadJson } from '../lib/personalization.ts';
-import { FormError, Wordmark } from './AuthGate.tsx';
+import { FormError } from './AuthGate.tsx';
+import { BrandScene } from './BrandScene.tsx';
+import { Wordmark } from './ForgeMark.tsx';
 import { EMPTY_MISSION, EXAMPLE_MISSION, MissionFields, ProjectFields, splitCriteria } from './Modals.tsx';
 import { Badge, Button, Field, cx } from './ui.tsx';
 
@@ -51,8 +53,8 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
   };
 
   return (
-    <main className="flex h-full overflow-y-auto p-6">
-      <div className={cx("m-auto w-full py-4", step === 'preferences' ? "max-w-2xl" : "max-w-lg")}>
+    <BrandScene>
+      <div className={cx('m-auto w-full py-4', step === 'preferences' ? 'max-w-2xl' : 'max-w-lg')}>
         <Wordmark />
 
         <ol className="mt-7 grid grid-cols-4 gap-2" aria-label="Setup progress">
@@ -65,7 +67,7 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
                 aria-current={current ? 'step' : undefined}
                 className={cx(
                   'border-t-2 pt-2 text-[11.5px]',
-                  current ? 'border-fg text-fg' : done ? 'border-ok text-fg-subtle' : 'border-line-strong text-fg-subtle',
+                  current ? 'border-brand-light text-fg' : done ? 'border-ok text-fg-subtle' : 'border-line-strong text-fg-subtle',
                 )}
               >
                 <span className="flex items-center gap-1">
@@ -100,7 +102,7 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
           )}
         </div>
       </div>
-    </main>
+    </BrandScene>
   );
 };
 
@@ -140,7 +142,7 @@ const StepForm: React.FC<{
         if (canSubmit) void run('submit', onSubmit);
       }}
     >
-      <h1 className="text-[20px] font-semibold tracking-tight text-fg">{title}</h1>
+      <h1 className="headline text-[26px] leading-tight text-fg">{title}</h1>
       <p className="mt-1.5 text-[13px] leading-relaxed text-fg-subtle">{body}</p>
       <div className="mt-6 space-y-4">{children}</div>
       {error && (
@@ -272,7 +274,7 @@ const Choice: React.FC<{ label:string; value:string; options:Array<{id:string;la
 );
 const Toggle: React.FC<{ label:string; body:string; checked:boolean; onChange:(v:boolean)=>void }> = ({label,body,checked,onChange}) => (
   <label className="flex cursor-pointer items-start gap-2.5 py-1.5">
-    <input type="checkbox" className="mt-0.5 accent-[#f0f0f3]" checked={checked} onChange={(e)=>onChange(e.target.checked)} />
+    <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e)=>onChange(e.target.checked)} />
     <span><span className="block text-[12.5px] font-medium text-fg">{label}</span>
     <span className="block text-[12px] text-fg-subtle">{body}</span></span>
   </label>
@@ -306,7 +308,7 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
         <div className="grid gap-2 sm:grid-cols-2">
           {ROLES.map((r) => (
             <label key={r.id} className={cx('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5', draft.role === r.id ? 'border-fg-subtle bg-raised' : 'border-line-strong hover:bg-raised')}>
-              <input type="radio" name="role" className="mt-0.5 accent-[#f0f0f3]" checked={draft.role === r.id} onChange={() => set('role', r.id)} />
+              <input type="radio" name="role" className="mt-0.5" checked={draft.role === r.id} onChange={() => set('role', r.id)} />
               <span><span className="block text-[13px] font-medium text-fg">{r.label}</span>
               <span className="mt-0.5 block text-[12px] text-fg-subtle">{r.body}</span></span>
             </label>
@@ -336,7 +338,7 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
           <div className="divide-y divide-line rounded-lg border border-line-strong">
             {providers.map((p) => (
               <label key={p.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-raised">
-                <input type="checkbox" className="accent-[#f0f0f3]" checked={draft.providers.includes(p.id)} onChange={() => toggleIn('providers', p.id)} />
+                <input type="checkbox" checked={draft.providers.includes(p.id)} onChange={() => toggleIn('providers', p.id)} />
                 <span className="flex-1 text-fg">{p.name}</span>
                 <Badge tone={p.installed ? 'ok' : 'faint'}>{p.installed ? 'Installed' : 'Not installed'}</Badge>
               </label>
@@ -389,7 +391,7 @@ const ProjectStep: React.FC<{ projects: Project[]; onProject: (p: Project) => vo
                 <input
                   type="radio"
                   name="existing-project"
-                  className="accent-[#f0f0f3]"
+                 
                   checked={existing?.id === p.id}
                   onChange={() => {
                     setExistingId(p.id);

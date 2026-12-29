@@ -80,12 +80,16 @@ For the exact click-by-click video script, see [docs/DEMO.md](docs/DEMO.md).
 ```bash
 npm run dev            # Run Fastify host + Vite client concurrently
 npm run typecheck      # Strict TypeScript check across all workspaces
-npm test               # Full host unit, integration, Git, auth & security tests
+npm test               # Full host unit, integration, Git, auth & security tests, plus client theme tests
 npm run build          # Production build of Mission Control client
 npm run test:e2e       # Playwright E2E mutation walkthrough against a live host
 npm run security:scan  # Zero-dependency secret & forbidden-file check
 node scripts/generate-release-manifest.mjs --dry-run
 ```
+
+## Themes
+
+Seven built-in themes, plus import for your own or any VS Code colour theme. Open **Appearance** from the sidebar. See [docs/BRAND.md](docs/BRAND.md) for the theme format and brand rules.
 
 ## Architecture
 
