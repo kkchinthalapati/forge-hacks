@@ -21,6 +21,7 @@ import type {
   JoinRoomResponse,
   MergeTaskRequest,
   Mission,
+  MissionRecord,
   ParticipantStatus,
   PlanPreview,
   PreviewCommandDiscovery,
@@ -342,6 +343,8 @@ export const api = {
     req<AuditVerifyResponse>('GET', `/api/hooks/audit/verify${queryString({ projectId })}`),
   getCloudStatus: () => req<CloudBrainStatusResponse>('GET', '/api/cloud/status'),
   flushCloud: () => req<{ flushed: number; remaining: number; skipped: boolean; error?: string }>('POST', '/api/cloud/flush'),
+
+  getMissionRecord: (id: string) => req<MissionRecord>('GET', `/api/missions/${encodeURIComponent(id)}/record`),
 
   // Multiplayer Room & Presence
   getRoom: () => req<RoomState>('GET', '/api/room'),
