@@ -258,6 +258,7 @@ async function main() {
 
     // 6. Plugins: verify API v1.0.0 & Audit History tab
     console.log('[e2e] 6/8 Plugins');
+    await page.getByRole('button', { name: /^Labs/ }).click();
     await page.getByRole('button', { name: /^Plugins$/i }).click();
     await page.waitForSelector('text=API v1.0.0', { timeout: 10000 });
     await page.getByRole('tab', { name: /Audit History/i }).click();

@@ -186,9 +186,13 @@ describe('PR 2 CLI adapters, version probing & custom API env passthrough', () =
     expect(codex.briefArgs?.(prompt)).not.toContain('--dangerously-bypass-approvals-and-sandbox');
 
     const claude = findProvider('claude')!;
+    const rules = (rule: string) => (process.platform === 'win32' ? `Bash(${rule}),PowerShell(${rule})` : `Bash(${rule})`);
     expect(claude.supportsBriefArg).toBe(true);
-    expect(claude.briefArgs?.(prompt)).toEqual(['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools=Bash(forge:*)']);
+    expect(claude.briefArgs?.(prompt)).toEqual(['-p', prompt, '--permission-mode', 'acceptEdits', `--allowedTools=${rules('forge:*')}`]);
     expect(claude.briefArgs?.(prompt)).not.toContain('--dangerously-skip-permissions');
+    // The project's own checks are allowed exactly; anything that could widen the rule is dropped.
+    expect(claude.briefArgs?.(prompt, ['npm test', 'npm test', 'a),Bash(rm:*', 'npm run *', 'npm test && rm -rf x']).at(-1))
+      .toBe(`--allowedTools=${rules('forge:*')},${rules('npm test')}`);
 
     const gemini = findProvider('gemini')!;
     expect(gemini.supportsBriefArg).toBe(true);

@@ -39,7 +39,7 @@ interface TaskInspectorProps {
 
 const Section: React.FC<{ label: string; children: React.ReactNode; className?: string }> = ({ label, children, className }) => (
   <section className={cx('border-t border-line px-4 py-3.5', className)}>
-    <h4 className="mb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">{label}</h4>
+    <h4 className="mb-2 text-[12px] font-medium text-fg-faint">{label}</h4>
     {children}
   </section>
 );
@@ -134,11 +134,11 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
     <aside
       ref={asideRef}
       data-inspector
-      className="fixed inset-y-0 right-0 z-30 flex w-full max-w-[360px] shrink-0 flex-col border-l border-line bg-surface shadow-2xl lg:static lg:z-auto lg:w-[340px] lg:max-w-none lg:shadow-none"
+      className="fixed inset-y-0 right-0 z-30 flex w-full max-w-[360px] shrink-0 flex-col border-l border-line bg-surface shadow-dialog lg:static lg:z-auto lg:w-[340px] lg:max-w-none lg:shadow-none"
       aria-label="Task details"
     >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 px-4">
-        <span className="mono text-[11px] text-fg-faint">task {shortId(task.id)}</span>
+      <div className="flex h-14 shrink-0 items-center justify-between gap-2 px-4">
+        <span className="mono text-[12px] text-fg-faint">task {shortId(task.id)}</span>
         <div className="flex items-center gap-0.5">
           {editable && (
             <IconButton label="Edit task" onClick={() => onEdit(task)}>
@@ -153,20 +153,20 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
 
       <div className="flex-1 overflow-y-auto">
         <div className="px-4 pb-4">
-          <h3 className="text-[14px] font-semibold leading-snug text-fg">{task.title}</h3>
+          <h3 className="headline text-[26px] leading-[1.05] text-fg">{task.title}</h3>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <StatusBadge meta={meta} />
             {isSim && <SimulatorBadge />}
             {isStale && <Badge tone="bad">Stale evidence</Badge>}
             {task.attempts > 0 && (
-              <span className="mono text-[11px] text-fg-subtle">
+              <span className="mono text-[12px] text-fg-subtle">
                 attempt {task.attempts}/{task.maxAttempts}
               </span>
             )}
           </div>
-          <p className="mt-2 text-[12px] text-fg-subtle">{meta.hint}</p>
+          <p className="mt-2 text-[13px] text-fg-subtle">{meta.hint}</p>
           {task.description && task.description !== task.title && (
-            <p className="mt-3 whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg-muted">{task.description}</p>
+            <p className="mt-3 whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg-muted">{task.description}</p>
           )}
 
           {/* Primary actions */}
@@ -231,7 +231,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
         </div>
 
         {task.error && (
-          <div className="mx-4 mb-4 flex gap-2 rounded-md border border-bad/25 bg-bad/[0.07] p-3 text-[12px] leading-relaxed text-fg-muted">
+          <div className="mx-4 mb-4 flex gap-2 rounded-md border border-bad/25 bg-bad/[0.07] p-3 text-[13px] leading-relaxed text-fg-muted">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-bad" />
             <span className="break-words">{task.error}</span>
           </div>
@@ -239,13 +239,13 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
 
         {task.summary && (
           <Section label="Agent summary">
-            <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg-muted">{task.summary}</p>
+            <p className="whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg-muted">{task.summary}</p>
           </Section>
         )}
 
         <Section label="Agent">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="text-[12px] text-fg-muted">{selectedProvider?.name ?? task.providerId}</span>
+            <span className="text-[13px] text-fg-muted">{selectedProvider?.name ?? task.providerId}</span>
             <ReadinessBadge provider={selectedProvider} />
           </div>
           <select
@@ -264,17 +264,17 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
               const rm = providerReadinessMeta(p);
               return (
                 <option key={p.id} value={p.id}>
-                  {p.name} — {rm.label}
+                  {p.name} · {rm.label}
                 </option>
               );
             })}
           </select>
           {isSim && (
-            <p className="mt-1.5 text-[11.5px] text-warn">
-              SIMULATED provider — runs scripted demo output, not real AI execution.
+            <p className="mt-1.5 text-[12px] text-warn">
+              SIMULATED provider: runs scripted demo output, not real AI execution.
             </p>
           )}
-          {providerLocked && <p className="mt-1.5 text-[11.5px] text-fg-subtle">Locked once an agent has started work on this task.</p>}
+          {providerLocked && <p className="mt-1.5 text-[12px] text-fg-subtle">Locked once an agent has started work on this task.</p>}
         </Section>
 
         <Section label="Owned files">
@@ -285,13 +285,13 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
               ))}
             </div>
           ) : (
-            <p className="text-[12px] text-warn">No file scope — any change will fail the scope check.</p>
+            <p className="text-[13px] text-warn">No file scope. Any change will fail the scope check.</p>
           )}
         </Section>
 
         {(deps.length > 0 || dependents.length > 0) && (
           <Section label="Dependencies">
-            <ul className="space-y-1.5 text-[12.5px]">
+            <ul className="space-y-1.5 text-[13.5px]">
               {deps.map((d) => (
                 <DepRow key={d.id} prefix="Waits for" task={d} onSelect={onSelectTask} />
               ))}
@@ -306,7 +306,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
           <Section label="Acceptance criteria">
             <ul className="space-y-1.5">
               {task.acceptanceCriteria.map((c) => (
-                <li key={c.id} className="flex items-start gap-2 text-[12.5px] text-fg-muted">
+                <li key={c.id} className="flex items-start gap-2 text-[13.5px] text-fg-muted">
                   {c.status === 'passed' ? (
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ok" />
                   ) : c.status === 'failed' ? (
@@ -323,7 +323,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
 
         {liveChecks.length > 0 && task.status === 'verifying' && (
           <Section label="Live verification">
-            <ul className="space-y-1.5 text-[12px]">
+            <ul className="space-y-1.5 text-[13px]">
               {liveChecks.map((lc) => {
                 const cm = checkStatusMeta(lc.status);
                 return (
@@ -332,7 +332,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
                       <Dot tone={cm.tone} live={lc.status === 'running'} />
                       <span className="truncate">{lc.checkName}</span>
                     </span>
-                    <span className="mono text-[10.5px] text-fg-faint">{cm.label}</span>
+                    <span className="mono text-[11px] text-fg-faint">{cm.label}</span>
                   </li>
                 );
               })}
@@ -345,13 +345,13 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('review', task.id)}
-              className="flex w-full flex-col gap-1.5 rounded-md border border-line bg-canvas px-3 py-2 text-left text-[12px] hover:border-line-strong"
+              className="flex w-full flex-col gap-1.5 rounded-md border border-line bg-canvas px-3 py-2 text-left text-[13px] hover:border-line-strong"
             >
               <div className="flex items-center justify-between gap-2">
                 <Badge tone={overallMeta.tone}>{overallMeta.label}</Badge>
-                <span className="text-[11px] text-fg-subtle">{relativeTime(report.completedAt)}</span>
+                <span className="text-[12px] text-fg-subtle">{relativeTime(report.completedAt)}</span>
               </div>
-              <div className="flex items-center justify-between gap-2 mono text-[11px] text-fg-subtle">
+              <div className="flex items-center justify-between gap-2 mono text-[12px] text-fg-subtle">
                 <span>{report.checks.filter((c) => c.status === 'passed').length}/{report.checks.length} passed</span>
                 {report.contentDigest && <span>digest {truncateHash(report.contentDigest, 8)}</span>}
               </div>
@@ -361,15 +361,15 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
 
         {task.branchName && (
           <Section label="Worktree">
-            <dl className="space-y-1 text-[12px]">
+            <dl className="space-y-1 text-[13px]">
               <div className="flex justify-between gap-3">
                 <dt className="text-fg-subtle">Branch</dt>
-                <dd className="truncate mono text-[11px] text-fg-muted">{task.branchName}</dd>
+                <dd className="truncate mono text-[12px] text-fg-muted">{task.branchName}</dd>
               </div>
               {task.mergedCommit && (
                 <div className="flex justify-between gap-3">
                   <dt className="text-fg-subtle">Merged at</dt>
-                  <dd className="mono text-[11px] text-ok">{task.mergedCommit.slice(0, 10)}</dd>
+                  <dd className="mono text-[12px] text-ok">{task.mergedCommit.slice(0, 10)}</dd>
                 </div>
               )}
             </dl>
@@ -380,12 +380,12 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
           <Section label="Recent messages">
             <ul className="space-y-2.5">
               {taskMessages.map((m) => (
-                <li key={m.id} className="text-[12px]">
+                <li key={m.id} className="text-[13px]">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-medium text-fg-muted">
                       {m.fromName} <span className="font-normal text-fg-faint">· {m.kind}</span>
                     </span>
-                    <span className="shrink-0 text-[11px] text-fg-faint">{relativeTime(m.createdAt)}</span>
+                    <span className="shrink-0 text-[12px] text-fg-faint">{relativeTime(m.createdAt)}</span>
                   </div>
                   <p className="mt-0.5 whitespace-pre-wrap break-words leading-relaxed text-fg-subtle">{m.body}</p>
                 </li>
@@ -409,7 +409,7 @@ export const TaskInspector: React.FC<TaskInspectorProps> = ({
               placeholder="Send guidance or @mention…"
               ariaLabel="Send guidance to the agent"
             />
-            <Button type="submit" size="md" variant="secondary" busy={sending} disabled={!msg.trim()} aria-label="Send" className="w-8 px-0">
+            <Button type="submit" size="md" variant="secondary" busy={sending} disabled={!msg.trim()} aria-label="Send" className="w-9 !px-0">
               {!sending && <Send className="h-3.5 w-3.5" />}
             </Button>
           </div>
@@ -423,11 +423,11 @@ const DepRow: React.FC<{ prefix: string; task: Task; onSelect: (id: string) => v
   const meta = taskStatusMeta(task.status);
   return (
     <li className="flex items-center gap-2">
-      <span className="w-[62px] shrink-0 text-[11.5px] text-fg-faint">{prefix}</span>
+      <span className="w-[62px] shrink-0 text-[12px] text-fg-faint">{prefix}</span>
       <button type="button" onClick={() => onSelect(task.id)} className="min-w-0 flex-1 truncate text-left text-fg-muted hover:text-fg">
         {task.title}
       </button>
-      <StatusBadge meta={meta} className="h-[18px] text-[10px]" />
+      <StatusBadge meta={meta} className="h-[18px] text-[11px]" />
     </li>
   );
 };

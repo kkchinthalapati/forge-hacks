@@ -5,6 +5,7 @@ import {
   Code2,
   Eye,
   GitPullRequest,
+  LayoutList,
   Menu,
   Plug,
   Server,
@@ -15,6 +16,7 @@ import {
 import { cx } from './ui.tsx';
 
 export type MobileCompanionTab =
+  | 'mission'
   | 'review'
   | 'collab'
   | 'workbench'
@@ -24,7 +26,8 @@ export type MobileCompanionTab =
   | 'ssh';
 
 export interface MobileCompanionBarProps {
-  activeTab: MobileCompanionTab;
+  /** Null when the open view has no tab here. */
+  activeTab: MobileCompanionTab | null;
   onSelectTab: (tab: MobileCompanionTab) => void;
   /** Live count of pending approvals / Needs You items. */
   needsYouCount?: number;
@@ -48,16 +51,17 @@ interface NavItem {
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
+  { id: 'mission', label: 'Mission', description: 'Live board and next step', icon: LayoutList },
   { id: 'review', label: 'Review', description: 'Mission review, diffs & approvals', icon: GitPullRequest },
   { id: 'collab', label: 'Collab', description: 'Shared IDE, comments & team', icon: Users },
   { id: 'workbench', label: 'Workbench', description: 'Editor, terminal & Git workflows', icon: Code2 },
   { id: 'agents', label: 'Agents', description: 'Fleet sessions & orchestration', icon: Bot },
   { id: 'preview', label: 'Preview', description: 'App preview & design feedback', icon: Eye },
-  { id: 'plugins', label: 'Plugins', description: 'Extensions & permissions', icon: Plug },
-  { id: 'ssh', label: 'SSH', description: 'Remote SSH workspaces', icon: Server },
+  { id: 'plugins', label: 'Plugins', description: 'Labs: sandboxed extensions', icon: Plug },
+  { id: 'ssh', label: 'SSH', description: 'Labs: remote workspaces', icon: Server },
 ];
 
-const PRIMARY_IDS: readonly MobileCompanionTab[] = ['review', 'collab', 'workbench', 'agents'];
+const PRIMARY_IDS: readonly MobileCompanionTab[] = ['mission', 'review', 'collab', 'agents'];
 
 export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
   activeTab,
@@ -118,7 +122,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
             role="status"
             aria-live="polite"
             className={cx(
-              'flex items-center justify-center gap-2 border-t px-3 py-1.5 text-[12px] font-medium',
+              'flex items-center justify-center gap-2 border-t px-3 py-1.5 text-[13px] font-medium',
               isOffline
                 ? 'border-bad/40 bg-bad/15 text-bad'
                 : 'border-warn/40 bg-warn/15 text-warn',
@@ -127,7 +131,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
             <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               {isOffline
-                ? 'Offline — changes may not sync until connection resumes'
+                ? 'Offline. Changes may not sync until connection resumes'
                 : 'Reconnecting to FORGE host…'}
             </span>
           </div>
@@ -150,7 +154,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
                 aria-label={showBadge ? `${item.label} (${safeNeedsCount} awaiting review)` : item.label}
                 onClick={() => (id === 'review' ? handleQuickReviewJump() : onSelectTab(id))}
                 className={cx(
-                  'relative flex min-h-[52px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-run',
+                  'relative flex min-h-[52px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-run',
                   active ? 'text-fg' : 'text-fg-subtle hover:bg-hover/60 hover:text-fg-muted',
                 )}
               >
@@ -159,7 +163,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
                   {showBadge && (
                     <span
                       aria-hidden="true"
-                      className="absolute -right-2.5 -top-1.5 min-w-[18px] rounded-full bg-needs px-1 text-center mono text-[10px] font-semibold leading-[16px] text-[#170c04]"
+                      className="absolute -right-2.5 -top-1.5 min-w-[18px] rounded-full bg-needs px-1 text-center mono text-[11px] font-semibold leading-[16px] text-on-needs"
                     >
                       {safeNeedsCount > 99 ? '99+' : safeNeedsCount}
                     </span>
@@ -184,8 +188,8 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
             aria-label="Open all views menu"
             onClick={() => setDrawerOpen(true)}
             className={cx(
-              'relative flex min-h-[52px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[11px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-run',
-              !PRIMARY_IDS.includes(activeTab)
+              'relative flex min-h-[52px] min-w-[44px] flex-1 flex-col items-center justify-center gap-1 rounded-md px-1 py-1.5 text-[12px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-run',
+              !(activeTab && PRIMARY_IDS.includes(activeTab))
                 ? 'text-fg'
                 : 'text-fg-subtle hover:bg-hover/60 hover:text-fg-muted',
             )}
@@ -199,7 +203,7 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
       {/* Bottom Sheet Drawer */}
       {drawerOpen && (
         <div
-          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/65"
+          className="fixed inset-0 z-50 flex flex-col justify-end bg-black/45"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) {
               setDrawerOpen(false);
@@ -213,16 +217,16 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
             role="dialog"
             aria-modal="true"
             aria-labelledby={titleId}
-            className="max-h-[82vh] overflow-y-auto rounded-t-2xl border-t border-line-strong bg-surface pb-[calc(16px+env(safe-area-inset-bottom))] shadow-[0_-16px_48px_rgba(0,0,0,0.6)]"
+            className="max-h-[82vh] overflow-y-auto rounded-t-lg border-t border-line-strong bg-surface pb-[calc(16px+env(safe-area-inset-bottom))] shadow-dialog"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
               <div className="min-w-0">
-                <h2 id={titleId} className="text-[14px] font-semibold text-fg">
+                <h2 id={titleId} className="text-[15px] font-semibold text-fg">
                   Switch workspace view
                 </h2>
                 {(currentUserName || role) && (
-                  <p className="mt-0.5 truncate text-[12px] text-fg-subtle">
+                  <p className="mt-0.5 truncate text-[13px] text-fg-subtle">
                     {currentUserName ?? 'Signed in'}
                     {role ? ` · ${role}` : ''}
                   </p>
@@ -258,13 +262,13 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
                     className={cx('h-4 w-4 shrink-0', safeNeedsCount > 0 ? 'text-needs' : 'text-fg-subtle')}
                     aria-hidden="true"
                   />
-                  <span className="text-[13px] font-medium">
+                  <span className="text-[14px] font-medium">
                     {safeNeedsCount > 0
-                      ? `Needs you — ${safeNeedsCount} pending item${safeNeedsCount === 1 ? '' : 's'}`
+                      ? `Needs you: ${safeNeedsCount} pending item${safeNeedsCount === 1 ? '' : 's'}`
                       : 'Open Mission Review'}
                   </span>
                 </span>
-                <span className="mono text-[11px] font-medium text-fg-subtle">Jump</span>
+                <span className="mono text-[12px] font-medium text-fg-subtle">Jump</span>
               </button>
             </div>
 
@@ -292,11 +296,11 @@ export const MobileCompanionBar: React.FC<MobileCompanionBarProps> = ({
                       aria-hidden="true"
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-medium">{item.label}</span>
-                      <span className="block truncate text-[11.5px] text-fg-faint">{item.description}</span>
+                      <span className="block text-[14px] font-medium">{item.label}</span>
+                      <span className="block truncate text-[12px] text-fg-faint">{item.description}</span>
                     </span>
                     {item.id === 'review' && safeNeedsCount > 0 && (
-                      <span className="rounded-full bg-needs px-2 py-0.5 mono text-[10.5px] font-semibold text-[#170c04]">
+                      <span className="rounded-full bg-needs px-2 py-0.5 mono text-[11px] font-semibold text-on-needs">
                         {safeNeedsCount > 99 ? '99+' : safeNeedsCount}
                       </span>
                     )}

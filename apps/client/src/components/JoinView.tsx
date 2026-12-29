@@ -11,12 +11,14 @@ import type {
   ServerEvent,
   WorkspaceSnapshot,
 } from '@forge/protocol';
-import { ArrowRightLeft, ExternalLink, LogOut, Send, Shield, Users } from 'lucide-react';
+import { ArrowRightLeft, ExternalLink, LogOut, Palette, Send } from 'lucide-react';
 import { useOpenApprovals } from '../lib/approvals.ts';
 import { api, clearGuestSession, getGuestSession, setGuestSession } from '../lib/api.ts';
 import { buildMentionItems } from '../lib/mentions.ts';
 import { hookDecisionMeta, hookEventTone, relativeTime } from '../lib/status.ts';
 import { MentionInput } from './MentionInput.tsx';
+import { AppearanceModal } from './AppearanceModal.tsx';
+import { ForgeMark, Wordmark } from './ForgeMark.tsx';
 import { NeedsYouBanner } from './NeedsYouBanner.tsx';
 import { Badge, Button, Dot, IconButton, ParticipantAvatar, RoleBadge, cx } from './ui.tsx';
 
@@ -48,6 +50,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
   const [conn, setConn] = useState<'connecting' | 'live' | 'offline' | 'kicked'>('connecting');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [showAppearance, setShowAppearance] = useState(false);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const notify = (kind: 'ok' | 'err', text: string) => {
@@ -226,24 +229,21 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
   if (!session) {
     return (
       <div className="flex min-h-full items-center justify-center bg-canvas px-4 py-10">
-        <form onSubmit={submitJoin} className="w-full max-w-sm rounded-lg border border-line-strong bg-surface p-6">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded bg-fg mono text-[12px] font-bold text-canvas">F</span>
-            <span className="text-[14px] font-semibold tracking-[0.02em] text-fg">FORGE Room</span>
-          </div>
+        <form onSubmit={submitJoin} className="w-full max-w-sm">
+          <Wordmark suffix="Room" />
 
-          <h1 className="mt-5 text-[18px] font-semibold text-fg">Join a live session</h1>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-fg-subtle">
+          <h1 className="headline mt-8 text-[42px] leading-[0.98] text-fg">Join a live session</h1>
+          <p className="mt-1 text-[15px] leading-relaxed text-fg-muted">
             Watch the agents work and approve their requests from here.
           </p>
 
           {joinError && (
-            <p className="mt-4 rounded-md border border-bad/30 bg-bad/10 px-3 py-2 text-[12px] text-bad">{joinError}</p>
+            <p className="mt-4 rounded-md border border-bad/30 bg-bad/10 px-3 py-2 text-[13px] text-bad">{joinError}</p>
           )}
 
           <div className="mt-5 space-y-3.5">
             <div>
-              <label htmlFor="join-name" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+              <label htmlFor="join-name" className="mb-1.5 block text-[13px] font-medium text-fg-muted">
                 Your name
               </label>
               <input
@@ -258,12 +258,12 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             </div>
 
             <div>
-              <label htmlFor="join-code" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+              <label htmlFor="join-code" className="mb-1.5 block text-[13px] font-medium text-fg-muted">
                 Room code
               </label>
               <input
                 id="join-code"
-                className="field h-11 mono text-[16px] uppercase tracking-[0.12em]"
+                className="field h-11 mono text-[16px]"
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                 autoComplete="off"
@@ -273,11 +273,11 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             </div>
 
             {joinToken ? (
-              <p className="rounded-md border border-ok/25 bg-ok/10 px-3 py-1.5 text-[11.5px] text-ok">
+              <p className="rounded-md border border-ok/25 bg-ok/10 px-3 py-1.5 text-[12px] text-ok">
                 Your invite is ready. Add your name to join.
               </p>
             ) : (
-              <p className="rounded-md border border-line bg-raised px-3 py-1.5 text-[11.5px] text-fg-subtle">
+              <p className="rounded-md border border-line bg-raised px-3 py-1.5 text-[12px] text-fg-subtle">
                 The code alone isn't enough. Scan the QR code or open the invite link from the host's Share room window.
               </p>
             )}
@@ -285,7 +285,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             <Button
               type="submit"
               variant="primary"
-              className="mt-1 h-11 w-full text-[14px]"
+              className="mt-1 h-11 w-full text-[15px]"
               busy={joining}
               disabled={!displayName.trim() || !joinToken.trim()}
             >
@@ -304,13 +304,13 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
       {/* Sticky mobile header */}
       <header className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-surface/95 px-3 pb-2.5 pt-[calc(0.625rem+env(safe-area-inset-top))] backdrop-blur sm:px-4 sm:pb-3 sm:pt-[calc(0.75rem+env(safe-area-inset-top))]">
         <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-fg mono text-[11px] font-bold text-canvas">F</span>
+          <ForgeMark size={28} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="truncate mono text-[12px] font-semibold text-fg sm:text-[12.5px]">{room?.roomCode ?? 'FORGE'}</span>
+              <span className="truncate mono text-[13px] font-semibold text-fg sm:text-[13.5px]">{room?.roomCode ?? 'FORGE'}</span>
               <RoleBadge role={session.role} />
             </div>
-            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-faint">
+            <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-faint">
               <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
               <span className="shrink-0">{conn === 'live' ? 'Live' : conn === 'connecting' ? 'Connecting…' : 'Offline'}</span>
               <span className="truncate">· {session.displayName}</span>
@@ -321,6 +321,9 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
           <Button variant="secondary" className="h-9" aria-label="Open desktop view" icon={<ExternalLink className="h-3.5 w-3.5" />} onClick={onOpenDesktop}>
             <span className="hidden sm:inline">Full app</span>
           </Button>
+          <IconButton label="Appearance" className="h-9 w-9" onClick={() => setShowAppearance(true)}>
+            <Palette className="h-4 w-4" />
+          </IconButton>
           <IconButton label="Leave room" className="h-9 w-9" onClick={leave}>
             <LogOut className="h-4 w-4" />
           </IconButton>
@@ -341,72 +344,70 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
         </div>
 
         {/* Connected Avatars */}
-        <section className="rounded-lg border border-line bg-surface p-3.5">
-          <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">
-            <Users className="h-3.5 w-3.5" />
+        <section className="border-t-2 border-fg pt-3">
+          <div className="mb-2.5 text-[14px] font-semibold text-fg">
             In this room ({participants.length})
           </div>
           <div className="flex flex-wrap gap-2">
             {participants.map((p) => (
-              <div key={p.id} className="inline-flex items-center gap-2 rounded-full border border-line bg-canvas py-1 pl-1 pr-2.5">
+              <div key={p.id} className="inline-flex items-center gap-2 pr-3">
                 <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
-                <span className="max-w-[120px] truncate text-[12px] text-fg-muted">{p.displayName}</span>
+                <span className="max-w-[120px] truncate text-[13px] text-fg-muted">{p.displayName}</span>
               </div>
             ))}
           </div>
         </section>
 
         {/* Live Hooks & Room Feed */}
-        <section className="rounded-lg border border-line bg-surface">
-          <header className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[12px] font-medium text-fg-muted">
-            <Shield className="h-3.5 w-3.5 text-fg-faint" />
+        <section className="border-t-2 border-fg">
+          <header className="border-b border-line py-2.5 text-[14px] font-semibold text-fg">
             Live feed
           </header>
           {feed.length === 0 ? (
-            <p className="px-4 py-8 text-center text-[12.5px] text-fg-faint">Waiting for live hooks or room messages…</p>
+            <p className="px-4 py-8 text-center text-[13.5px] text-fg-faint">Waiting for live hooks or room messages…</p>
           ) : (
             <ul className="divide-y divide-line">
               {feed.map((entry) => {
                 if (entry.kind === 'hook') {
                   const dec = hookDecisionMeta(entry.data.decision);
                   return (
-                    <li key={entry.id} className="space-y-1 px-4 py-3">
-                      <div className="flex items-center gap-2 text-[11.5px]">
+                    <li key={entry.id} className="space-y-1 py-3">
+                      <div className="flex items-center gap-2 text-[12px]">
                         <Dot tone={hookEventTone(entry.data.eventType)} />
                         <span className="font-medium text-fg">{entry.data.eventType}</span>
-                        <Badge tone={dec.tone} className="h-[18px] mono text-[10px] uppercase">
+                        <Badge tone={dec.tone} className="h-[18px] mono text-[11px]">
                           {dec.label}
                         </Badge>
                         <span className="ml-auto text-fg-faint">{relativeTime(entry.ts)}</span>
                       </div>
-                      <p className="text-[12.5px] leading-relaxed text-fg-muted">{entry.data.summary}</p>
+                      <p className="text-[13.5px] leading-relaxed text-fg-muted">{entry.data.summary}</p>
                     </li>
                   );
                 }
                 if (entry.kind === 'handoff') {
                   return (
-                    <li key={entry.id} className="flex items-start gap-2.5 bg-run/[0.03] px-4 py-3">
+                    <li key={entry.id} className="flex items-start gap-2.5 bg-run/[0.03] py-3">
                       <ArrowRightLeft className="mt-0.5 h-3.5 w-3.5 shrink-0 text-run" />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[11.5px]">
+                        <div className="flex items-center gap-1.5 text-[12px]">
                           <span className="font-medium text-fg">{entry.data.fromName}</span>
                           <span className="text-fg-faint">→</span>
                           <span className="font-medium text-fg">{entry.data.toName}</span>
                           <span className="ml-auto text-fg-faint">{relativeTime(entry.ts)}</span>
                         </div>
-                        <p className="mt-0.5 text-[12.5px] text-fg-muted">{entry.data.summary}</p>
+                        <p className="mt-0.5 text-[13.5px] text-fg-muted">{entry.data.summary}</p>
                       </div>
                     </li>
                   );
                 }
                 return (
-                  <li key={entry.id} className="px-4 py-3">
-                    <div className="flex items-center gap-2 text-[11.5px]">
+                  <li key={entry.id} className="py-3">
+                    <div className="flex items-center gap-2 text-[12px]">
                       <span className="font-medium text-fg">{entry.data.fromName}</span>
                       <span className="text-fg-faint">{entry.data.kind}</span>
                       <span className="ml-auto text-fg-faint">{relativeTime(entry.ts)}</span>
                     </div>
-                    <p className="mt-0.5 text-[12.5px] text-fg-muted">{entry.data.body}</p>
+                    <p className="mt-0.5 text-[13.5px] text-fg-muted">{entry.data.body}</p>
                   </li>
                 );
               })}
@@ -431,7 +432,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             />
             <Button
               variant="primary"
-              className="h-11 w-11 px-0"
+              className="h-11 w-11 !px-0"
               busy={sending}
               disabled={!draft.trim() || !snapshot?.activeProjectId}
               onClick={sendMessage}
@@ -443,11 +444,13 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
         </div>
       )}
 
+      {showAppearance && <AppearanceModal onClose={() => setShowAppearance(false)} notify={notify} />}
+
       {toast && (
         <div
           role={toast.kind === 'err' ? 'alert' : 'status'}
           className={cx(
-            'fixed left-4 right-4 z-50 mx-auto max-w-md rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)]',
+            'fixed left-4 right-4 z-50 mx-auto max-w-md rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[14px] shadow-pop',
             isViewer ? 'bottom-4' : 'bottom-[calc(5rem+env(safe-area-inset-bottom))]',
             toast.kind === 'ok' ? 'text-fg' : 'text-bad',
           )}

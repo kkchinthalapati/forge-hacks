@@ -229,6 +229,9 @@ function sendError(reply: FastifyReply, err: unknown): FastifyReply {
   if (err instanceof GitError) {
     return reply.code(err.statusCode).send({ error: err.message });
   }
+  if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+    return reply.code(404).send({ error: 'File not found' });
+  }
   const message = err instanceof Error ? err.message : 'Internal server error';
   return reply.code(500).send({ error: message });
 }

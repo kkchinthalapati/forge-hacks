@@ -56,6 +56,9 @@ import { OnboardingError, type OnboardingStore } from './verification/onboarding
 import { createAgentsAutoServices, registerAgentsAutoRoutes } from './automation/agentsAutoRoutes.ts';
 import { CredentialStoreError, ProviderCredentialStore } from './runtime/providerCredentials.ts';
 import { findProvider, testProviderConnectivity, type ProviderDef } from './runtime/providers.ts';
+import { buildMissionRecord } from './record/missionRecord.ts';
+import { redactValue } from './runtime/redact.ts';
+import { collectTaskDiffs, renderEvidenceReport } from './record/evidenceReport.ts';
 import { registerCollabIdeRoutes } from './collab/collabIdeRoutes.ts';
 import { CollabIdeService } from './collab/collabIdeStore.ts';
 import { DesignFeedbackService } from './preview/designFeedbackStore.ts';
@@ -718,6 +721,10 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     return roomManager.getRoomState();
   });
 
+  app.get('/api/room/reachable', { preHandler: requireRead }, async () => {
+    return { lanOrigin: lanEnabled ? (roomManager.buildUrls().lanUrls[0] ?? null) : null };
+  });
+
   app.get('/api/room/invite', { preHandler: requireRead }, async () => {
     return { invites: roomManager.getRoomState().invitesSummary };
   });
@@ -972,6 +979,21 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   app.get('/api/missions/:id/plan-preview', { preHandler: requireRead }, async (req) => {
     const { id } = req.params as { id: string };
     return orchestration.getMissionPlanPreview(id);
+  });
+
+  app.get('/api/missions/:id/record', { preHandler: requireRead }, async (req) => {
+    const { id } = req.params as { id: string };
+    const record = buildMissionRecord(orchestration.db, id);
+    if (!record) throw new ForgeError(404, 'Mission not found');
+    return redactValue(record);
+  });
+
+  app.get('/api/missions/:id/evidence', { preHandler: requireRead }, async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const record = buildMissionRecord(orchestration.db, id);
+    if (!record) throw new ForgeError(404, 'Mission not found');
+    const diffs = await collectTaskDiffs(orchestration, record);
+    return reply.type('text/html; charset=utf-8').send(renderEvidenceReport(record, diffs));
   });
 
   app.patch('/api/projects/:id/verify-config', { preHandler: requireHost }, async (req) => {

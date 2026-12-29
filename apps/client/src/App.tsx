@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AgentSession,
   AnchoredComment,
@@ -15,31 +15,7 @@ import type {
   Task,
   WorkspaceSnapshot,
 } from '@forge/protocol';
-import {
-  BookOpen,
-  Bot,
-  CheckCircle2,
-  Code2,
-  Cpu,
-  FileDiff,
-  FolderGit2,
-  FolderPlus,
-  Globe,
-  LayoutList,
-  LogOut,
-  Menu,
-  Network,
-  Plug,
-  Plus,
-  Search,
-  Server,
-  Share2,
-  Shield,
-  ShieldAlert,
-  Users,
-  X,
-  XCircle,
-} from 'lucide-react';
+import { CheckCircle2, Plus, X, XCircle } from 'lucide-react';
 import {
   api,
   ApiError,
@@ -54,67 +30,64 @@ import {
 } from './lib/api.ts';
 import { focusNeedsYou, useOpenApprovals } from './lib/approvals.ts';
 import { applyCachedPersonalization, applyPersonalization } from './lib/personalization.ts';
-import { LIVE_TASK_STATUSES, missionStatusMeta } from './lib/status.ts';
+import { LIVE_TASK_STATUSES, missionStatusMeta, shortTaskTitle } from './lib/status.ts';
 import type { NavView } from './lib/workflow.ts';
-import { TaskGraph } from './components/TaskGraph.tsx';
-import { ReviewPanel } from './components/ReviewPanel.tsx';
-import { FleetPanel } from './components/FleetPanel.tsx';
-import { ContextPanel } from './components/ContextPanel.tsx';
 import { MissionView } from './components/MissionView.tsx';
 import { TaskInspector } from './components/TaskInspector.tsx';
-import { ConflictsPanel } from './components/ConflictsPanel.tsx';
-import { HooksPanel } from './components/HooksPanel.tsx';
-import { CollabIdePanel } from './components/CollabIdePanel.tsx';
-import { WorkbenchPanel } from './components/WorkbenchPanel.tsx';
-import { AgentsAutomationPanel } from './components/AgentsAutomationPanel.tsx';
-import { DesignFeedbackBrowser } from './components/DesignFeedbackBrowser.tsx';
-import { PluginsPanel } from './components/PluginsPanel.tsx';
-import { SshWorkspacesPanel } from './components/SshWorkspacesPanel.tsx';
+import { NAV, navItem } from './components/shell/nav.ts';
+import { Sidebar, type Conn } from './components/shell/Sidebar.tsx';
+import { TopBar } from './components/shell/TopBar.tsx';
+import { Welcome } from './components/shell/Welcome.tsx';
 import { MobileCompanionBar, type MobileCompanionTab } from './components/MobileCompanionBar.tsx';
-import { TaskEditor } from './components/TaskEditor.tsx';
-import { ShareRoomModal } from './components/ShareRoomModal.tsx';
-import { HandoffModal } from './components/HandoffModal.tsx';
 import { CommandPalette } from './components/CommandPalette.tsx';
 import { NeedsYouBanner } from './components/NeedsYouBanner.tsx';
-import { JoinView } from './components/JoinView.tsx';
-import { AuthGate } from './components/AuthGate.tsx';
-import { ForgeMark } from './components/ForgeMark.tsx';
-import { Onboarding } from './components/Onboarding.tsx';
-import { MissionModal, ProjectModal } from './components/Modals.tsx';
-import {
-  Button,
-  Count,
-  Dot,
-  EmptyState,
-  IconButton,
-  PageHeader,
-  ParticipantAvatar,
-  RoleBadge,
-  StatusBadge,
-  cx,
-} from './components/ui.tsx';
+import { Button, EmptyState, PageHeader, cx } from './components/ui.tsx';
+
+// Everything outside the first screen loads on demand.
+const TaskGraph = lazy(() => import('./components/TaskGraph.tsx').then((m) => ({ default: m.TaskGraph })));
+const ReviewPanel = lazy(() => import('./components/ReviewPanel.tsx').then((m) => ({ default: m.ReviewPanel })));
+const FleetPanel = lazy(() => import('./components/FleetPanel.tsx').then((m) => ({ default: m.FleetPanel })));
+const ContextPanel = lazy(() => import('./components/ContextPanel.tsx').then((m) => ({ default: m.ContextPanel })));
+const ConflictsPanel = lazy(() => import('./components/ConflictsPanel.tsx').then((m) => ({ default: m.ConflictsPanel })));
+const HooksPanel = lazy(() => import('./components/HooksPanel.tsx').then((m) => ({ default: m.HooksPanel })));
+const MissionReplay = lazy(() => import('./components/MissionReplay.tsx').then((m) => ({ default: m.MissionReplay })));
+const CollabIdePanel = lazy(() => import('./components/CollabIdePanel.tsx').then((m) => ({ default: m.CollabIdePanel })));
+const WorkbenchPanel = lazy(() => import('./components/WorkbenchPanel.tsx').then((m) => ({ default: m.WorkbenchPanel })));
+const AgentsAutomationPanel = lazy(() => import('./components/AgentsAutomationPanel.tsx').then((m) => ({ default: m.AgentsAutomationPanel })));
+const DesignFeedbackBrowser = lazy(() => import('./components/DesignFeedbackBrowser.tsx').then((m) => ({ default: m.DesignFeedbackBrowser })));
+const PluginsPanel = lazy(() => import('./components/PluginsPanel.tsx').then((m) => ({ default: m.PluginsPanel })));
+const SshWorkspacesPanel = lazy(() => import('./components/SshWorkspacesPanel.tsx').then((m) => ({ default: m.SshWorkspacesPanel })));
+const JoinView = lazy(() => import('./components/JoinView.tsx').then((m) => ({ default: m.JoinView })));
+const AuthGate = lazy(() => import('./components/AuthGate.tsx').then((m) => ({ default: m.AuthGate })));
+const Onboarding = lazy(() => import('./components/Onboarding.tsx').then((m) => ({ default: m.Onboarding })));
+const TaskEditor = lazy(() => import('./components/TaskEditor.tsx').then((m) => ({ default: m.TaskEditor })));
+const ShareRoomModal = lazy(() => import('./components/ShareRoomModal.tsx').then((m) => ({ default: m.ShareRoomModal })));
+const HandoffModal = lazy(() => import('./components/HandoffModal.tsx').then((m) => ({ default: m.HandoffModal })));
+const AppearanceModal = lazy(() => import('./components/AppearanceModal.tsx').then((m) => ({ default: m.AppearanceModal })));
+const MissionModal = lazy(() => import('./components/Modals.tsx').then((m) => ({ default: m.MissionModal })));
+const ProjectModal = lazy(() => import('./components/Modals.tsx').then((m) => ({ default: m.ProjectModal })));
+
+const Loading: React.FC<{ text?: string }> = ({ text = 'Loading…' }) => (
+  <p role="status" className="py-6 text-[14px] text-fg-subtle">
+    {text}
+  </p>
+);
 
 type Toast = { id: number; kind: 'ok' | 'err'; text: string };
-type Conn = 'connecting' | 'live' | 'offline' | 'kicked';
 type EditorState = { mode: 'add' } | { mode: 'edit'; task: Task } | null;
 type HandoffState = { task: Task | null; session?: AgentSession | null } | null;
 
-const NAV: Array<{ id: NavView; label: string; icon: React.ReactNode }> = [
-  { id: 'mission', label: 'Mission Control', icon: <LayoutList className="h-4 w-4" /> },
-  { id: 'graph', label: 'Task Graph', icon: <Network className="h-4 w-4" /> },
-  { id: 'conflicts', label: 'Conflicts', icon: <ShieldAlert className="h-4 w-4" /> },
-  { id: 'review', label: 'Review & Merge', icon: <FileDiff className="h-4 w-4" /> },
-  { id: 'fleet', label: 'Agent Fleet', icon: <Cpu className="h-4 w-4" /> },
-  { id: 'hooks', label: 'Hooks & Rules', icon: <Shield className="h-4 w-4" /> },
-  { id: 'context', label: 'Project Context', icon: <BookOpen className="h-4 w-4" /> },
-  { id: 'collab', label: 'Collab IDE', icon: <Users className="h-4 w-4" /> },
-  { id: 'workbench', label: 'Workbench', icon: <Code2 className="h-4 w-4" /> },
-  { id: 'agents-auto', label: 'Agents & Auto', icon: <Bot className="h-4 w-4" /> },
-  { id: 'design-browser', label: 'Design Browser', icon: <Globe className="h-4 w-4" /> },
-  { id: 'plugins', label: 'Plugins', icon: <Plug className="h-4 w-4" /> },
-  { id: 'ssh', label: 'SSH Workspaces', icon: <Server className="h-4 w-4" /> },
-];
-
+const MOBILE_TAB: Partial<Record<NavView, MobileCompanionTab>> = {
+  mission: 'mission',
+  review: 'review',
+  collab: 'collab',
+  workbench: 'workbench',
+  fleet: 'agents',
+  'agents-auto': 'agents',
+  'design-browser': 'preview',
+  plugins: 'plugins',
+  ssh: 'ssh',
+};
 const NO_APPROVALS: ApprovalRequest[] = [];
 const NO_SESSIONS: AgentSession[] = [];
 const VALID_VIEWS: ReadonlySet<string> = new Set(NAV.map((n) => n.id));
@@ -166,6 +139,7 @@ export const App: React.FC = () => {
   const [showMissionModal, setShowMissionModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [showAppearance, setShowAppearance] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [handoffState, setHandoffState] = useState<HandoffState>(null);
   const [editor, setEditor] = useState<EditorState>(null);
@@ -540,6 +514,15 @@ export const App: React.FC = () => {
     () => (snapshot?.tasks ?? []).filter((t) => activeMission && t.missionId === activeMission.id),
     [snapshot?.tasks, activeMission],
   );
+  // For display only. The editor and handoff dialogs get the stored titles.
+  const boardTasks = useMemo(
+    () => missionTasks.map((t) => ({
+        ...t,
+        title: shortTaskTitle(t.title, activeMission?.title),
+        planBaseline: t.planBaseline && { ...t.planBaseline, title: shortTaskTitle(t.planBaseline.title, activeMission?.title) },
+      })),
+    [missionTasks, activeMission?.title],
+  );
   const missionTaskIds = useMemo(() => new Set(missionTasks.map((t) => t.id)), [missionTasks]);
   const missionConflicts = useMemo(
     () =>
@@ -570,7 +553,13 @@ export const App: React.FC = () => {
   // Plans are approved from Mission Control's "Next step", so the banner stays reserved for paused agents.
   const pausedApprovals = useMemo(() => openApprovals.filter((a) => a.kind !== 'plan'), [openApprovals]);
   const pausedTaskIds = useMemo(() => new Set(pausedApprovals.flatMap((a) => (a.taskId ? [a.taskId] : []))), [pausedApprovals]);
-  const taskTitle = useCallback((id: string) => snapshot?.tasks.find((t) => t.id === id)?.title, [snapshot?.tasks]);
+  const taskTitle = useCallback(
+    (id: string) => {
+      const task = snapshot?.tasks.find((t) => t.id === id);
+      return task && shortTaskTitle(task.title, snapshot?.missions.find((m) => m.id === task.missionId)?.title);
+    },
+    [snapshot?.tasks, snapshot?.missions],
+  );
   const projectHookEvents = useMemo(
     () => hookEvents.filter((e) => !activeProjectId || !e.projectId || e.projectId === activeProjectId),
     [hookEvents, activeProjectId],
@@ -600,7 +589,7 @@ export const App: React.FC = () => {
     }
   }, [followingId, participants]);
 
-  const selectedTask = missionTasks.find((t) => t.id === selectedTaskId) ?? null;
+  const selectedTask = boardTasks.find((t) => t.id === selectedTaskId) ?? null;
   const readyCount = missionTasks.filter((t) => t.status === 'review').length;
   const liveCount = missionTasks.filter((t) => LIVE_TASK_STATUSES.has(t.status)).length;
   const hookAlertCount = projectHookEvents.filter((e) => e.decision === 'deny').length;
@@ -732,7 +721,7 @@ export const App: React.FC = () => {
       }
       scheduleRefresh();
       if (res.decision === 'ask') {
-        notify('ok', 'Approval gate fired — check Needs You banner across connected screens.');
+        notify('ok', 'Approval gate fired: check Needs You banner across connected screens.');
       } else if (res.decision === 'deny') {
         notify('err', `Probe blocked by policy (${res.reason}).`);
       } else {
@@ -759,7 +748,7 @@ export const App: React.FC = () => {
     [isViewer, handlePolicyUpdated, notify],
   );
 
-  // Keyboard: Cmd/Ctrl+K opens command palette; 1–7 switch views; Esc closes mobile drawer or inspector.
+  // Keyboard: Cmd/Ctrl+K opens command palette; 1–9 switch views; Esc closes mobile drawer or inspector.
   useEffect(() => {
     if (joinMode || !auth.token || onboardingActive) return;
     const onKey = (e: KeyboardEvent) => {
@@ -773,10 +762,10 @@ export const App: React.FC = () => {
       const emptyInspectorField = t instanceof HTMLInputElement && !t.value && t.closest('[data-inspector]');
       if (e.defaultPrevented) return;
       if (t && !(e.key === 'Escape' && emptyInspectorField) && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))) return;
-      if (showPalette || showProjectModal || showMissionModal || showShareModal || handoffState || editor) return;
+      if (showPalette || showProjectModal || showMissionModal || showShareModal || showAppearance || handoffState || editor) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const idx = Number(e.key) - 1;
-      if (idx >= 0 && idx < NAV.length && activeProject) {
+      if (idx >= 0 && idx < 9 && activeProject && (activeMission || !NAV[idx]!.needsMission)) {
         setFollowingId(null);
         setView(NAV[idx]!.id);
       } else if (e.key === 'Escape') {
@@ -789,7 +778,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [joinMode, auth.token, onboardingActive, showPalette, showProjectModal, showMissionModal, showShareModal, handoffState, editor, mobileNavOpen, activeProject]);
+  }, [joinMode, auth.token, onboardingActive, showPalette, showProjectModal, showMissionModal, showShareModal, showAppearance, handoffState, editor, mobileNavOpen, activeProject, activeMission]);
 
   /* ---------- /join Mobile Companion Route ---------- */
 
@@ -828,7 +817,7 @@ export const App: React.FC = () => {
   /* ---------- Signup & onboarding ---------- */
 
   if (onboarding === 'loading') {
-    return <div className="flex h-full items-center justify-center text-[12.5px] text-fg-subtle">Connecting to host…</div>;
+    return <div className="p-6"><Loading text="Connecting to host…" /></div>;
   }
 
   if (onboarding && onboardingActive) {
@@ -857,7 +846,7 @@ export const App: React.FC = () => {
 
   let body: React.ReactNode;
   if (!snapshot) {
-    body = <div className="flex h-full items-center justify-center text-[12.5px] text-fg-faint">Connecting to host…</div>;
+    body = <Loading text="Connecting to host…" />;
   } else if (!activeProject) {
     body = <Welcome isViewer={isViewer} onOpen={() => setShowProjectModal(true)} />;
   } else if (view === 'context') {
@@ -870,7 +859,7 @@ export const App: React.FC = () => {
         policies={hookPolicies}
         handoffs={projectHandoffs}
         comments={projectComments}
-        tasks={missionTasks}
+        tasks={boardTasks}
         isViewer={isViewer}
         auditState={auditState}
         verifyingAudit={verifyingAudit}
@@ -922,10 +911,9 @@ export const App: React.FC = () => {
     const designTask = selectedTask ?? missionTasks[0] ?? null;
     if (!designTask || !activeMission) {
       body = (
-        <div className="mx-auto mt-10 max-w-xl">
+        <div className="max-w-2xl">
           <EmptyState
-            icon={<Globe className="h-6 w-6" />}
-            title="Select a mission task for Design Browser"
+              title="Select a mission task for Design Browser"
             body="Create a mission and select a task with a worktree to inspect its guarded localhost preview, logs, and revision-bound design annotations."
           />
         </div>
@@ -945,6 +933,22 @@ export const App: React.FC = () => {
         />
       );
     }
+  } else if (view === 'replay') {
+    body = activeMission ? (
+      <MissionReplay key={activeMission.id} missionId={activeMission.id} onOpenTask={(id) => navigate('review', id)} />
+    ) : (
+      <EmptyState
+        title="Nothing to replay yet"
+        body="Run a mission first. Replay then steps through what each agent did, what the checks found and who approved what."
+        action={
+          !isViewer && (
+            <Button variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowMissionModal(true)}>
+              New mission
+            </Button>
+          )
+        }
+      />
+    );
   } else if (view === 'plugins') {
     body = (
       <PluginsPanel
@@ -963,9 +967,8 @@ export const App: React.FC = () => {
     );
   } else if (!activeMission) {
     body = (
-      <div className="mx-auto mt-10 max-w-xl">
+      <div className="max-w-2xl">
         <EmptyState
-          icon={<FolderGit2 className="h-6 w-6" />}
           title={`${activeProject.name} is ready`}
           body="Start a mission: describe the outcome you want, and FORGE proposes a plan of parallel tasks with clear file ownership for you to review."
           action={
@@ -983,7 +986,7 @@ export const App: React.FC = () => {
       <MissionView
         mission={activeMission}
         project={activeProject}
-        tasks={missionTasks}
+        tasks={boardTasks}
         providers={snapshot.providers}
         sessions={missionSessions}
         participants={participants}
@@ -993,13 +996,16 @@ export const App: React.FC = () => {
         pausedTaskIds={pausedTaskIds}
         messages={missionMessages}
         handoffs={projectHandoffs}
+        hookEvents={projectHookEvents}
+        liveOutputs={liveOutputs}
+        selfId={selfParticipant?.id ?? null}
         selectedTaskId={selectedTaskId}
         approving={approving}
         isViewer={isViewer}
         onSelectTask={selectTask}
         onEditTask={(task) => setEditor({ mode: 'edit', task })}
         onAddTask={() => setEditor({ mode: 'add' })}
-        onHandoffTask={(task) => setHandoffState({ task })}
+        onHandoffTask={(task) => setHandoffState({ task: missionTasks.find((t) => t.id === task.id) ?? task })}
         onApprove={approve}
         onNavigate={navigate}
         onFocusNeedsYou={focusNeedsYou}
@@ -1022,7 +1028,7 @@ export const App: React.FC = () => {
           }
         />
         <TaskGraph
-          tasks={missionTasks}
+          tasks={boardTasks}
           conflicts={missionConflicts}
           providers={snapshot.providers}
           selectedTaskId={selectedTaskId}
@@ -1035,7 +1041,7 @@ export const App: React.FC = () => {
       <ConflictsPanel
         projectId={activeProject.id}
         conflicts={missionConflicts}
-        tasks={missionTasks}
+        tasks={boardTasks}
         providers={snapshot.providers}
         isViewer={isViewer}
         onSelectTask={setSelectedTaskId}
@@ -1047,7 +1053,7 @@ export const App: React.FC = () => {
       <ReviewPanel
         projectId={activeProject.id}
         mission={activeMission}
-        tasks={missionTasks}
+        tasks={boardTasks}
         providers={snapshot.providers}
         sessions={missionSessions}
         verifications={snapshot.verifications}
@@ -1068,7 +1074,7 @@ export const App: React.FC = () => {
       <FleetPanel
         providers={snapshot.providers}
         sessions={missionSessions}
-        tasks={missionTasks}
+        tasks={boardTasks}
         participants={participants}
         liveOutputs={liveOutputs}
         focusTaskId={selectedTaskId}
@@ -1081,22 +1087,10 @@ export const App: React.FC = () => {
     );
   }
 
-  const fullHeight =
-    view === 'review' ||
-    view === 'fleet' ||
-    view === 'collab' ||
-    view === 'workbench' ||
-    view === 'agents-auto' ||
-    view === 'design-browser' ||
-    view === 'plugins' ||
-    view === 'ssh';
+  const current = navItem(view);
+  const fullHeight = Boolean(current.fullHeight);
+  const missionScoped = current.needsMission || view === 'replay';
   const showInspector = Boolean(selectedTask && INSPECTOR_VIEWS.has(view) && activeMission);
-  const missionMeta = activeMission ? missionStatusMeta(activeMission.status) : null;
-  const visibleParticipants = participants.slice(0, 5);
-  const overflowCount = Math.max(0, participants.length - visibleParticipants.length);
-  const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent);
-  const kbdHint = isMac ? '⌘K' : 'Ctrl K';
-
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-canvas text-fg">
       {/* Spans the whole window and stays above modals, so a paused agent can't be missed. */}
@@ -1113,320 +1107,76 @@ export const App: React.FC = () => {
         {/* Mobile sidebar backdrop */}
         {mobileNavOpen && (
           <div
-            className="fixed inset-0 z-30 bg-black/60 md:hidden"
+            className="fixed inset-0 z-30 bg-black/45 md:hidden"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
         )}
 
-        {/* Sidebar */}
-        <aside
-          className={cx(
-            'fixed inset-y-0 left-0 z-40 flex w-[232px] shrink-0 flex-col border-r border-line bg-surface transition-transform duration-150 md:static md:translate-x-0',
-            mobileNavOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full',
-          )}
-          aria-label="Navigation"
-        >
-          <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-4">
-            <div className="flex items-center gap-2.5">
-              <ForgeMark size={24} />
-              <span className="text-[13px] font-semibold tracking-[0.02em]">FORGE</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              {isViewer && <RoleBadge role="viewer" />}
-              <IconButton label="Close navigation" className="md:hidden" onClick={() => setMobileNavOpen(false)}>
-                <X className="h-4 w-4" />
-              </IconButton>
-            </div>
-          </div>
-
-          {/* Project */}
-          <div className="px-3 pb-3">
-            {snapshot?.projects.length ? (
-              <div className="flex items-center gap-1">
-                <label htmlFor="project-select" className="sr-only">
-                  Project
-                </label>
-                <select
-                  id="project-select"
-                  value={activeProjectId ?? ''}
-                  onChange={(e) => {
-                    setActiveProjectId(e.target.value);
-                    setActiveMissionId(null);
-                    setSelectedTaskId(null);
-                  }}
-                  className="field h-8 py-1 text-[12.5px]"
-                >
-                  {snapshot.projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                {!isViewer && (
-                  <IconButton label="Open another repository" onClick={() => setShowProjectModal(true)} className="h-8 w-8 shrink-0">
-                    <FolderPlus className="h-4 w-4" />
-                  </IconButton>
-                )}
-              </div>
-            ) : (
-              !isViewer && (
-                <Button variant="secondary" className="w-full" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={() => setShowProjectModal(true)}>
-                  Open repository
-                </Button>
-              )
-            )}
-            {activeProject && (
-              <p className="mt-1.5 truncate px-0.5 mono text-[10.5px] text-fg-faint" title={activeProject.rootPath}>
-                {activeProject.defaultBranch} · {activeProject.rootPath}
-              </p>
-            )}
-          </div>
-
-          <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-line">
-            {activeProject && (
-              <>
-                <div className="flex items-center justify-between px-4 pb-1 pt-3">
-                  <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Missions</span>
-                  {!isViewer && (
-                    <IconButton label="New mission" className="-mr-1.5 h-6 w-6" onClick={() => setShowMissionModal(true)}>
-                      <Plus className="h-3.5 w-3.5" />
-                    </IconButton>
-                  )}
-                </div>
-                <ul className="px-2">
-                  {projectMissions.map((m) => {
-                    const meta = missionStatusMeta(m.status);
-                    const sel = activeMission?.id === m.id;
-                    return (
-                      <li key={m.id}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActiveMissionId(m.id);
-                            setSelectedTaskId(null);
-                            setMobileNavOpen(false);
-                            if (view === 'context' || view === 'hooks') setView('mission');
-                          }}
-                          aria-current={sel ? 'true' : undefined}
-                          title={`${m.title} — ${meta.label}`}
-                          className={cx(
-                            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] transition-colors',
-                          sel ? 'bg-brand/20 text-brand-light' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
-                          )}
-                        >
-                          <Dot tone={meta.tone} live={meta.live} />
-                          <span className="truncate">{m.title}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                  {projectMissions.length === 0 && <li className="px-2 py-1.5 text-[12px] text-fg-faint">No missions yet</li>}
-                </ul>
-
-                <div className="px-4 pb-1 pt-5 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-faint">Views</div>
-                <ul className="px-2 pb-3">
-                  {NAV.map((item, i) => {
-                    const badge = badges[item.id];
-                    const sel = view === item.id;
-                    const disabled =
-                      !activeMission &&
-                      item.id !== 'context' &&
-                      item.id !== 'hooks' &&
-                      item.id !== 'collab' &&
-                      item.id !== 'workbench' &&
-                      item.id !== 'agents-auto' &&
-                      item.id !== 'design-browser' &&
-                      item.id !== 'plugins' &&
-                      item.id !== 'ssh';
-                    return (
-                      <li key={item.id}>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => {
-                            setFollowingId(null);
-                            setMobileNavOpen(false);
-                            setView(item.id);
-                          }}
-                          aria-current={sel ? 'page' : undefined}
-                          title={`${item.label} (${i + 1})`}
-                          className={cx(
-                            'flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-[12.5px] transition-colors disabled:opacity-40',
-                            sel ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
-                          )}
-                        >
-                          <span className={sel ? 'text-brand-light' : 'text-fg-faint'}>{item.icon}</span>
-                          <span className="flex-1 text-left">{item.label}</span>
-                          {badge && <Count value={badge.value} tone={badge.tone} />}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
-            )}
-          </nav>
-
-          <div className="flex items-center gap-2 border-t border-line px-4 py-2.5 text-[11.5px] text-fg-faint" role="status">
-            <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
-            <span className="truncate">
-              {conn === 'live'
-                ? room?.roomCode
-                  ? `Live · ${room.roomCode}`
-                  : 'Connected to host'
-                : conn === 'connecting'
-                  ? 'Connecting…'
-                  : conn === 'kicked'
-                    ? 'Disconnected (4003)'
-                    : 'Host offline — retrying'}
-            </span>
-            {onboarding?.account ? (
-              <IconButton
-                label={`Log out ${onboarding.account.name}`}
-                className="-my-1 -mr-2 ml-auto shrink-0"
-                onClick={() => {
-                  setLoginEmail(onboarding.account!.email);
-                  signOut(null);
-                }}
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </IconButton>
-            ) : (
-              onboarding?.needsSignup &&
-              onboardingSkipped &&
-              !isViewer && (
-                <button
-                  type="button"
-                  onClick={resumeOnboarding}
-                  className="ml-auto shrink-0 text-[11px] font-medium text-fg-subtle underline decoration-line-strong underline-offset-2 hover:text-fg"
-                >
-                  Account
-                </button>
-              )
-            )}
-          </div>
-        </aside>
+        <Sidebar
+          open={mobileNavOpen}
+          onClose={() => setMobileNavOpen(false)}
+          isViewer={isViewer}
+          projects={snapshot?.projects ?? []}
+          activeProject={activeProject}
+          onSelectProject={(id) => {
+            setActiveProjectId(id);
+            setActiveMissionId(null);
+            setSelectedTaskId(null);
+          }}
+          onOpenProject={() => setShowProjectModal(true)}
+          missions={projectMissions}
+          activeMissionId={activeMission?.id ?? null}
+          onSelectMission={(id) => {
+            setActiveMissionId(id);
+            setSelectedTaskId(null);
+            setMobileNavOpen(false);
+            if (view === 'context' || view === 'hooks') setView('mission');
+          }}
+          onNewMission={() => setShowMissionModal(true)}
+          view={view}
+          onNavigate={(next) => {
+            setMobileNavOpen(false);
+            navigate(next);
+          }}
+          badges={badges}
+          conn={conn}
+          roomCode={room?.roomCode}
+          onAppearance={() => setShowAppearance(true)}
+          accountName={onboarding?.account?.name ?? null}
+          onLogout={() => {
+            setLoginEmail(onboarding?.account?.email ?? '');
+            signOut(null);
+          }}
+          onResumeOnboarding={onboarding?.needsSignup && onboardingSkipped && !isViewer ? resumeOnboarding : null}
+        />
 
         {/* Main */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/60 px-3 sm:gap-3 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-              <IconButton label="Open navigation" className="-ml-1 shrink-0 md:hidden" onClick={() => setMobileNavOpen(true)}>
-                <Menu className="h-4 w-4" />
-              </IconButton>
-              {activeProject && (
-                <span className="hidden shrink-0 text-[12.5px] text-fg-faint lg:inline">{activeProject.name} /</span>
-              )}
-              <h1 className="truncate text-[13px] font-semibold text-fg sm:text-[13.5px]">
-                {view === 'context'
-                  ? 'Project context'
-                  : view === 'hooks'
-                    ? 'Hooks & guardrails'
-                    : view === 'collab'
-                      ? 'Collab IDE'
-                      : view === 'workbench'
-                        ? 'Developer workbench'
-                        : view === 'agents-auto'
-                          ? 'Agents & automations'
-                          : view === 'design-browser'
-                            ? 'Design feedback browser'
-                            : view === 'plugins'
-                              ? 'Plugins'
-                              : view === 'ssh'
-                                ? 'SSH workspaces'
-                                : activeMission?.title ?? (activeProject ? 'No mission selected' : 'FORGE')}
-              </h1>
-              {missionMeta &&
-                view !== 'context' &&
-                view !== 'hooks' &&
-                view !== 'collab' &&
-                view !== 'workbench' &&
-                view !== 'agents-auto' &&
-                view !== 'design-browser' &&
-                view !== 'plugins' &&
-                view !== 'ssh' && (
-                  <StatusBadge meta={missionMeta} className="hidden sm:inline-flex" />
-                )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-              {/* Command Palette trigger */}
-              <button
-                type="button"
-                onClick={() => setShowPalette(true)}
-                aria-label="Open command palette"
-                title={`Command palette (${kbdHint})`}
-                className="inline-flex h-7 shrink-0 items-center gap-2 rounded-md border border-line-strong bg-canvas px-2 text-[12px] text-fg-subtle transition-colors hover:border-[#40404a] hover:bg-raised hover:text-fg"
-              >
-                <Search className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden xl:inline">Search…</span>
-                <kbd className="hidden rounded border border-line bg-surface px-1 mono text-[10px] text-fg-faint sm:inline">
-                  {kbdHint}
-                </kbd>
-              </button>
-
-              {/* Header Presence Dock + Follow Mode */}
-              {visibleParticipants.length > 0 && (
-                <div className="hidden items-center gap-1 lg:flex" role="group" aria-label="Room presence">
-                  {visibleParticipants.map((p) => {
-                    const isFollowing = followingId === p.id;
-                    const isSelf = p.id === selfParticipant?.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => followParticipant(p)}
-                        disabled={isSelf}
-                        title={`${p.displayName} (${p.kind === 'agent' ? 'agent' : p.role})${p.activeView ? ` · ${p.activeView}` : ''}${isSelf ? ' · you' : ' · click to follow'}`}
-                        className={cx(
-                          'flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-1.5 transition-colors disabled:cursor-default',
-                          isFollowing ? 'ring-1 ring-run bg-run/15' : 'hover:bg-hover',
-                        )}
-                      >
-                        <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
-                        {isFollowing && <span className="text-[10.5px] font-medium text-run">Following</span>}
-                      </button>
-                    );
-                  })}
-                  {overflowCount > 0 && (
-                    <span className="rounded-full bg-raised px-1.5 py-0.5 mono text-[10px] text-fg-subtle">+{overflowCount}</span>
-                  )}
-                </div>
-              )}
-
-              <Button
-                size="sm"
-                variant="secondary"
-                aria-label="Share room"
-                icon={<Share2 className="h-3.5 w-3.5" />}
-                onClick={() => setShowShareModal(true)}
-              >
-                <span className="hidden sm:inline">Share room</span>
-              </Button>
-
-              {activeProject && !isViewer && (
-                <Button
-                  size="sm"
-                  variant="primary"
-                  aria-label="New mission"
-                  icon={<Plus className="h-3.5 w-3.5" />}
-                  onClick={() => setShowMissionModal(true)}
-                >
-                  <span className="hidden sm:inline">New mission</span>
-                </Button>
-              )}
-            </div>
-          </header>
+          <TopBar
+            title={activeProject ? current.label : 'FORGE'}
+            mission={missionScoped && activeMission ? { title: activeMission.title, meta: missionStatusMeta(activeMission.status) } : null}
+            participants={participants}
+            selfId={selfParticipant?.id ?? null}
+            followingId={followingId}
+            onFollow={followParticipant}
+            canStartMission={Boolean(activeProject && !isViewer)}
+            onOpenNav={() => setMobileNavOpen(true)}
+            onOpenPalette={() => setShowPalette(true)}
+            onShare={() => setShowShareModal(true)}
+            onNewMission={() => setShowMissionModal(true)}
+          />
 
           <main className="flex min-h-0 flex-1 overflow-hidden max-md:pb-[calc(52px+env(safe-area-inset-bottom))]">
-            <div className={cx('min-w-0 flex-1 p-3 sm:p-5', fullHeight ? 'flex min-h-0 flex-col overflow-hidden max-md:overflow-y-auto' : 'overflow-y-auto')}>{body}</div>
+            <div className={cx('min-w-0 flex-1 px-4 py-5 sm:px-6', fullHeight ? 'flex min-h-0 flex-col overflow-hidden max-md:overflow-y-auto' : 'overflow-y-auto')}>
+              <Suspense fallback={<Loading />}>{body}</Suspense>
+            </div>
             {showInspector && selectedTask && (
               <TaskInspector
                 key={selectedTask.id}
                 task={selectedTask}
                 mission={activeMission}
-                allTasks={missionTasks}
+                allTasks={boardTasks}
                 providers={snapshot?.providers ?? []}
                 sessions={missionSessions}
                 participants={participants}
@@ -1440,7 +1190,7 @@ export const App: React.FC = () => {
                 }
                 onClose={() => setSelectedTaskId(null)}
                 onEdit={(task) => setEditor({ mode: 'edit', task })}
-                onHandoff={(task) => setHandoffState({ task })}
+                onHandoff={(task) => setHandoffState({ task: missionTasks.find((t) => t.id === task.id) ?? task })}
                 onNavigate={navigate}
                 onSelectTask={setSelectedTaskId}
                 notify={notify}
@@ -1450,6 +1200,7 @@ export const App: React.FC = () => {
         </div>
       </div>
 
+      <Suspense fallback={null}>
       {showProjectModal && (
         <ProjectModal
           onClose={() => setShowProjectModal(false)}
@@ -1491,6 +1242,8 @@ export const App: React.FC = () => {
         />
       )}
 
+      {showAppearance && <AppearanceModal onClose={() => setShowAppearance(false)} notify={notify} />}
+
       {handoffState && activeProject && (
         <HandoffModal
           projectId={activeProject.id}
@@ -1525,6 +1278,8 @@ export const App: React.FC = () => {
         />
       )}
 
+      </Suspense>
+
       <CommandPalette
         open={showPalette}
         onClose={() => setShowPalette(false)}
@@ -1533,7 +1288,7 @@ export const App: React.FC = () => {
         canAddTask={canAddTask}
         isViewer={isViewer}
         activeView={view}
-        tasks={missionTasks}
+        tasks={boardTasks}
         participants={participants}
         selfParticipantId={selfParticipant?.id ?? null}
         followingId={followingId}
@@ -1542,6 +1297,7 @@ export const App: React.FC = () => {
         onSelectTask={selectTask}
         onFollowParticipant={followParticipant}
         onOpenShare={() => setShowShareModal(true)}
+        onOpenAppearance={() => setShowAppearance(true)}
         onOpenNewMission={() => setShowMissionModal(true)}
         onOpenNewTask={() => setEditor({ mode: 'add' })}
         onOpenNewProject={() => setShowProjectModal(true)}
@@ -1562,24 +1318,11 @@ export const App: React.FC = () => {
       {/* Mobile Companion Bar (<768px) */}
       {activeProject && (
         <MobileCompanionBar
-          activeTab={
-            view === 'collab'
-              ? 'collab'
-              : view === 'workbench'
-                ? 'workbench'
-                : view === 'agents-auto' || view === 'fleet'
-                  ? 'agents'
-                  : view === 'design-browser'
-                    ? 'preview'
-                    : view === 'plugins'
-                      ? 'plugins'
-                      : view === 'ssh'
-                        ? 'ssh'
-                        : 'review'
-          }
+          activeTab={MOBILE_TAB[view] ?? null}
           onSelectTab={(next: MobileCompanionTab) => {
             setFollowingId(null);
             const map: Record<MobileCompanionTab, NavView> = {
+              mission: 'mission',
               review: activeMission ? 'review' : 'mission',
               collab: 'collab',
               workbench: 'workbench',
@@ -1603,12 +1346,12 @@ export const App: React.FC = () => {
       )}
 
       {/* Toasts */}
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] max-md:bottom-20 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2" aria-live="polite">
         {toasts.map((t) => (
           <div
             key={t.id}
             role={t.kind === 'err' ? 'alert' : 'status'}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[12.5px] text-fg shadow-[0_12px_32px_-8px_rgba(0,0,0,0.6)]"
+            className="pointer-events-auto flex items-start gap-2.5 rounded-md border border-line-strong bg-surface px-3.5 py-2.5 text-[14px] text-fg shadow-pop"
           >
             {t.kind === 'ok' ? (
               <CheckCircle2 className="mt-px h-4 w-4 shrink-0 text-ok" />
@@ -1627,48 +1370,6 @@ export const App: React.FC = () => {
           </div>
         ))}
       </div>
-    </div>
-  );
-};
-
-/* ---------------------------------------------------------------- */
-
-const Welcome: React.FC<{ isViewer: boolean; onOpen: () => void }> = ({ isViewer, onOpen }) => {
-  const steps = [
-    ['Open a repository', 'Point FORGE at any local Git repo. Your working branch is never touched.'],
-    ['Describe a mission', 'FORGE proposes parallel tasks, each owning specific files. Edit the plan, then approve it.'],
-    ['Collaborate with live hooks', 'Invite teammates over QR, watch every PreToolUse/PostToolUse decision, and approve paused agents together.'],
-    ['Review and merge', 'An independent verifier checks scope, secrets, tests and build. You read the diff and merge.'],
-  ];
-  return (
-    <div className="mx-auto mt-[8vh] max-w-lg">
-      <h2 className="text-[20px] font-semibold tracking-tight text-fg">Parallel agents, verified before they merge.</h2>
-      <p className="mt-2 text-[13px] leading-relaxed text-fg-subtle">
-        FORGE splits a goal into isolated tasks, runs coding agents side by side, and checks every change independently before it reaches your branch.
-      </p>
-      <ol className="mt-6 space-y-3.5">
-        {steps.map(([title, body], i) => (
-          <li key={title} className="flex gap-3.5">
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-line-strong mono text-[10.5px] text-fg-subtle">
-              {i + 1}
-            </span>
-            <div>
-              <p className="text-[13px] font-medium text-fg">{title}</p>
-              <p className="mt-0.5 text-[12.5px] leading-relaxed text-fg-subtle">{body}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
-      {!isViewer && (
-        <div className="mt-7 flex items-center gap-3">
-          <Button variant="primary" icon={<FolderPlus className="h-3.5 w-3.5" />} onClick={onOpen}>
-            Open repository
-          </Button>
-          <span className="text-[12px] text-fg-faint">
-            or run <span className="mono text-fg-subtle">npm run demo:sandbox</span> first
-          </span>
-        </div>
-      )}
     </div>
   );
 };

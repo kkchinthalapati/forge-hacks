@@ -15,7 +15,7 @@ export interface ProviderDef {
   kind: ProviderKind;
   installHint: string;
   supportsBriefArg: boolean;
-  briefArgs?: (prompt: string) => string[];
+  briefArgs?: (prompt: string, allowedCommands?: string[]) => string[];
   /** Provider-scoped env vars allowed through strict env allowlisting. */
   allowedEnvKeys?: readonly string[];
   /** Primary env var name to populate when an API key is saved in ProviderCredentialStore. */
@@ -47,6 +47,22 @@ export interface ProviderCapabilities {
 }
 
 const SIMULATOR_SCRIPT = fileURLToPath(new URL('../agents/simulator.mjs', import.meta.url));
+
+/**
+ * Claude permission rules for the project's own check commands. Each rule is an
+ * exact match, so a command that could widen it (wildcards, brackets, chaining,
+ * quotes) is left out and simply stays blocked.
+ */
+function claudeCommandRules(commands: string[]): string[] {
+  const safe = commands.map((cmd) => cmd.trim()).filter((cmd) => /^[\w./:@=-]+(?: [\w./:@=-]+)*$/.test(cmd));
+  return [...new Set(safe)].flatMap(claudeShellRules);
+}
+
+/** On Windows, Claude may run commands through its PowerShell tool, which has rules of its own. */
+function claudeShellRules(rule: string): string[] {
+  return process.platform === 'win32' ? [`Bash(${rule})`, `PowerShell(${rule})`] : [`Bash(${rule})`];
+}
+
 const PROBE_TIMEOUT_MS = 4500;
 const OLLAMA_PROBE_TIMEOUT_MS = 800;
 const CONNECTIVITY_TEST_TIMEOUT_MS = 8000;
@@ -75,8 +91,11 @@ export const PROVIDERS: ProviderDef[] = [
     kind: 'cli',
     installHint: 'npm install -g @anthropic-ai/claude-code',
     supportsBriefArg: true,
-    // Without a TTY Claude cannot ask for permission, so it would refuse every edit. Allow file edits and the forge CLI only.
-    briefArgs: (prompt) => ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools=Bash(forge:*)'],
+    // Without a TTY Claude cannot ask for permission, so it would refuse every edit. Allow file edits, the forge CLI and the project's own check commands only.
+    briefArgs: (prompt, allowedCommands = []) => [
+      '-p', prompt, '--permission-mode', 'acceptEdits',
+      `--allowedTools=${[...claudeShellRules('forge:*'), ...claudeCommandRules(allowedCommands)].join(',')}`,
+    ],
     allowedEnvKeys: [
       'ANTHROPIC_API_KEY',
       'ANTHROPIC_BASE_URL',
@@ -460,18 +479,29 @@ export function runBoundedProbe(resolvedPath: string, probeArgs: readonly string
     const cmdLine = quotedArgs ? `""${resolvedPath}" ${quotedArgs}"` : `""${resolvedPath}""`;
     const args = isWinCmd ? ['/d', '/s', '/c', cmdLine] : spec.args;
     try {
-      execFile(
+      let timedOut = false;
+      let timer: NodeJS.Timeout | undefined;
+      const child = execFile(
         file,
         args,
-        { timeout: timeoutMs, windowsHide: true, windowsVerbatimArguments: isWinCmd },
+        { windowsHide: true, windowsVerbatimArguments: isWinCmd },
         (err, stdout, stderr) => {
+          clearTimeout(timer);
           const out = typeof stdout === 'string' ? stdout : String(stdout ?? '');
           const errOut = typeof stderr === 'string' ? stderr : String(stderr ?? '');
           const raw = `${out}\n${errOut}`.trim();
-          const timedOut = Boolean((err as { killed?: boolean } | null)?.killed);
-          resolve({ ok: !err, output: raw.slice(0, 2048), stdout: out, stderr: errOut, timedOut });
+          resolve({ ok: !err && !timedOut, output: raw.slice(0, 2048), stdout: out, stderr: errOut, timedOut });
         },
       );
+      timer = setTimeout(() => {
+        timedOut = true;
+        // Behind cmd.exe the CLI is a grandchild, so killing the direct child would leave it running.
+        if (process.platform === 'win32' && child.pid) {
+          execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => child.kill());
+        } else {
+          child.kill();
+        }
+      }, timeoutMs);
     } catch {
       resolve({ ok: false, output: '', stdout: '', stderr: '', timedOut: false });
     }

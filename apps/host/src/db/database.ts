@@ -781,8 +781,8 @@ export class ForgeDb {
     );
   }
 
-  listSessions(): AgentSession[] {
-    const rows = this.db.prepare('SELECT * FROM sessions ORDER BY started_at DESC LIMIT 200').all() as Array<Record<string, unknown>>;
+  listSessions(limit = 200): AgentSession[] {
+    const rows = this.db.prepare('SELECT * FROM sessions ORDER BY started_at DESC LIMIT ?').all(limit) as Array<Record<string, unknown>>;
     return rows.map((r) => ({
       id: String(r.id),
       projectId: String(r.project_id),
@@ -876,10 +876,10 @@ export class ForgeDb {
     return row ? this.mapApproval(row) : null;
   }
 
-  listApprovals(projectId?: string): ApprovalRequest[] {
+  listApprovals(projectId?: string, limit = 200): ApprovalRequest[] {
     const rows = (projectId
-      ? this.db.prepare('SELECT * FROM approvals WHERE project_id = ? ORDER BY created_at DESC LIMIT 200').all(projectId)
-      : this.db.prepare('SELECT * FROM approvals ORDER BY created_at DESC LIMIT 200').all()) as Array<Record<string, unknown>>;
+      ? this.db.prepare('SELECT * FROM approvals WHERE project_id = ? ORDER BY created_at DESC LIMIT ?').all(projectId, limit)
+      : this.db.prepare('SELECT * FROM approvals ORDER BY created_at DESC LIMIT ?').all(limit)) as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapApproval(r));
   }
 
@@ -999,10 +999,10 @@ export class ForgeDb {
     return row ? this.mapVerification(row) : null;
   }
 
-  listVerifications(projectId?: string): VerificationReport[] {
+  listVerifications(projectId?: string, limit = 200): VerificationReport[] {
     const rows = (projectId
-      ? this.db.prepare('SELECT * FROM verifications WHERE project_id = ? ORDER BY completed_at DESC LIMIT 200').all(projectId)
-      : this.db.prepare('SELECT * FROM verifications ORDER BY completed_at DESC LIMIT 200').all()) as Array<Record<string, unknown>>;
+      ? this.db.prepare('SELECT * FROM verifications WHERE project_id = ? ORDER BY completed_at DESC LIMIT ?').all(projectId, limit)
+      : this.db.prepare('SELECT * FROM verifications ORDER BY completed_at DESC LIMIT ?').all(limit)) as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapVerification(r));
   }
 

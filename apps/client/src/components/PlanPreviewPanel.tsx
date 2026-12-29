@@ -318,7 +318,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
             </Badge>
           )}
           {preview && (
-            <span className="text-[11px] font-normal text-fg-faint">
+            <span className="text-[12px] font-normal text-fg-faint">
               {preview.waves.length} wave{preview.waves.length === 1 ? '' : 's'}
               {highCount > 0 && ` · ${highCount} blocking`}
               {medCount > 0 && ` · ${medCount} warning${medCount === 1 ? '' : 's'}`}
@@ -339,13 +339,13 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
       }
     >
       {loading && !preview ? (
-        <p className="flex items-center gap-2 px-4 py-5 text-[12.5px] text-fg-subtle">
+        <p className="flex items-center gap-2 px-4 py-5 text-[13.5px] text-fg-subtle">
           <Spinner /> Analyzing dependencies, file ownership, and repository checks…
         </p>
       ) : preview ? (
         <div className="divide-y divide-line">
           {source === 'fallback' && (
-            <div className="flex items-start gap-2 bg-warn/[0.06] px-4 py-2 text-[12px] text-fg-muted">
+            <div className="flex items-start gap-2 bg-warn/[0.06] px-4 py-2 text-[13px] text-fg-muted">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
               <span>
                 Client-side fallback preview computed from current task data only (host endpoint unavailable
@@ -356,23 +356,23 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
 
           {/* Repo awareness summary */}
           {repo && (
-            <div className="flex flex-wrap items-start justify-between gap-3 bg-canvas/30 px-4 py-3 text-[12px]">
+            <div className="flex flex-wrap items-start justify-between gap-3 bg-canvas/30 px-4 py-3 text-[13px]">
               <div className="space-y-1">
                 <div className="flex items-center gap-1.5 font-medium text-fg-muted">
                   <FolderSearch className="h-3.5 w-3.5 text-brand-light" />
                   Repository profile
-                  <span className="mono text-[11px] font-normal text-fg-faint">
+                  <span className="mono text-[12px] font-normal text-fg-faint">
                     {repo.fileCount} files{repo.truncated ? '+' : ''}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {repo.ecosystems.map((e) => (
-                    <Badge key={e} tone="run" className="h-[18px] text-[10px]">
+                    <Badge key={e} tone="run" className="h-[18px] text-[11px]">
                       {e}
                     </Badge>
                   ))}
                   {repo.languages.slice(0, 5).map((l) => (
-                    <Badge key={l} tone="neutral" className="h-[18px] text-[10px]">
+                    <Badge key={l} tone="neutral" className="h-[18px] text-[11px]">
                       {l}
                     </Badge>
                   ))}
@@ -381,7 +381,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
                   )}
                 </div>
               </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 mono text-[11px] text-fg-subtle">
+              <div className="flex flex-wrap gap-x-4 gap-y-1 mono text-[12px] text-fg-subtle">
                 <span>typecheck: {repo.detectedCommands.typecheckCmd ?? 'not set'}</span>
                 <span>test: {repo.detectedCommands.testCmd ?? 'not set'}</span>
                 <span>build: {repo.detectedCommands.buildCmd ?? 'not set'}</span>
@@ -392,8 +392,8 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
           {/* Execution waves */}
           <div className="px-4 py-3.5">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[11.5px] font-medium text-fg-muted">Deterministic execution waves</div>
-              <span className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
+              <div className="text-[12px] font-medium text-fg-muted">Deterministic execution waves</div>
+              <span className="flex items-center gap-1.5 text-[12px] text-fg-subtle">
                 <GitBranch className="h-3 w-3 text-fg-faint" />
                 Child tasks wait for merged parent commits before creating worktrees.
               </span>
@@ -402,7 +402,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
             <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
               {preview.waves.map((wave) => (
                 <div key={wave.wave} className="rounded-md border border-line bg-canvas/50 p-2.5">
-                  <div className="mb-2 flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.06em] text-fg-subtle">
+                  <div className="mb-2 flex items-center justify-between text-[12px] font-medium text-fg-subtle">
                     <span>{wave.wave === 1 ? 'Wave 1 · Starts immediately' : `Wave ${wave.wave} · After Wave ${wave.wave - 1}`}</span>
                     <span className="mono tabular-nums text-fg-faint">{wave.taskIds.length}</span>
                   </div>
@@ -422,7 +422,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => onSelectTask(t.id)}
-                              className="min-w-0 flex-1 text-left text-[12.5px] font-medium leading-snug text-fg hover:underline"
+                              className="min-w-0 flex-1 text-left text-[13.5px] font-medium leading-snug text-fg hover:underline"
                             >
                               {t.title}
                             </button>
@@ -437,22 +437,22 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
                               </button>
                             )}
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                             {isSim ? (
                               <SimulatorBadge label={`${provider?.name ?? t.providerId} · SIMULATED`} />
                             ) : (
                               <span className="inline-flex items-center gap-1.5">
-                                <span className="mono text-[10.5px] font-medium text-fg-muted">{t.providerId}</span>
+                                <span className="mono text-[11px] font-medium text-fg-muted">{t.providerId}</span>
                                 <ReadinessBadge provider={provider} />
                               </span>
                             )}
                             {onCritical && (
-                              <Badge tone="neutral" className="h-[18px] text-[10px]">
+                              <Badge tone="neutral" className="h-[18px] text-[11px]">
                                 Critical path
                               </Badge>
                             )}
                           </div>
-                          <div className="truncate mono text-[10.5px] text-fg-subtle" title={t.ownedPaths.join(', ')}>
+                          <div className="truncate mono text-[11px] text-fg-subtle" title={t.ownedPaths.join(', ')}>
                             {t.ownedPaths.length ? t.ownedPaths.join(', ') : <span className="text-warn">no scope</span>}
                           </div>
                         </li>
@@ -464,7 +464,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
             </div>
 
             {preview.criticalPath.length > 1 && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-fg-subtle">
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[12px] text-fg-subtle">
                 <span className="font-medium text-fg-muted">Longest dependency chain:</span>
                 {preview.criticalPath.map((id, idx) => (
                   <React.Fragment key={id}>
@@ -485,7 +485,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
           {/* Issues & warnings */}
           <div className="px-4 py-3.5">
             <div className="mb-2 flex items-center justify-between gap-2">
-              <div className="text-[11.5px] font-medium text-fg-muted">
+              <div className="text-[12px] font-medium text-fg-muted">
                 Preflight checks &amp; warnings{' '}
                 <span className="text-fg-faint">{preview.issues.length}</span>
               </div>
@@ -493,7 +493,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('conflicts')}
-                  className="inline-flex items-center gap-1 text-[11.5px] font-medium text-brand-light hover:underline"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-brand-light hover:underline"
                 >
                   Open Conflicts <ChevronRight className="h-3 w-3" />
                 </button>
@@ -501,13 +501,13 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
             </div>
 
             {preview.issues.length === 0 ? (
-              <p className="rounded-md border border-ok/25 bg-ok/[0.06] px-3 py-2 text-[12px] text-fg-muted">
+              <p className="rounded-md border border-ok/25 bg-ok/[0.06] px-3 py-2 text-[13px] text-fg-muted">
                 No ownership overlaps, dependency cycles, or unconfigured verification steps detected.
               </p>
             ) : (
               <ul className="divide-y divide-line overflow-hidden rounded-md border border-line">
                 {preview.issues.map((issue) => (
-                  <li key={issue.id} className="space-y-1.5 bg-canvas/40 px-3 py-2.5 text-[12px]">
+                  <li key={issue.id} className="space-y-1.5 bg-canvas/40 px-3 py-2.5 text-[13px]">
                     <div className="flex flex-wrap items-center gap-2">
                       {issue.severity === 'high' ? (
                         <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-bad" aria-hidden="true" />
@@ -517,7 +517,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
                           aria-hidden="true"
                         />
                       )}
-                      <Badge tone={severityTone[issue.severity]} className="h-[18px] text-[10px]">
+                      <Badge tone={severityTone[issue.severity]} className="h-[18px] text-[11px]">
                         {issue.severity} · {issueKindLabel[issue.kind] ?? issue.kind}
                       </Badge>
                       <span className="font-medium text-fg">{issue.summary}</span>
@@ -529,7 +529,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
                         ))}
                       </div>
                     )}
-                    <p className="pl-5 text-[11.5px] leading-relaxed text-fg-subtle">{issue.suggestion}</p>
+                    <p className="pl-5 text-[12px] leading-relaxed text-fg-subtle">{issue.suggestion}</p>
                     {issue.taskIds.length > 0 && !isViewer && (
                       <div className="flex flex-wrap gap-2 pl-5 pt-0.5">
                         {issue.taskIds.slice(0, 3).map((tid) => {
@@ -540,7 +540,7 @@ export const PlanPreviewPanel: React.FC<PlanPreviewPanelProps> = ({
                               key={tid}
                               type="button"
                               onClick={() => onEditTask(t)}
-                              className="inline-flex items-center gap-1 rounded border border-line-strong bg-surface px-2 py-0.5 text-[11px] text-fg-muted hover:bg-hover hover:text-fg"
+                              className="inline-flex items-center gap-1 rounded border border-line-strong bg-surface px-2 py-0.5 text-[12px] text-fg-muted hover:bg-hover hover:text-fg"
                             >
                               <Pencil className="h-2.5 w-2.5" /> Edit {t.title}
                             </button>

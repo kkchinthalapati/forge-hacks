@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { cx } from './ui.tsx';
 
 /**
  * FORGE logo mark: an F built from parallel bars (parallel agents in
@@ -6,10 +7,10 @@ import React, { useId } from 'react';
  * with a verification-check badge at the merge point.
  * Static copies live in apps/client/public/{favicon,forge-mark}.svg.
  */
-export function ForgeMark({ size = 32 }: { size?: number }) {
+export function ForgeMark({ size = 32, className }: { size?: number; className?: string }) {
   const gradientId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   return (
-    <svg width={size} height={size} viewBox="0 0 512 512" fill="none" aria-hidden="true" className="forge-symbol">
+    <svg width={size} height={size} viewBox="0 0 512 512" fill="none" aria-hidden="true" className={cx('forge-symbol shrink-0', className)}>
       <defs>
         <linearGradient id={gradientId} x1="96" y1="416" x2="416" y2="96" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="#FF5A1F" />
@@ -29,3 +30,25 @@ export function ForgeMark({ size = 32 }: { size?: number }) {
     </svg>
   );
 }
+
+/** Gradient stops for the active theme. Later stops fall back to the one before, as themes have 2 to 6. */
+export const TemperStops: React.FC = () => {
+  const stop = (n: number): string => (n === 1 ? 'var(--temper-1)' : `var(--temper-${n}, ${stop(n - 1)})`);
+  return (
+    <>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <stop key={n} offset={(n - 1) / 4} stopColor={stop(n)} />
+      ))}
+    </>
+  );
+};
+
+export const Wordmark: React.FC<{ size?: 'sm' | 'md'; suffix?: string }> = ({ size = 'md', suffix }) => (
+  <span className="flex items-center gap-2.5 text-fg">
+    <ForgeMark size={size === 'sm' ? 24 : 30} />
+    <span className={cx('headline leading-none', size === 'sm' ? 'text-[16px]' : 'text-[19px]')} style={{ fontStretch: '125%', fontWeight: 800 }}>
+      FORGE
+      {suffix && <span className="font-normal text-fg-subtle"> {suffix}</span>}
+    </span>
+  </span>
+);

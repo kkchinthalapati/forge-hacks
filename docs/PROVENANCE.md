@@ -18,6 +18,8 @@ No `.git` history, credentials, databases, local logs, or private sprint/handoff
 | Local Demo Simulator | `apps/host/src/agents/simulator.mjs` | Deterministic built-in runner for offline demos and CI verification |
 | Mission Control Frontend | `apps/client/**` | Entire React 19 UI rebuilt from scratch (DAG view, Conflict center, Verify & Review diff viewer, Fleet, Context) |
 | Sandbox & Secret Scanner | `scripts/create-demo-repo.mjs`, `scripts/secret-scan.mjs` | Self-contained demo repo generator and zero-dependency secret scanner |
+| Live Shared Editor | `apps/host/src/collab/collabIde*.ts`, `apps/client/src/components/Collab*.tsx`, `apps/client/src/lib/liveDraft.ts` | Room transport, guest join, live merging and conflict choice |
+| Mission Replay & Evidence Report | `apps/host/src/record/**`, `apps/client/src/components/MissionReplay.tsx` | One timeline per mission and a self-contained report |
 | CI & Integration Suite | `.github/workflows/ci.yml`, `apps/host/test/forge.test.ts` | End-to-end worktree, verification, conflict, and security tests |
 
 ## Adapted Concepts & Hardened Utilities from Prior Private FORGE

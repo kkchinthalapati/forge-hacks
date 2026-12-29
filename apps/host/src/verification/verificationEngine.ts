@@ -113,9 +113,34 @@ function runShellCheck(cwd: string, command: string, timeoutMs = CMD_TIMEOUT_MS)
  */
 export class VerificationEngine {
   private readonly git: GitService;
+  /** Whether a command already fails on a given base commit. A commit never changes, so the answer is reusable. */
+  private readonly baselineFailures = new Map<string, Promise<{ fails: boolean; output: string }>>();
 
   constructor(git: GitService) {
     this.git = git;
+  }
+
+  /**
+   * Runs a failed command again on the untouched base commit. A task cannot repair
+   * a suite that was red before it started, so that case goes to a person instead
+   * of using up repair attempts.
+   */
+  private async failsOnBase(rootPath: string, baseCommit: string, command: string): Promise<{ fails: boolean; output: string }> {
+    const key = `${rootPath}\0${baseCommit}\0${command}`;
+    let pending = this.baselineFailures.get(key);
+    if (!pending) {
+      pending = this.git.withBaselineCheckout(rootPath, baseCommit, async (checkout) => {
+        const res = await runShellCheck(checkout, command);
+        // Timeouts and missing commands say nothing about the code on the base commit.
+        const inconclusive = [124, 126, 127, 9009].includes(res.exitCode);
+        return { fails: res.exitCode !== 0 && !inconclusive, output: res.output };
+      });
+      this.baselineFailures.set(key, pending);
+      pending.catch(() => this.baselineFailures.delete(key));
+      if (this.baselineFailures.size > 50) this.baselineFailures.delete(this.baselineFailures.keys().next().value as string);
+    }
+    // If the comparison itself cannot run, the original failure stands.
+    return pending.catch(() => ({ fails: false, output: '' }));
   }
 
   async verifyTask(opts: VerifyOptions): Promise<VerificationReport> {
@@ -299,6 +324,24 @@ export class VerificationEngine {
       if (step.category === 'test' || step.category === 'regression') ranTestSuite = true;
       onProgress?.(step.name, 'running');
       const res = await runShellCheck(worktreePath, step.cmd);
+      const baseline = res.exitCode === 0
+        ? null
+        : await this.failsOnBase(project.rootPath, beforeSnapshot.baseCommit, step.cmd);
+      if (baseline?.fails) {
+        const base = `${project.defaultBranch} (${beforeSnapshot.baseCommit.slice(0, 7)})`;
+        incompleteReasons.push(`${step.name} fails here, but it also fails on ${base} without this task's changes.`);
+        record({
+          name: step.name,
+          category: step.category,
+          status: 'incomplete',
+          command: step.cmd,
+          exitCode: res.exitCode,
+          durationMs: res.durationMs,
+          output: `${res.output || `(exit ${res.exitCode})`}\n\n--- Same command on ${base}, without this task ---\n${baseline.output || '(no output)'}`,
+          summary: `Already failing on ${project.defaultBranch}. Compare both runs before signing off.`,
+        });
+        continue;
+      }
       record({
         name: step.name,
         category: step.category,

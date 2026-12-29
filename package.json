@@ -20,10 +20,11 @@
     "desktop:dev": "node scripts/build-desktop.mjs --run",
     "start": "npm run start -w @forge/host --",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test": "npm run test -w @forge/host",
+    "test": "npm run test -w @forge/host && npm run test -w @forge/client",
     "demo:sandbox": "node scripts/create-demo-repo.mjs",
     "security:scan": "node scripts/secret-scan.mjs",
-    "test:e2e": "node scripts/verify-expansion-e2e.mjs"
+    "test:e2e": "node scripts/verify-expansion-e2e.mjs",
+    "test:e2e:live": "node scripts/verify-live-e2e.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

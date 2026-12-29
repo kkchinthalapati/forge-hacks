@@ -1,526 +1,323 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type {
+  AgentMessage,
   AgentSession,
-  AnchoredComment,
+  ConflictRecord,
   HandoffRecord,
-  Mission,
-  Project,
+  HookEvent,
+  ProviderInfo,
   RoomParticipant,
   Task,
   VerificationReport,
 } from '@forge/protocol';
-import {
-  Activity,
-  ArrowRight,
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  Users,
-  MessageSquare,
-  Shield,
-  ShieldCheck,
-  ArrowRightLeft,
-  Circle,
-  CircleDot,
-  CircleAlert,
-  CircleOff,
-} from 'lucide-react';
+import { ArrowRightLeft } from 'lucide-react';
+import { stripAnsi } from '../lib/ansi.ts';
 import {
   agentStateMeta,
-  missionStatusMeta,
+  duration,
+  isSimulatorProvider,
+  LIVE_TASK_STATUSES,
   relativeTime,
+  roleLabel,
   taskStatusMeta,
+  toneClass,
   verificationOverallMeta,
+  type StatusMeta,
+  type Tone,
 } from '../lib/status.ts';
-import { cx, Dot, Panel, StatusBadge, ParticipantAvatar, EmptyState } from './ui.tsx';
+import type { NavView } from '../lib/workflow.ts';
+import { navItem } from './shell/nav.ts';
+import { Dot, IconButton, ParticipantAvatar, cx } from './ui.tsx';
 
-interface LiveSwarmPulseProps {
-  mission: Mission;
-  project?: Project | null;
+/** A clock that only ticks while something on screen is counting. */
+export function useNow(active: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active]);
+  return now;
+}
+
+const STAGES = ['Queued', 'Running', 'Verifying', 'Ready', 'Merged'] as const;
+
+function stageIndex(task: Task): number {
+  switch (task.status) {
+    case 'running':
+    case 'failed':
+    case 'blocked':
+      return 1;
+    case 'verifying':
+    case 'repair':
+      return 2;
+    case 'review':
+      return 3;
+    case 'done':
+      return 4;
+    default:
+      return 0;
+  }
+}
+
+const StageTrack: React.FC<{ task: Task; tone: Tone }> = ({ task, tone }) => {
+  const at = stageIndex(task);
+  return (
+    <span className="flex w-full max-w-[150px] gap-[3px]" role="img" aria-label={`Stage ${at + 1} of ${STAGES.length}: ${STAGES[at]}`}>
+      {STAGES.map((s, i) => (
+        <span key={s} className={cx('h-1.5 flex-1', i < at ? 'bg-fg' : i === at ? toneClass[tone].dot : 'bg-line')} />
+      ))}
+    </span>
+  );
+};
+
+/** Last readable line an agent printed. */
+function lastLine(output: string | undefined): string | null {
+  if (!output) return null;
+  const lines = stripAnsi(output.slice(-2000)).split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]!.trim();
+    if (/[\p{L}\p{N}]/u.test(line)) return line.slice(0, 200);
+  }
+  return null;
+}
+
+interface BoardProps {
   tasks: Task[];
+  providers: ProviderInfo[];
   sessions: AgentSession[];
-  participants: RoomParticipant[];
   verifications: VerificationReport[];
-  comments: AnchoredComment[];
-  openConflicts: Array<{ taskIds: string[]; kind: string }>;
+  openConflicts: ConflictRecord[];
   pausedTaskIds: ReadonlySet<string>;
-  messages: Array<{ id: string; taskId: string | null; fromName: string; kind: string; createdAt: number; body: string }>;
-  handoffs: HandoffRecord[];
+  messages: AgentMessage[];
+  hookEvents: HookEvent[];
+  liveOutputs: Record<string, string>;
   selectedTaskId: string | null;
   isViewer: boolean;
   onSelectTask: (id: string) => void;
+  onHandoffTask: (task: Task) => void;
 }
 
-const TONE_MAP: Record<string, string> = {
-  ok: 'text-ok',
-  run: 'text-run',
-  warn: 'text-warn',
-  needs: 'text-needs',
-  bad: 'text-bad',
-  neutral: 'text-fg-muted',
-  faint: 'text-fg-faint',
-};
-
-function dotColor(tone: string): string {
-  return TONE_MAP[tone] ?? 'text-fg-faint';
-}
-
-export const LiveSwarmPulse: React.FC<LiveSwarmPulseProps> = ({
-  mission,
-  project = null,
+/** One line per task: who has it, what it may touch, where it is and what it just did. */
+export const LiveBoard: React.FC<BoardProps> = ({
   tasks,
-  sessions = [],
-  participants = [],
-  verifications = [],
-  comments = [],
+  providers,
+  sessions,
+  verifications,
   openConflicts,
   pausedTaskIds,
-  messages = [],
-  handoffs = [],
+  messages,
+  hookEvents,
+  liveOutputs,
   selectedTaskId,
   isViewer,
   onSelectTask,
+  onHandoffTask,
 }) => {
-  const missionMeta = missionStatusMeta(mission.status);
-  const taskCount = tasks.length;
-  const doneCount = tasks.filter((t) => t.status === 'done').length;
-  const liveTasks = tasks.filter((t) => ['running', 'verifying', 'repair'].includes(t.status));
-  const reviewTasks = tasks.filter((t) => t.status === 'review');
-  const failedTasks = tasks.filter((t) => t.status === 'failed');
-  const blockedTasks = tasks.filter((t) => t.status === 'blocked');
+  const live = tasks.some((t) => LIVE_TASK_STATUSES.has(t.status));
+  const now = useNow(live);
+  const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
 
-  const liveSessions = sessions.filter((s) =>
-    ['starting', 'running', 'verifying', 'waiting-input', 'waiting-approval'].includes(s.state),
-  );
-  const waitingApprovalSessions = liveSessions.filter((s) => s.state === 'waiting-approval');
-  const waitingInputSessions = liveSessions.filter((s) => s.state === 'waiting-input');
-  const completedSessions = sessions.filter((s) => s.state === 'completed');
-  const failedSessions = sessions.filter((s) => s.state === 'failed');
-  const stoppedSessions = sessions.filter((s) => s.state === 'stopped');
-
-  const activeParticipants = participants.filter(
-    (p) => p.status === 'active' || p.status === 'working',
-  );
-  const waitingParticipants = participants.filter((p) => p.status === 'waiting');
-  const idleParticipants = participants.filter((p) => p.status === 'idle');
-
-  const openApprovals = pausedTaskIds.size;
-  const recentHandoffs = handoffs.slice(0, 6);
-  const recentMessages = messages
-    .filter((m) => m.taskId !== null)
-    .slice(0, 6);
-
-  const verificationsByTask = useMemo(() => {
-    const map = new Map<string, VerificationReport[]>();
-    for (const v of verifications) {
-      const list = map.get(v.taskId) ?? [];
-      list.push(v);
-      map.set(v.taskId, list);
-    }
-    return map;
-  }, [verifications]);
-
-  const taskVerdict = (task: Task) => {
-    const list = verificationsByTask.get(task.id) ?? [];
-    if (list.length === 0) return null;
-    return list[list.length - 1];
-  };
-
-  const blocks = useMemo(() => {
-    const items: Array<{ label: string; tone: string; count: number; sub?: string }> = [];
-    if (failedTasks.length) items.push({ label: 'Failed tasks', tone: 'bad', count: failedTasks.length });
-    if (blockedTasks.length) items.push({ label: 'Blocked tasks', tone: 'warn', count: blockedTasks.length });
-    if (waitingApprovalSessions.length)
-      items.push({ label: 'Awaiting approval', tone: 'needs', count: waitingApprovalSessions.length });
-    if (waitingInputSessions.length)
-      items.push({ label: 'Awaiting input', tone: 'warn', count: waitingInputSessions.length });
-    if (failedSessions.length) items.push({ label: 'Failed sessions', tone: 'bad', count: failedSessions.length });
-    if (openApprovals) items.push({ label: 'Pending approvals', tone: 'needs', count: openApprovals });
-    if (openConflicts.length) items.push({ label: 'Open conflicts', tone: 'warn', count: openConflicts.length });
-    return items;
-  }, [
-    failedTasks.length,
-    blockedTasks.length,
-    waitingApprovalSessions.length,
-    waitingInputSessions.length,
-    failedSessions.length,
-    openApprovals,
-    openConflicts.length,
-  ]);
-
-  const LiveDot = ({ tone, label }: { tone: string; label?: string }) => (
-    <span className="inline-flex items-center gap-1.5">
-      <CircleDot className={`h-2.5 w-2.5 ${dotColor(tone)}`} />
-      {label && <span className={`text-[11px] ${dotColor(tone)}`}>{label}</span>}
-    </span>
-  );
+  const latest = useMemo(() => {
+    const out = new Map<string, { at: number; text: string }>();
+    const offer = (taskId: string | null, at: number, text: string) => {
+      if (!taskId || !text.trim()) return;
+      const cur = out.get(taskId);
+      if (!cur || at >= cur.at) out.set(taskId, { at, text: text.trim() });
+    };
+    for (const m of messages) offer(m.taskId, m.createdAt, m.body.split('\n')[0]!);
+    for (const e of hookEvents) offer(e.taskId, e.createdAt, e.command ? `${e.toolName ?? 'Shell'}: ${e.command}` : e.summary);
+    return out;
+  }, [messages, hookEvents]);
 
   return (
-    <div className="mx-auto flex max-w-[1100px] flex-col gap-4">
-      {/* Mission pulse header */}
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Activity className="h-4 w-4 text-run" />
-          <span className="text-[13px] font-medium text-fg">{mission.title}</span>
-          <StatusBadge
-            meta={missionMeta}
-            className="text-[11px]"
-          />
-        </div>
-        <div className="flex items-center gap-3 text-[11px] text-fg-faint">
-          <span className="flex items-center gap-1.5">
-            <Clock className="h-3 w-3" />
-            {relativeTime(mission.updatedAt)}
-          </span>
-          <span className="flex items-center gap-1.5">
-            <Users className="h-3 w-3" />
-            {participants.length} in room
-          </span>
-        </div>
+    <div className="border-t-2 border-fg">
+      <div className="hidden gap-5 border-b border-line py-2 text-[12px] font-medium text-fg-subtle @3xl:grid @3xl:grid-cols-[minmax(0,1.5fr)_150px_64px_minmax(0,1fr)_32px]" aria-hidden="true">
+        <span>Agent and task</span>
+        <span>State</span>
+        <span className="text-right">Time</span>
+        <span>Latest activity</span>
+        <span />
       </div>
+      <ol>
+        {tasks.map((t) => {
+          const taskSessions = sessions.filter((s) => s.id === t.sessionId || s.taskId === t.id).sort((a, b) => b.startedAt - a.startedAt);
+          const session = taskSessions.find((s) => s.id === t.sessionId) ?? taskSessions[0];
+          const paused = pausedTaskIds.has(t.id);
+          const conflicted = openConflicts.some((c) => c.taskIds.includes(t.id));
+          const running = LIVE_TASK_STATUSES.has(t.status);
+          const meta: StatusMeta = paused
+            ? agentStateMeta('waiting-approval')
+            : session?.state === 'waiting-input' && t.status === 'running'
+              ? agentStateMeta('waiting-input')
+              : taskStatusMeta(t.status);
+          const report = verifications.find((v) => v.id === t.latestVerificationId) ?? verifications.find((v) => v.taskId === t.id);
+          const evidence = report && !running ? verificationOverallMeta(report.overallStatus, { stale: t.verificationStale || report.stale, signedOff: Boolean(report.manualSignedOffAt) }) : null;
+          const provider = providers.find((p) => p.id === t.providerId);
+          const simulated = isSimulatorProvider(t.providerId, providers);
+          const waitingFor = t.dependsOn.map((d) => byId.get(d)).filter((d): d is Task => Boolean(d) && d!.status !== 'done');
+          const output = session && running ? lastLine(liveOutputs[session.id] ?? session.outputTail) : null;
+          const recorded = latest.get(t.id);
+          const activity =
+            waitingFor.length && !running && t.status !== 'done' && t.status !== 'review'
+              ? `Waits for ${waitingFor.map((d) => d.title).join(', ')} to merge`
+              : (t.status === 'failed' || t.status === 'blocked') && t.error
+                ? t.error
+                : (output ?? recorded?.text ?? (session ? 'Started' : 'Not started yet'));
+          const activityAt = output ? session?.lastOutputAt : recorded?.at;
+          const elapsed = session ? duration((running ? now : (session.endedAt ?? t.updatedAt)) - session.startedAt) : '';
+          const selected = selectedTaskId === t.id;
 
-      {/* Dense pulse strip */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-md border border-line bg-surface px-4 py-3 text-[12px]">
-        <div className="flex items-center gap-2">
-          <LiveDot tone={missionMeta.live ? 'run' : 'neutral'} />
-          <span className="text-fg-muted">Mission</span>
-          <span className={`font-medium ${TONE_MAP[missionMeta.tone]}`}>{missionMeta.label}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="flex items-center gap-1.5 text-fg-muted">
-            <span className="text-fg-faint">Tasks</span>
-            <span className="font-medium text-fg">{taskCount}</span>
-          </span>
-          {liveTasks.length ? (
-            <span className="flex items-center gap-1 text-run">
-              <CircleDot className="h-2 w-2" /> {liveTasks.length} live
-            </span>
-          ) : null}
-          {reviewTasks.length ? (
-            <span className="flex items-center gap-1 text-ok">
-              <CheckCircle2 className="h-2 w-2" /> {reviewTasks.length} ready
-            </span>
-          ) : null}
-          {failedTasks.length ? (
-            <span className="flex items-center gap-1 text-bad">
-              <AlertCircle className="h-2 w-2" /> {failedTasks.length} failed
-            </span>
-          ) : null}
-          {blockedTasks.length ? (
-            <span className="flex items-center gap-1 text-warn">
-              <CircleAlert className="h-2 w-2" /> {blockedTasks.length} blocked
-            </span>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-fg-muted">Sessions</span>
-          <span className="font-medium text-fg">{sessions.length}</span>
-          {liveSessions.length ? (
-            <span className="flex items-center gap-1 text-run">
-              <CircleDot className="h-2 w-2" /> {liveSessions.length} live
-            </span>
-          ) : null}
-          {completedSessions.length ? (
-            <span className="flex items-center gap-1 text-ok">
-              <CheckCircle2 className="h-2 w-2" /> {completedSessions.length} done
-            </span>
-          ) : null}
-          {waitingApprovalSessions.length ? (
-            <span className="flex items-center gap-1 text-needs">
-              <Shield className="h-2 w-2" /> {waitingApprovalSessions.length} needs you
-            </span>
-          ) : null}
-          {failedSessions.length ? (
-            <span className="flex items-center gap-1 text-bad">
-              <AlertCircle className="h-2 w-2" /> {failedSessions.length} failed
-            </span>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-fg-muted">People</span>
-          <span className="font-medium text-fg">{activeParticipants.length} active</span>
-          {waitingParticipants.length ? (
-            <span className="flex items-center gap-1 text-needs">
-              <CircleDot className="h-2 w-2" /> {waitingParticipants.length} waiting
-            </span>
-          ) : null}
-          {idleParticipants.length ? (
-            <span className="flex items-center gap-1 text-warn">
-              <CircleAlert className="h-2 w-2" /> {idleParticipants.length} idle
-            </span>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-fg-muted">Approval</span>
-          <span className="font-medium text-fg">{openApprovals}</span>
-          {openApprovals ? (
-            <span className="text-needs">pending</span>
-          ) : (
-            <span className="text-ok">cleared</span>
-          )}
-        </div>
-        <div className="flex items-center gap-2 flex-1 justify-end">
-          <span className="text-fg-muted">Handoffs</span>
-          <span className="font-medium text-fg">{handoffs.length}</span>
-          {recentHandoffs.length ? (
-            <span className="text-run">recent</span>
-          ) : (
-            <span className="text-fg-faint">none</span>
-          )}
-        </div>
-      </div>
-
-      {/* Blockers strip */}
-      {blocks.length ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border border-warn/30 bg-warn/5 px-4 py-2 text-[12px]">
-          {blocks.map((b) => (
-            <span key={b.label} className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 ${TONE_MAP[b.tone]}`}>
-              <CircleDot className={`h-2 w-2 ${dotColor(b.tone)}`} />
-              <span className="font-medium">{b.label}</span>
-              <span className="text-fg-faint">{b.count}</span>
-              {b.sub}
-            </span>
-          ))}
-        </div>
-      ) : null}
-
-      {/* Two-column: active swarm + mission progress */}
-      <div className="flex flex-col gap-4 md:flex-row">
-        {/* Active swarm */}
-        <div className="flex flex-1 flex-col gap-3 min-w-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Users className="h-3.5 w-3.5 text-fg-muted" />
-              <span className="text-[12px] font-medium text-fg-muted uppercase tracking-[0.04em]">Active swarm</span>
-            </div>
-            <span className="text-[11px] text-fg-faint">
-              {activeParticipants.length + liveSessions.length} active
-            </span>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-surface">
-            {/* Active humans */}
-            {activeParticipants.length ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-md border-b border-line bg-line px-3 py-2">
-                <span className="text-[11px] font-medium text-fg-faint uppercase tracking-wide">Humans</span>
-                {activeParticipants.map((p) => (
-                  <ParticipantAvatar
-                    key={p.id}
-                    name={p.displayName}
-                    kind="human"
-                    size="sm"
-                    status="active"
-                  />
-                ))}
+          return (
+            <li
+              key={t.id}
+              className={cx(
+                'group relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-5 gap-y-3 border-b border-line py-4 transition-colors @3xl:grid-cols-[minmax(0,1.5fr)_150px_64px_minmax(0,1fr)_32px]',
+                paused ? 'bg-needs/10' : selected ? 'bg-hover' : 'hover:bg-raised',
+              )}
+            >
+              <div className="flex min-w-0 gap-3 @max-3xl:col-span-2">
+                <ParticipantAvatar
+                  name={provider?.name ?? t.providerId}
+                  kind="agent"
+                  color={`var(--color-${meta.tone === 'neutral' || meta.tone === 'faint' ? 'fg-subtle' : meta.tone})`}
+                  className="mt-0.5"
+                />
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => onSelectTask(t.id)}
+                    aria-pressed={selected}
+                    className="block max-w-full text-left text-[16px] font-semibold leading-snug text-fg after:absolute after:inset-0 after:content-['']"
+                  >
+                    {t.title}
+                  </button>
+                  <p className="mt-0.5 text-[13px] text-fg-subtle">
+                    {provider?.name ?? t.providerId}
+                    {simulated && <span className="font-medium text-warn"> · SIMULATED</span>}
+                    {t.attempts > 1 && <span className="text-warn"> · attempt {t.attempts} of {t.maxAttempts}</span>}
+                    {conflicted && <span className="font-medium text-warn"> · open conflict</span>}
+                    {(t.priority === 'high' || t.priority === 'urgent') && <span> · {t.priority} priority</span>}
+                  </p>
+                  <p className="mt-1 break-words mono text-[12px] leading-relaxed text-fg-muted">
+                    {t.ownedPaths.length ? t.ownedPaths.join(', ') : <span className="text-warn">No file scope</span>}
+                  </p>
+                </div>
               </div>
-            ) : null}
 
-            {/* Waiting / idle humans */}
-            {(waitingParticipants.length || idleParticipants.length) ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-md border-b border-line bg-line px-3 py-2">
-                <span className="text-[11px] font-medium text-fg-faint uppercase tracking-wide">
-                  {waitingParticipants.length ? 'Waiting' : 'Idle'}
-                </span>
-                {waitingParticipants.map((p) => (
-                  <ParticipantAvatar
-                    key={p.id}
-                    name={p.displayName}
-                    kind="human"
-                    size="sm"
-                    status="waiting"
-                  />
-                ))}
-                {idleParticipants.map((p) => (
-                  <ParticipantAvatar
-                    key={p.id}
-                    name={p.displayName}
-                    kind="human"
-                    size="sm"
-                    status="idle"
-                  />
-                ))}
+              <div className="min-w-0 space-y-1.5 @max-3xl:pl-10">
+                <p className={cx('flex items-center gap-2 text-[13px] font-semibold', toneClass[meta.tone].text)} title={meta.hint}>
+                  <Dot tone={meta.tone} live={meta.live || paused} />
+                  {meta.label}
+                </p>
+                <StageTrack task={t} tone={meta.tone} />
+                {evidence && t.status !== 'done' && <p className={cx('text-[12px]', toneClass[evidence.tone].text)}>{evidence.label}</p>}
+                {t.status === 'done' && t.mergedCommit && <p className="mono text-[12px] text-fg-subtle">{t.mergedCommit.slice(0, 7)}</p>}
               </div>
-            ) : null}
 
-            {/* Active agents */}
-            {liveSessions.length ? (
-              <div className="flex flex-wrap items-start gap-2">
-                {liveSessions.map((s) => {
-                  const st = agentStateMeta(s.state);
-                  const task = tasks.find((t) => t.id === s.taskId);
-                  const isPaused = s.state === 'waiting-approval' || s.state === 'waiting-input';
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => onSelectTask(s.taskId ?? '')}
-                      className={cx(
-                        'flex min-w-0 flex-1 flex-col rounded-md border px-3 py-2 text-left transition-colors',
-                        isPaused ? 'border-needs/40 bg-needs/5' : 'border-line bg-surface hover:bg-raised',
-                      )}
-                    >
-                      <div className="flex items-center gap-2">
-                        <ParticipantAvatar
-                          name={s.name}
-                          kind="agent"
-                          color={isPaused ? '#eb8544' : '#539bf5'}
-                          status={isPaused ? 'waiting' : 'active'}
-                          size="sm"
-                        />
-                        <span className="min-w-0 flex-1 truncate font-medium text-[12.5px] text-fg">
-                          {task?.title ?? s.name}
-                        </span>
-                        <span className={`shrink-0 text-[11px] ${TONE_MAP[st.tone]}`}>{st.label}</span>
-                      </div>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
-                        <span className="truncate">
-                          {s.providerId}
-                          {s.branchName ? ` · ${s.branchName}` : ''}
-                        </span>
-                        <span className="shrink-0 font-mono tabular-nums">
-                          {relativeTime(s.startedAt)}
-                        </span>
-                      </div>
-                      {isPaused && (
-                        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-needs">
-                          <Shield className="h-3 w-3" />
-                          {s.state === 'waiting-approval' ? 'Awaiting approval' : 'Awaiting input'}
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
+              <p className="whitespace-nowrap text-right mono text-[13px] tabular-nums text-fg">{elapsed}</p>
+
+              <div className="min-w-0 @max-3xl:col-span-2 @max-3xl:pl-10">
+                <p className={cx('line-clamp-2 break-words text-[13px] leading-relaxed', t.status === 'failed' ? 'text-bad' : 'text-fg-muted', output && 'mono text-[12px]')}>{activity}</p>
+                {activityAt ? <p className="mt-0.5 text-[12px] text-fg-faint">{relativeTime(activityAt, Math.max(now, Date.now()))}</p> : null}
               </div>
-            ) : (
-              <div className="flex flex-1 items-center justify-center text-[12px] text-fg-faint">
-                No active agents right now.
-              </div>
-            )}
 
-            {/* Completed / stopped summary */}
-            {(completedSessions.length || failedSessions.length || stoppedSessions.length) && (
-              <div className="flex flex-wrap items-center gap-3 rounded-md border-t border-line bg-line px-3 py-2 text-[11px] text-fg-faint">
-                {completedSessions.length ? (
-                  <span className="flex items-center gap-1.5 text-ok">
-                    <CheckCircle2 className="h-3 w-3" /> {completedSessions.length} completed
-                  </span>
-                ) : null}
-                {failedSessions.length ? (
-                  <span className="flex items-center gap-1.5 text-bad">
-                    <AlertCircle className="h-3 w-3" /> {failedSessions.length} failed
-                  </span>
-                ) : null}
-                {stoppedSessions.length ? (
-                  <span className="flex items-center gap-1.5 text-faint">
-                    <CircleOff className="h-3 w-3" /> {stoppedSessions.length} stopped
-                  </span>
-                ) : null}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Mission progress */}
-        <div className="flex flex-1 flex-col gap-3 min-w-0">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <ArrowRight className="h-3.5 w-3.5 text-fg-muted" />
-              <span className="text-[12px] font-medium text-fg-muted uppercase tracking-[0.04em]">Mission progress</span>
-            </div>
-            <span className="text-[11px] text-fg-faint">
-              {doneCount}/{taskCount} merged
-            </span>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-md border border-line bg-surface">
-            {taskCount === 0 ? (
-              <div className="flex flex-1 items-center justify-center text-[12px] text-fg-faint">
-                No tasks in this mission yet.
-              </div>
-            ) : (
-              <ol className="flex flex-1 flex-col gap-px">
-                {tasks.map((t) => {
-                  const meta = taskStatusMeta(t.status);
-                  const verdict = taskVerdict(t);
-                  const vMeta = verdict ? verificationOverallMeta(verdict.overallStatus, {
-                    stale: verdict.stale,
-                    signedOff: verdict.signedOff,
-                  }) : null;
-                  const paused = pausedTaskIds.has(t.id);
-                  const conflicted = openConflicts.some((c) => c.taskIds.includes(t.id));
-                  const selected = selectedTaskId === t.id;
-                  return (
-                    <li
-                      key={t.id}
-                      className={cx(
-                        'flex items-stretch transition-colors',
-                        selected ? 'bg-raised' : 'hover:bg-raised/60',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onSelectTask(t.id)}
-                        className="flex w-full items-stretch gap-3 rounded-md px-3 py-2 text-left"
-                      >
-                        <span className="flex shrink-0 flex-col items-center gap-0.5">
-                          <Circle className={cx('h-2 w-2', TONE_MAP[meta.tone])} />
-                          {paused && <Shield className="h-2 w-2 text-needs" title="Paused on approval" />}
-                          {conflicted && <CircleAlert className="h-2 w-2 text-warn" title="Open conflict" />}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-[12.5px] font-medium text-fg">{t.title}</span>
-                            {t.status ? (
-                                <span className={`text-[11px] ${TONE_MAP[taskStatusMeta(t.status).tone]}`}>
-                                  {taskStatusMeta(t.status).label.toLowerCase()}
-                                </span>
-                              ) : null}
-                            {paused && <span className="text-[11px] text-needs">paused</span>}
-                            {conflicted && <span className="text-[11px] text-warn">conflict</span>}
-                            {vMeta && (
-                              <span className={`text-[11px] ${TONE_MAP[vMeta.tone]}`}>{vMeta.label}</span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
-                            <span className="truncate">{t.providerId}</span>
-                            <span className="shrink-0 font-mono tabular-nums">
-                              {relativeTime(t.updatedAt)}
-                            </span>
-                          </div>
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </div>
-
-          {/* Recent collaboration */}
-          {(recentHandoffs.length > 0 || recentMessages.length > 0) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-line px-3 py-2 text-[11px]">
-              <span className="text-fg-faint uppercase tracking-wide">Recent</span>
-              {recentHandoffs.map((h) => {
-                const from = participants.find((p) => p.id === h.fromParticipantId);
-                const to = participants.find((p) => p.id === h.toParticipantId);
-                return (
-                  <span key={h.id} className="flex items-center gap-1.5 text-fg-muted">
-                    <ArrowRightLeft className="h-3 w-3 text-run" />
-                    {from?.displayName ?? h.fromParticipantId} →
-                    {to?.displayName ?? h.toParticipantId}
-                  </span>
-                );
-              })}
-              {recentMessages.map((m) => (
-                <span key={m.id} className="flex items-center gap-1.5 text-fg-muted">
-                  <MessageSquare className="h-3 w-3 text-fg-muted" />
-                  {m.fromName}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+              {!isViewer && (
+                <IconButton
+                  label={`Hand off ${t.title}`}
+                  className="z-10 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 @max-3xl:hidden"
+                  onClick={() => onHandoffTask(t)}
+                >
+                  <ArrowRightLeft className="h-4 w-4" />
+                </IconButton>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </div>
+  );
+};
+
+export interface NeedItem {
+  key: string;
+  tone: Tone;
+  title: string;
+  detail: string;
+  run: () => void;
+}
+
+/** Everything in the mission only a person can move forward, most urgent first. */
+export const NeedsPerson: React.FC<{ items: NeedItem[]; running: number }> = ({ items, running }) => (
+  <section className="border-t-2 border-fg" aria-label="Waiting on a person">
+    <h3 className="py-2.5 text-[14px] font-semibold text-fg">
+      Waiting on a person {items.length > 0 && <span className="font-normal text-fg-subtle">{items.length}</span>}
+    </h3>
+    {items.length === 0 ? (
+      <p className="border-t border-line py-3 text-[13px] leading-relaxed text-fg-subtle">
+        {running ? 'Nothing right now. Agents are working and will stop here when they need a decision.' : 'Nothing right now.'}
+      </p>
+    ) : (
+      <ul>
+        {items.map((item) => (
+          <li key={item.key} className="border-t border-line">
+            <button type="button" onClick={item.run} className="group flex w-full items-start gap-2.5 py-2.5 text-left">
+              <Dot tone={item.tone} className="mt-[6px]" />
+              <span className="min-w-0">
+                <span className="block text-[14px] font-medium leading-snug text-fg underline decoration-transparent underline-offset-2 group-hover:decoration-fg">{item.title}</span>
+                <span className="block text-[13px] text-fg-subtle">{item.detail}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    )}
+  </section>
+);
+
+/** Who is here and what they are looking at. */
+export const RoomLanes: React.FC<{
+  participants: RoomParticipant[];
+  handoffs: HandoffRecord[];
+  tasks: Task[];
+  selfId: string | null;
+}> = ({ participants, handoffs, tasks, selfId }) => {
+  const title = (id: string | null) => tasks.find((t) => t.id === id)?.title;
+  const people = participants.filter((p) => p.kind === 'human');
+  const last = handoffs[0];
+  return (
+    <section className="border-t-2 border-fg" aria-label="In the room">
+      <h3 className="py-2.5 text-[14px] font-semibold text-fg">
+        In the room <span className="font-normal text-fg-subtle">{people.length}</span>
+      </h3>
+      <ul>
+        {people.map((p) => {
+          const view = p.activeView as NavView | null;
+          const where = title(p.activeTaskId) ?? (view ? (navItem(view)?.label ?? view) : null);
+          return (
+            <li key={p.id} className="flex items-center gap-2.5 border-t border-line py-2.5">
+              <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
+              <span className="min-w-0">
+                <span className="block truncate text-[14px] font-medium text-fg">
+                  {p.displayName}
+                  {p.id === selfId && <span className="font-normal text-fg-subtle"> (you)</span>}
+                </span>
+                <span className="block truncate text-[13px] text-fg-subtle">
+                  {roleLabel(p.role)}
+                  {where ? `, on ${where}` : ''}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+        {people.length === 0 && <li className="border-t border-line py-3 text-[13px] text-fg-subtle">Nobody is connected.</li>}
+        {last && (
+          <li className="border-t border-line py-2.5 text-[13px] leading-relaxed text-fg-subtle">
+            Last handoff: <span className="text-fg">{last.fromName}</span> to <span className="text-fg">{last.toName}</span>, {relativeTime(last.createdAt)}
+          </li>
+        )}
+      </ul>
+    </section>
   );
 };

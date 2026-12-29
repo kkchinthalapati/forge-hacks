@@ -17,8 +17,9 @@ const NODE_H = 96;
 const COL_GAP = 72;
 const ROW_GAP = 20;
 const PAD = 24;
+const LABEL_H = 20;
 
-const EDGE = { idle: '#3a3a41', done: '#46b47e', focus: '#b4b4bb' };
+const EDGE = { idle: 'var(--color-line-hover)', done: 'var(--color-ok)', focus: 'var(--color-brand-light)' };
 
 export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, providers, selectedTaskId, onSelectTask }) => {
   const layout = useMemo(() => {
@@ -56,7 +57,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
       const colH = list.length * NODE_H + (list.length - 1) * ROW_GAP;
       const offset = (totalH - colH) / 2;
       list.forEach((t, row) => {
-        pos.set(t.id, { x: PAD + col * (NODE_W + COL_GAP), y: PAD + offset + row * (NODE_H + ROW_GAP) });
+        pos.set(t.id, { x: PAD + col * (NODE_W + COL_GAP), y: PAD + LABEL_H + offset + row * (NODE_H + ROW_GAP) });
       });
     }
 
@@ -74,7 +75,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
       pos,
       edges,
       width: PAD * 2 + (maxCol + 1) * NODE_W + maxCol * COL_GAP,
-      height: PAD * 2 + totalH,
+      height: PAD * 2 + LABEL_H + totalH,
       columns: maxCol + 1,
     };
   }, [tasks]);
@@ -100,7 +101,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
       <EmptyState
         icon={<Network className="h-6 w-6" />}
         title="No tasks to graph yet"
-        body="Create a mission or add tasks — dependencies between them will show up here."
+        body="Create a mission or add tasks. Dependencies between them show up here."
       />
     );
   }
@@ -109,13 +110,13 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="overflow-auto rounded-lg border border-line bg-[radial-gradient(circle,#1d1d21_1px,transparent_1px)] bg-[length:16px_16px]">
+      <div className="overflow-auto border-y-2 border-y-fg">
         <div className="relative" style={{ width: layout.width, height: layout.height, minWidth: '100%' }}>
           {/* Column labels */}
           {Array.from({ length: layout.columns }, (_, i) => (
             <span
               key={i}
-              className="absolute top-1.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-fg-faint"
+              className="absolute top-3 text-[13px] font-semibold text-fg"
               style={{ left: PAD + i * (NODE_W + COL_GAP) }}
             >
               {i === 0 ? 'Starts immediately' : `Wave ${i + 1}`}
@@ -172,20 +173,20 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
                 className={cx(
                   'absolute flex flex-col justify-between rounded-lg border bg-surface px-3 py-2.5 text-left transition-[border-color,opacity] duration-150',
                   selected
-                    ? 'border-fg-subtle bg-raised'
+                    ? 'border-brand-light bg-raised'
                     : hasConflict
                       ? 'border-warn/50 hover:border-warn'
-                      : 'border-line-strong hover:border-[#45454d]',
+                      : 'border-line-strong hover:border-line-hover',
                   dim && 'opacity-55',
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={cx('flex items-center gap-1.5 text-[11px] font-medium', toneClass[meta.tone].text)}>
+                  <span className={cx('flex items-center gap-1.5 text-[12px] font-medium', toneClass[meta.tone].text)}>
                     <Dot tone={meta.tone} live={meta.live} />
                     {meta.label}
                   </span>
                   <span className="flex items-center gap-1">
-                    {isSimulatorProvider(task.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[9px]" label="SIM" />}
+                    {isSimulatorProvider(task.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[11px]" label="SIM" />}
                     {hasConflict && (
                       <span title="Open conflict">
                         <AlertTriangle className="h-3.5 w-3.5 text-warn" />
@@ -193,13 +194,13 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
                     )}
                   </span>
                 </div>
-                <div className="line-clamp-2 text-[12.5px] font-medium leading-snug text-fg">{task.title}</div>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-fg-faint">
+                <div className="line-clamp-2 text-[15px] font-semibold leading-snug text-fg">{task.title}</div>
+                <div className="flex items-center justify-between gap-2 text-[12px] text-fg-faint">
                   <span className="truncate mono" title={task.ownedPaths.join(', ')}>
                     {task.ownedPaths[0] ?? 'no scope'}
                     {task.ownedPaths.length > 1 && ` +${task.ownedPaths.length - 1}`}
                   </span>
-                  <span className="shrink-0 truncate">{providerName(task.providerId)}</span>
+                  <span className="min-w-0 max-w-[60%] truncate">{providerName(task.providerId)}</span>
                 </div>
               </button>
             );
@@ -207,7 +208,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-fg-faint">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-faint">
         <span className="flex items-center gap-1.5">
           <svg width="22" height="6" aria-hidden="true">
             <line x1="0" y1="3" x2="22" y2="3" stroke={EDGE.idle} strokeWidth="1.5" strokeDasharray="4 4" />

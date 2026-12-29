@@ -357,7 +357,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-3.5 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <Puzzle className="h-4 w-4 text-run" />
-          <span className="text-[13px] font-semibold text-fg">Plugins</span>
+          <span className="text-[14px] font-semibold text-fg">Plugins</span>
           <Badge tone="neutral" className="mono">
             API v{PLUGIN_API_VERSION}
           </Badge>
@@ -366,7 +366,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
           {pendingCount > 0 && <Badge tone="needs">{pendingCount} pending approval</Badge>}
         </div>
         <div className="flex items-center gap-2">
-          {notice && <span className="rounded border border-ok/30 bg-ok/10 px-2 py-0.5 text-[11.5px] text-ok">{notice}</span>}
+          {notice && <span className="rounded border border-ok/30 bg-ok/10 px-2 py-0.5 text-[12px] text-ok">{notice}</span>}
           <IconButton label="Refresh plugins" onClick={() => void loadData(true)}>
             <RefreshCw className="h-3.5 w-3.5" />
           </IconButton>
@@ -379,12 +379,12 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
       </div>
 
       {error && (
-        <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-bad/35 bg-bad/10 px-3 py-2 text-[12px] text-bad">
+        <div role="alert" className="flex items-center justify-between gap-2 rounded-md border border-bad/35 bg-bad/10 px-3 py-2 text-[13px] text-bad">
           <span className="flex items-center gap-2">
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             {error}
           </span>
-          <button type="button" className="text-[11px] underline" onClick={() => setError(null)}>
+          <button type="button" className="text-[12px] underline" onClick={() => setError(null)}>
             Dismiss
           </button>
         </div>
@@ -414,13 +414,13 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
               tabIndex={active ? 0 : -1}
               onClick={() => setTab(item.key)}
               className={cx(
-                'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12px] font-medium transition-colors',
+                'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium transition-colors',
                 active ? 'border border-line-strong bg-raised text-fg' : 'border border-transparent text-fg-subtle hover:bg-hover hover:text-fg-muted',
               )}
             >
               <Icon className="h-3.5 w-3.5" />
               {item.label}
-              <span className="mono text-[10px] text-fg-faint">{item.count}</span>
+              <span className="mono text-[11px] text-fg-faint">{item.count}</span>
             </button>
           );
         })}
@@ -450,8 +450,8 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-[13px] font-semibold text-fg">{p.manifest.name}</span>
-                        <span className="mono text-[11px] text-fg-faint">
+                        <span className="text-[14px] font-semibold text-fg">{p.manifest.name}</span>
+                        <span className="mono text-[12px] text-fg-faint">
                           {p.id}@{p.manifest.version}
                         </span>
                         <Badge tone={statusTone(p.status)}>{p.status}</Badge>
@@ -463,7 +463,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
                           api {p.manifest.apiVersion}
                         </Badge>
                       </div>
-                      {p.manifest.description && <p className="text-[12px] text-fg-subtle">{p.manifest.description}</p>}
+                      {p.manifest.description && <p className="text-[13px] text-fg-subtle">{p.manifest.description}</p>}
                     </div>
 
                     {isHost && (
@@ -511,7 +511,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
                   </div>
 
                   {/* Capabilities */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                     <span className="text-fg-faint">Capabilities:</span>
                     {p.requestedCapabilities.length === 0 ? (
                       <span className="text-fg-faint">none (pure compute)</span>
@@ -526,13 +526,13 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
                         );
                       })
                     )}
-                    <span className="pl-2 mono text-[10.5px] text-fg-faint">
+                    <span className="pl-2 mono text-[11px] text-fg-faint">
                       runs: {p.invocationCount} · errors: {p.errorCount} · timeouts: {p.timeoutCount} · last: {fmtRelative(p.lastInvokedAt)}
                     </span>
                   </div>
 
                   {p.lastError && (
-                    <div className="rounded border border-bad/30 bg-bad/10 px-2.5 py-1.5 mono text-[11px] text-bad">
+                    <div className="rounded border border-bad/30 bg-bad/10 px-2.5 py-1.5 mono text-[12px] text-bad">
                       Last error: {p.lastError}
                     </div>
                   )}
@@ -546,21 +546,21 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
       {tab === 'audit' && (
         <Panel title={`Plugin Audit History (${audit.length})`}>
           {audit.length === 0 ? (
-            <p className="py-10 text-center text-[12px] text-fg-faint">No plugin lifecycle or invocation events recorded yet.</p>
+            <p className="py-10 text-center text-[13px] text-fg-faint">No plugin lifecycle or invocation events recorded yet.</p>
           ) : (
             <ul className="divide-y divide-line">
               {audit.map((entry) => (
-                <li key={entry.id} className="flex flex-wrap items-start justify-between gap-2 px-3.5 py-2.5 text-[12px]">
+                <li key={entry.id} className="flex flex-wrap items-start justify-between gap-2 px-3.5 py-2.5 text-[13px]">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={entry.status === 'ok' ? 'ok' : entry.status === 'timeout' ? 'warn' : 'bad'}>{entry.status}</Badge>
                       <span className="mono font-medium text-fg">{entry.action}</span>
-                      <span className="mono text-[11px] text-fg-faint">{entry.pluginId}</span>
+                      <span className="mono text-[12px] text-fg-faint">{entry.pluginId}</span>
                       {entry.capability && <Badge tone="neutral">{entry.capability}</Badge>}
                     </div>
                     <p className="text-fg-muted">{entry.detail}</p>
                   </div>
-                  <div className="shrink-0 text-right mono text-[10.5px] text-fg-faint">
+                  <div className="shrink-0 text-right mono text-[11px] text-fg-faint">
                     <div>{entry.actor}</div>
                     <div>
                       {entry.durationMs !== null ? `${entry.durationMs}ms · ` : ''}
@@ -595,7 +595,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11.5px] text-fg-muted">Plugin ID</label>
+              <label className="mb-1 block text-[12px] text-fg-muted">Plugin ID</label>
               <input
                 className="field mono"
                 placeholder="docs-summarizer"
@@ -605,7 +605,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11.5px] text-fg-muted">Display Name</label>
+              <label className="mb-1 block text-[12px] text-fg-muted">Display Name</label>
               <input
                 className="field"
                 placeholder="Docs Summarizer"
@@ -615,17 +615,17 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11.5px] text-fg-muted">Version (semver)</label>
+              <label className="mb-1 block text-[12px] text-fg-muted">Version (semver)</label>
               <input className="field mono" value={installVersion} onChange={(e) => setInstallVersion(e.target.value)} required />
             </div>
             <div>
-              <label className="mb-1 block text-[11.5px] text-fg-muted">Required API Version</label>
+              <label className="mb-1 block text-[12px] text-fg-muted">Required API Version</label>
               <input className="field mono" value={installApiVersion} onChange={(e) => setInstallApiVersion(e.target.value)} required />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11.5px] text-fg-muted">Description</label>
+            <label className="mb-1 block text-[12px] text-fg-muted">Description</label>
             <input
               className="field"
               placeholder="What this extension does"
@@ -635,7 +635,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
           </div>
 
           <div>
-            <span className="mb-1.5 block text-[11.5px] text-fg-muted">Requested Capabilities</span>
+            <span className="mb-1.5 block text-[12px] text-fg-muted">Requested Capabilities</span>
             <div className="flex flex-wrap gap-1.5">
               {ALL_PLUGIN_CAPABILITIES.map((cap) => {
                 const selected = installCaps.includes(cap);
@@ -645,7 +645,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
                     type="button"
                     onClick={() => toggleCap(installCaps, cap, setInstallCaps)}
                     className={cx(
-                      'rounded border px-2 py-1 mono text-[11px] transition-colors',
+                      'rounded border px-2 py-1 mono text-[12px] transition-colors',
                       selected
                         ? 'border-brand/60 bg-brand/20 text-fg'
                         : 'border-line-strong bg-canvas text-fg-subtle hover:text-fg',
@@ -660,24 +660,24 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[11px] text-fg-faint">Allowed paths (comma-sep)</label>
-              <input className="field mono text-[11.5px]" placeholder="docs,src" value={installPaths} onChange={(e) => setInstallPaths(e.target.value)} />
+              <label className="mb-1 block text-[12px] text-fg-faint">Allowed paths (comma-sep)</label>
+              <input className="field mono text-[12px]" placeholder="docs,src" value={installPaths} onChange={(e) => setInstallPaths(e.target.value)} />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-fg-faint">Allowed hosts (comma-sep)</label>
-              <input className="field mono text-[11.5px]" placeholder="api.example.com" value={installHosts} onChange={(e) => setInstallHosts(e.target.value)} />
+              <label className="mb-1 block text-[12px] text-fg-faint">Allowed hosts (comma-sep)</label>
+              <input className="field mono text-[12px]" placeholder="api.example.com" value={installHosts} onChange={(e) => setInstallHosts(e.target.value)} />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] text-fg-faint">Allowed commands (comma-sep)</label>
-              <input className="field mono text-[11.5px]" placeholder="git" value={installCommands} onChange={(e) => setInstallCommands(e.target.value)} />
+              <label className="mb-1 block text-[12px] text-fg-faint">Allowed commands (comma-sep)</label>
+              <input className="field mono text-[12px]" placeholder="git" value={installCommands} onChange={(e) => setInstallCommands(e.target.value)} />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11.5px] text-fg-muted">Entrypoint Code (CommonJS module.exports)</label>
+            <label className="mb-1 block text-[12px] text-fg-muted">Entrypoint Code (CommonJS module.exports)</label>
             <textarea
               rows={6}
-              className="field mono text-[11.5px]"
+              className="field mono text-[12px]"
               value={installCode}
               onChange={(e) => setInstallCode(e.target.value)}
               spellCheck={false}
@@ -710,14 +710,14 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
         >
           <div className="space-y-2">
             {approvalTarget.requestedCapabilities.length === 0 ? (
-              <p className="text-[12px] text-fg-subtle">This plugin requests zero external capabilities (pure isolated compute).</p>
+              <p className="text-[13px] text-fg-subtle">This plugin requests zero external capabilities (pure isolated compute).</p>
             ) : (
               approvalTarget.requestedCapabilities.map((cap) => {
                 const checked = approvedSubset.includes(cap);
                 return (
                   <label
                     key={cap}
-                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-line-strong bg-canvas px-3 py-2 text-[12px]"
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-line-strong bg-canvas px-3 py-2 text-[13px]"
                   >
                     <span className="flex items-center gap-2">
                       <input
@@ -734,7 +734,7 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
             )}
           </div>
           <div>
-            <label className="mb-1 block text-[11.5px] text-fg-muted">Decision note (recorded in audit log)</label>
+            <label className="mb-1 block text-[12px] text-fg-muted">Decision note (recorded in audit log)</label>
             <input
               className="field"
               placeholder="Optional rationale…"
@@ -766,17 +766,17 @@ export const PluginsPanel: React.FC<PluginsPanelProps> = ({
         >
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-[11.5px] text-fg-muted">Handler name</label>
+              <label className="mb-1 block text-[12px] text-fg-muted">Handler name</label>
               <input className="field mono" value={invokeHandler} onChange={(e) => setInvokeHandler(e.target.value)} required />
             </div>
             <div>
-              <label className="mb-1 block text-[11.5px] text-fg-muted">JSON Input</label>
-              <textarea rows={3} className="field mono text-[12px]" value={invokeInput} onChange={(e) => setInvokeInput(e.target.value)} />
+              <label className="mb-1 block text-[12px] text-fg-muted">JSON Input</label>
+              <textarea rows={3} className="field mono text-[13px]" value={invokeInput} onChange={(e) => setInvokeInput(e.target.value)} />
             </div>
             {invokeOutput && (
               <div
                 className={cx(
-                  'rounded-md border p-3 mono text-[11.5px]',
+                  'rounded-md border p-3 mono text-[12px]',
                   invokeOutput.ok ? 'border-ok/35 bg-ok/10 text-ok' : 'border-bad/35 bg-bad/10 text-bad',
                 )}
               >

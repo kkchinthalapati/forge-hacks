@@ -3,22 +3,34 @@ import type { HookPolicy, RoomParticipant, Task } from '@forge/protocol';
 import {
   ArrowRightLeft,
   BookOpen,
+  Bot,
+  Code2,
   Cpu,
   FileDiff,
   FolderPlus,
+  Globe,
+  History,
   LayoutList,
   Network,
+  Palette,
+  Plug,
   Plus,
   Search,
+  Server,
   Share2,
   Shield,
   ShieldAlert,
   SlidersHorizontal,
   UserCheck,
+  Users,
   Zap,
 } from 'lucide-react';
 import { DEFAULT_HOOK_RECIPES, roleLabel, taskStatusMeta } from '../lib/status.ts';
+import { themeVars } from '../lib/theme.ts';
+import { BUILT_IN_THEMES } from '../lib/themes.ts';
+import { selectTheme, useThemes } from '../lib/themeStore.ts';
 import type { NavView } from '../lib/workflow.ts';
+import { NAV, shortcutFor } from './shell/nav.ts';
 import { Badge, Dot, Kbd, ParticipantAvatar, cx } from './ui.tsx';
 
 export interface CommandPaletteProps {
@@ -38,6 +50,7 @@ export interface CommandPaletteProps {
   onSelectTask: (taskId: string) => void;
   onFollowParticipant: (p: RoomParticipant) => void;
   onOpenShare: () => void;
+  onOpenAppearance: () => void;
   onOpenNewMission: () => void;
   onOpenNewTask: () => void;
   onOpenNewProject: () => void;
@@ -47,7 +60,7 @@ export interface CommandPaletteProps {
   onTogglePolicy: (ruleKey: string, nextEnabled: boolean) => void;
 }
 
-type Category = 'Navigation' | 'Actions' | 'Hook Recipes' | 'Tasks' | 'Participants';
+type Category = 'Navigation' | 'Actions' | 'Themes' | 'Hook Recipes' | 'Tasks' | 'Participants';
 
 interface CommandItem {
   id: string;
@@ -61,7 +74,7 @@ interface CommandItem {
   run: () => void;
 }
 
-const CATEGORY_ORDER: Category[] = ['Navigation', 'Actions', 'Tasks', 'Participants', 'Hook Recipes'];
+const CATEGORY_ORDER: Category[] = ['Navigation', 'Actions', 'Tasks', 'Participants', 'Hook Recipes', 'Themes'];
 
 /** Scores a fuzzy match (exact > prefix > word boundary > subsequence). Returns -1 for no match. */
 function fuzzyScore(query: string, target: string): number {
@@ -92,15 +105,22 @@ function fuzzyScore(query: string, target: string): number {
   return qi === q.length ? score : -1;
 }
 
-const NAV_ITEMS: Array<{ id: NavView; label: string; hint: string; shortcut: string; icon: React.ReactNode; needsMission: boolean }> = [
-  { id: 'mission', label: 'Mission Control', hint: 'Overview, plan & live progress', shortcut: '1', icon: <LayoutList className="h-4 w-4" />, needsMission: true },
-  { id: 'graph', label: 'Task Graph', hint: 'Parallel columns & dependencies', shortcut: '2', icon: <Network className="h-4 w-4" />, needsMission: true },
-  { id: 'conflicts', label: 'Conflicts', hint: 'Overlapping paths & live diff collisions', shortcut: '3', icon: <ShieldAlert className="h-4 w-4" />, needsMission: true },
-  { id: 'review', label: 'Review & Merge', hint: 'Independent checks, diffs & merge', shortcut: '4', icon: <FileDiff className="h-4 w-4" />, needsMission: true },
-  { id: 'fleet', label: 'Agent Fleet', hint: 'Live agent terminals & stdin', shortcut: '5', icon: <Cpu className="h-4 w-4" />, needsMission: true },
-  { id: 'hooks', label: 'Hooks & Rules', hint: 'Live timeline, SHA-256 replay & guardrails', shortcut: '6', icon: <Shield className="h-4 w-4" />, needsMission: false },
-  { id: 'context', label: 'Project Context', hint: 'Shared decisions & conventions', shortcut: '7', icon: <BookOpen className="h-4 w-4" />, needsMission: false },
-];
+const NAV_ICONS: Record<NavView, React.ReactNode> = {
+  mission: <LayoutList className="h-4 w-4" />,
+  graph: <Network className="h-4 w-4" />,
+  conflicts: <ShieldAlert className="h-4 w-4" />,
+  review: <FileDiff className="h-4 w-4" />,
+  replay: <History className="h-4 w-4" />,
+  collab: <Users className="h-4 w-4" />,
+  fleet: <Cpu className="h-4 w-4" />,
+  hooks: <Shield className="h-4 w-4" />,
+  context: <BookOpen className="h-4 w-4" />,
+  workbench: <Code2 className="h-4 w-4" />,
+  'agents-auto': <Bot className="h-4 w-4" />,
+  'design-browser': <Globe className="h-4 w-4" />,
+  plugins: <Plug className="h-4 w-4" />,
+  ssh: <Server className="h-4 w-4" />,
+};
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
@@ -119,6 +139,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectTask,
   onFollowParticipant,
   onOpenShare,
+  onOpenAppearance,
   onOpenNewMission,
   onOpenNewTask,
   onOpenNewProject,
@@ -127,6 +148,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onTestApprovalGate,
   onTogglePolicy,
 }) => {
+  const themes = useThemes();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -158,7 +180,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const items: CommandItem[] = [];
 
     if (hasProject) {
-      for (const n of NAV_ITEMS) {
+      for (const n of NAV) {
         const disabled = n.needsMission && !hasMission;
         items.push({
           id: `nav:${n.id}`,
@@ -166,12 +188,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           label: n.label,
           sublabel: disabled ? 'Requires an active mission' : n.hint,
           keywords: `${n.label} ${n.hint} ${n.id} view go to`,
-          icon: n.icon,
+          icon: NAV_ICONS[n.id],
           disabled,
           right: (
             <div className="flex items-center gap-1.5">
-              {activeView === n.id && <Badge tone="run" className="h-[18px] text-[10px]">Current</Badge>}
-              <Kbd>{n.shortcut}</Kbd>
+              {activeView === n.id && <Badge tone="run" className="h-[18px] text-[11px]">Current</Badge>}
+              {shortcutFor(n.id) && <Kbd>{shortcutFor(n.id)}</Kbd>}
             </div>
           ),
           run: () => onNavigate(n.id),
@@ -189,6 +211,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       icon: <Share2 className="h-4 w-4" />,
       run: onOpenShare,
     });
+    items.push({
+      id: 'action:appearance',
+      category: 'Actions',
+      label: 'Appearance',
+      sublabel: `Change or import a theme · ${themes.active.name}`,
+      keywords: 'appearance theme themes import colours colors dark light mode font vs code',
+      icon: <Palette className="h-4 w-4" />,
+      run: onOpenAppearance,
+    });
+    for (const theme of [...BUILT_IN_THEMES, ...themes.custom]) {
+      items.push({
+        id: `theme:${theme.id}`,
+        category: 'Themes',
+        label: `Theme: ${theme.name}`,
+        sublabel: theme.description,
+        keywords: `theme appearance ${theme.name}`,
+        icon: <span className="temper h-4 w-4 rounded-sm" style={{ '--temper': themeVars(theme)['--temper'] } as React.CSSProperties} />,
+        right: theme.id === themes.active.id ? <Badge className="h-[18px] text-[11px]">Current</Badge> : undefined,
+        run: () => selectTheme(theme),
+      });
+    }
 
     if (hasProject) {
       items.push({
@@ -209,7 +252,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           sublabel: 'Fire a live PreToolUse probe to trigger Needs You across screens',
           keywords: 'test approval gate probe pretooluse bash needs you banner live demo',
           icon: <Zap className="h-4 w-4 text-needs" />,
-          right: <Badge tone="needs" className="h-[18px] text-[10px]">Live</Badge>,
+          right: <Badge tone="needs" className="h-[18px] text-[11px]">Live</Badge>,
           run: onTestApprovalGate,
         });
 
@@ -285,7 +328,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           keywords: `toggle hook recipe guardrail policy rule ${p.name} ${p.ruleKey} ${p.eventType}`,
           icon: <SlidersHorizontal className="h-4 w-4" />,
           right: (
-            <Badge tone={p.enabled ? 'ok' : 'faint'} className="h-[18px] mono text-[10px] uppercase">
+            <Badge tone={p.enabled ? 'ok' : 'faint'} className="h-[18px] mono text-[11px]">
               {p.enabled ? 'on' : 'off'}
             </Badge>
           ),
@@ -305,7 +348,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         keywords: `${task.title} ${task.status} ${meta.label} ${task.ownedPaths.join(' ')} task`,
         icon: <Dot tone={meta.tone} live={meta.live} className="h-2 w-2" />,
         right: (
-          <Badge tone={meta.tone} className="h-[18px] text-[10px]">
+          <Badge tone={meta.tone} className="h-[18px] text-[11px]">
             {meta.label}
           </Badge>
         ),
@@ -330,9 +373,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
         ),
         right: isFollowing ? (
-          <Badge tone="run" className="h-[18px] text-[10px]">Following</Badge>
+          <Badge tone="run" className="h-[18px] text-[11px]">Following</Badge>
         ) : (
-          <span className="text-[11px] text-fg-faint">Follow</span>
+          <span className="text-[12px] text-fg-faint">Follow</span>
         ),
         run: () => onFollowParticipant(p),
       });
@@ -353,7 +396,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onNavigate,
     onSelectTask,
     onFollowParticipant,
+    themes,
     onOpenShare,
+    onOpenAppearance,
     onOpenNewMission,
     onOpenNewTask,
     onOpenNewProject,
@@ -450,7 +495,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-start justify-center bg-black/65 px-3 pt-[10vh] pb-6 sm:px-4"
+      className="fixed inset-0 z-[70] flex items-start justify-center bg-black/45 px-3 pt-[10vh] pb-6 sm:px-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -459,7 +504,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex max-h-[min(78vh,560px)] w-full max-w-[580px] flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-[0_24px_64px_-12px_rgba(0,0,0,0.75)]"
+        className="flex max-h-[min(78vh,560px)] w-full max-w-[580px] flex-col overflow-hidden rounded-xl border border-line-strong bg-surface shadow-dialog"
         onKeyDown={onKeyDown}
       >
         <h2 id={titleId} className="sr-only">
@@ -483,7 +528,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               setActiveIndex(0);
             }}
             placeholder="Jump to view, task, teammate, or run an action…"
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-fg placeholder:text-fg-faint focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[14px] text-fg placeholder:text-fg-faint focus:outline-none"
           />
           {query && (
             <button
@@ -492,7 +537,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 setQuery('');
                 inputRef.current?.focus();
               }}
-              className="rounded px-1.5 py-0.5 text-[11px] text-fg-faint hover:bg-hover hover:text-fg"
+              className="rounded px-1.5 py-0.5 text-[12px] text-fg-faint hover:bg-hover hover:text-fg"
             >
               Clear
             </button>
@@ -509,7 +554,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           className="min-h-0 flex-1 overflow-y-auto p-1.5"
         >
           {filtered.length === 0 ? (
-            <div className="px-4 py-10 text-center text-[12.5px] text-fg-faint">
+            <div className="px-4 py-10 text-center text-[13.5px] text-fg-faint">
               No matches for <span className="text-fg-muted">&ldquo;{query}&rdquo;</span>
             </div>
           ) : (
@@ -520,7 +565,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               return (
                 <React.Fragment key={item.id}>
                   {showHeader && (
-                    <div className="px-2.5 pb-1 pt-2.5 text-[10.5px] font-medium uppercase tracking-[0.06em] text-fg-faint first:pt-1">
+                    <div className="px-2.5 pb-1 pt-2.5 text-[11px] font-medium text-fg-faint first:pt-1">
                       {item.category}
                     </div>
                   )}
@@ -544,9 +589,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       {item.icon}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[12.5px] font-medium">{item.label}</span>
+                      <span className="block truncate text-[13.5px] font-medium">{item.label}</span>
                       {item.sublabel && (
-                        <span className="block truncate text-[11px] text-fg-faint">{item.sublabel}</span>
+                        <span className="block truncate text-[12px] text-fg-faint">{item.sublabel}</span>
                       )}
                     </span>
                     {item.right && <span className="shrink-0">{item.right}</span>}
@@ -558,7 +603,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         {/* Footer hints */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas/60 px-3.5 py-2 text-[11px] text-fg-faint">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas/60 px-3.5 py-2 text-[12px] text-fg-faint">
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <Kbd>↑</Kbd>
@@ -571,7 +616,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           {isViewer ? (
             <span className="text-fg-subtle">Read-only viewer · mutating actions hidden</span>
           ) : (
-            <span className="mono text-[10.5px] text-fg-faint">{filtered.length} commands</span>
+            <span className="mono text-[11px] text-fg-faint">{filtered.length} commands</span>
           )}
         </div>
       </div>

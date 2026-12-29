@@ -176,28 +176,28 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
                   const rm = providerReadinessMeta(p);
                   return (
                     <option key={p.id} value={p.id}>
-                      {p.name} — {rm.label}
+                      {p.name} · {rm.label}
                     </option>
                   );
                 })}
               </select>
               {isSimulatorProvider(providerId, providers) && (
-                <div className="flex items-center gap-2 text-[11.5px] text-warn">
+                <div className="flex items-center gap-2 text-[12px] text-warn">
                   <SimulatorBadge />
-                  <span>Offline demo output — not real AI execution.</span>
+                  <span>Offline demo output, not real AI execution.</span>
                 </div>
               )}
             </div>
           )}
         </Field>
         <div>
-          <span className="mb-1.5 block text-[12px] font-medium text-fg-muted">Priority</span>
+          <span className="mb-1.5 block text-[13px] font-medium text-fg-muted">Priority</span>
           <Segmented label="Priority" value={priority} options={PRIORITIES} onChange={setPriority} />
         </div>
       </div>
 
       {!isNew && task?.latestVerificationId && (
-        <div className="flex items-start gap-2 rounded-md border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[12px] text-fg-muted">
+        <div className="flex items-start gap-2 rounded-md border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[13px] text-fg-muted">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
           <span>Editing scope, criteria, dependencies, or provider after verification marks existing evidence stale and clears manual sign-off.</span>
         </div>
@@ -210,7 +210,7 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
         {(id) => (
           <textarea
             id={id}
-            className="field mono min-h-[60px] resize-y text-[12px]"
+            className="field mono min-h-[60px] resize-y text-[13px]"
             rows={2}
             value={paths}
             onChange={(e) => setPaths(e.target.value)}
@@ -221,12 +221,12 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
       </Field>
 
       {overlaps.length > 0 && (
-        <div className="flex gap-2.5 rounded-md border border-warn/25 bg-warn/[0.06] px-3 py-2.5 text-[12px] leading-relaxed text-fg-muted">
+        <div className="flex gap-2.5 rounded-md border border-warn/25 bg-warn/[0.06] px-3 py-2.5 text-[13px] leading-relaxed text-fg-muted">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warn" />
           <div>
             {overlaps.map((o) => (
               <p key={o.task.id}>
-                Overlaps <span className="text-fg">{o.task.title}</span> on <span className="mono text-[11px]">{o.paths.join(', ')}</span>.
+                Overlaps <span className="text-fg">{o.task.title}</span> on <span className="mono text-[12px]">{o.paths.join(', ')}</span>.
               </p>
             ))}
             <p className="mt-0.5 text-fg-subtle">Add it as a dependency so they run one after the other, or narrow the paths.</p>
@@ -236,7 +236,7 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
 
       {others.length > 0 && (
         <div>
-          <span className="mb-1.5 block text-[12px] font-medium text-fg-muted">Waits for</span>
+          <span className="mb-1.5 block text-[13px] font-medium text-fg-muted">Waits for</span>
           <div className="max-h-40 divide-y divide-line overflow-y-auto rounded-md border border-line-strong bg-canvas">
             {others.map((o) => {
               const wouldCycle = cyclic.has(o.id);
@@ -245,26 +245,26 @@ export const TaskEditor: React.FC<TaskEditorProps> = ({ mission, task, missionTa
                 <label
                   key={o.id}
                   className={cx(
-                    'flex items-center gap-2.5 px-3 py-2 text-[12.5px]',
+                    'flex items-center gap-2.5 px-3 py-2 text-[13.5px]',
                     wouldCycle ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-raised',
                   )}
                   title={wouldCycle ? 'That task already waits for this one.' : undefined}
                 >
                   <input
                     type="checkbox"
-                    className="accent-[#ededef]"
+                   
                     checked={dependsOn.includes(o.id)}
                     disabled={wouldCycle}
                     onChange={() => toggleDep(o.id)}
                   />
                   <Dot tone={meta.tone} />
                   <span className="min-w-0 flex-1 truncate text-fg">{o.title}</span>
-                  <span className="shrink-0 mono text-[11px] text-fg-faint">{o.ownedPaths[0] ?? ''}</span>
+                  <span className="shrink-0 mono text-[12px] text-fg-faint">{o.ownedPaths[0] ?? ''}</span>
                 </label>
               );
             })}
           </div>
-          <p className="mt-1.5 text-[11.5px] text-fg-faint">This task starts only after the selected tasks pass verification.</p>
+          <p className="mt-1.5 text-[12px] text-fg-faint">This task starts only after the selected tasks pass verification.</p>
         </div>
       )}
 

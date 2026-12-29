@@ -5,6 +5,7 @@ export type NavView =
   | 'graph'
   | 'conflicts'
   | 'review'
+  | 'replay'
   | 'fleet'
   | 'hooks'
   | 'context'
@@ -83,12 +84,12 @@ export function nextAction(mission: Mission, tasks: Task[], openConflicts: Confl
 
   if (mission.status === 'planning' || mission.status === 'awaiting-approval') {
     const conflictNote = openConflicts.length
-      ? ` ${plural(openConflicts.length, 'conflict')} detected — fix scopes or dependencies first, or they will be flagged during the run.`
+      ? ` ${plural(openConflicts.length, 'conflict')} detected. Fix scopes or dependencies first, or they will be flagged during the run.`
       : '';
     return {
       kind: 'approve',
       title: 'Review the plan, then approve',
-      body: `FORGE proposed ${plural(tasks.length, 'task')}. Check each task's file scope, agent and dependencies. Edit or add tasks as needed — nothing runs until you approve.${conflictNote}`,
+      body: `FORGE proposed ${plural(tasks.length, 'task')}. Check each task's file scope, agent and dependencies. Edit or add tasks as needed. Nothing runs until you approve.${conflictNote}`,
     };
   }
 
@@ -108,12 +109,23 @@ export function nextAction(mission: Mission, tasks: Task[], openConflicts: Confl
     };
   }
 
-  const ready = tasks.find((t) => t.status === 'review');
+  const inReview = tasks.filter((t) => t.status === 'review');
+  const clean = inReview.filter((t) => !t.manualApprovalRequired && !t.verificationStale);
+  const ready = clean[0] ?? inReview[0];
   if (ready) {
+    const waiting = inReview.length - clean.length;
+    if (!clean.length) {
+      return {
+        kind: 'merge',
+        title: `${plural(waiting, 'task')} need${waiting === 1 ? 's' : ''} your review`,
+        body: 'Some checks could not be completed automatically, or the files changed since. Read the evidence, then sign off or run the checks again.',
+        taskId: ready.id,
+      };
+    }
     return {
       kind: 'merge',
-      title: `${plural(c.ready, 'task')} verified and ready to merge`,
-      body: 'Independent checks passed. Read the diff and verification evidence, then merge. Nothing merges without you.',
+      title: `${plural(clean.length, 'task')} verified and ready to merge`,
+      body: `Independent checks passed. Read the diff and evidence, then merge.${waiting ? ` ${plural(waiting, 'more task')} need${waiting === 1 ? 's' : ''} your sign-off or a fresh check.` : ''}`,
       taskId: ready.id,
     };
   }

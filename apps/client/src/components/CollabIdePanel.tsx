@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { WorkbenchFileReadResponse, WorkbenchFileWriteResponse } from '@forge/protocol';
+import { caretPosition, moveCaret, rebaseDraft } from '../lib/liveDraft.ts';
 import {
   AlertTriangle,
   Check,
@@ -29,6 +31,7 @@ import type {
   CollabEvent,
   CollabInviteCreated,
   CollabPatchConflict,
+  CollabPresence,
   CollabRole,
   CollabRoomSnapshot,
   CollabSearchResult,
@@ -64,6 +67,15 @@ export interface CollabIdePanelProps {
 
 type TabKey = 'editor' | 'context' | 'team' | 'audit';
 
+interface SharedRevision {
+  id: string;
+  content: string;
+  version: number;
+}
+
+const AUTO_SYNC_DELAY_MS = 450;
+const CURSOR_INTERVAL_MS = 500;
+
 function shortDigest(digest: string | null | undefined): string {
   if (!digest) return '—';
   const clean = digest.replace(/^sha256:/, '');
@@ -77,6 +89,25 @@ function fmtRelative(ts: number): string {
   if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
   if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
   return `${Math.floor(sec / 86400)}d ago`;
+}
+
+function joinLink(origin: string, token: string): string {
+  return `${origin}/collab/join#token=${encodeURIComponent(token)}`;
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(origin).hostname);
+}
+
+/** The address a teammate can open: this page's own, or the LAN one when the host is on loopback. */
+async function reachableOrigin(fetchJson: <T>(url: string) => Promise<T>): Promise<string> {
+  if (!isLoopbackOrigin(window.location.origin)) return window.location.origin;
+  try {
+    const { lanOrigin } = await fetchJson<{ lanOrigin: string | null }>('/api/room/reachable');
+    return lanOrigin ?? window.location.origin;
+  } catch {
+    return window.location.origin;
+  }
 }
 
 function defaultApiFetch(input: string, init?: RequestInit): Promise<Response> {
@@ -105,7 +136,8 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
   // Editor state
   const [selectedBufferId, setSelectedBufferId] = useState<string | null>(null);
   const [draftContent, setDraftContent] = useState('');
-  const [draftBaseVersion, setDraftBaseVersion] = useState<number>(1);
+  const [autoSync, setAutoSync] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [conflicts, setConflicts] = useState<CollabPatchConflict[]>([]);
   const [newBufferPath, setNewBufferPath] = useState('');
   const [showNewBuffer, setShowNewBuffer] = useState(false);
@@ -132,6 +164,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
   const [inviteLabel, setInviteLabel] = useState('');
   const [createdInvite, setCreatedInvite] = useState<CollabInviteCreated | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [joinOrigin, setJoinOrigin] = useState(window.location.origin);
 
   // Audit & event replay state
   const [auditVerify, setAuditVerify] = useState<CollabAuditVerifyResult | null>(null);
@@ -141,8 +174,17 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
 
   const clientIdRef = useRef(`ui-${Math.random().toString(36).slice(2, 10)}`);
   const draftContentRef = useRef('');
-  const draftBaseVersionRef = useRef(1);
-  const serverBufferRef = useRef<{ id: string; content: string; version: number } | null>(null);
+  /** The shared revision the current draft was typed on top of. */
+  const draftBaseRef = useRef<SharedRevision | null>(null);
+  const sharedRef = useRef<SharedRevision | null>(null);
+  const syncInFlightRef = useRef(false);
+  const blockedByConflictRef = useRef(false);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const refreshRef = useRef<Promise<void> | null>(null);
+  const lastCursorSentRef = useRef(0);
+  const cursorTimerRef = useRef<number | null>(null);
+  const lastTypedRef = useRef(0);
+  const diskDigestRef = useRef(new Map<string, string>());
 
   const effectiveRole: CollabRole = roleProp ?? snapshot?.currentMember?.role ?? currentUser?.role ?? 'viewer';
   const isHost = effectiveRole === 'host';
@@ -226,58 +268,98 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     return snapshot.buffers.find((b) => b.id === selectedBufferId) ?? snapshot.buffers[0] ?? null;
   }, [snapshot, selectedBufferId]);
 
+  /**
+   * Replaces the editor text without losing the caret. The textarea is uncontrolled and written
+   * directly: waiting for a render would let a keystroke land on the text being replaced.
+   */
+  const showDraft = useCallback((next: string) => {
+    const before = draftContentRef.current;
+    draftContentRef.current = next;
+    setDraftContent(next);
+    const el = editorRef.current;
+    if (!el || el.value === next) return;
+    const start = moveCaret(before, next, el.selectionStart);
+    const end = moveCaret(before, next, el.selectionEnd);
+    el.value = next;
+    if (document.activeElement === el) el.setSelectionRange(start, end);
+  }, []);
+
+  const mountEditor = useCallback((el: HTMLTextAreaElement | null) => {
+    editorRef.current = el;
+    if (el) el.value = draftContentRef.current;
+  }, []);
+
+  /** Brings teammates' newer text into the editor, keeping anything not yet synced. */
+  const reconcile = useCallback(() => {
+    const shared = sharedRef.current;
+    const base = draftBaseRef.current;
+    if (!shared || syncInFlightRef.current || blockedByConflictRef.current) return;
+    if (!base || base.id !== shared.id) {
+      draftBaseRef.current = shared;
+      showDraft(shared.content);
+      return;
+    }
+    if (shared.version <= base.version) return;
+    const rebased = rebaseDraft(base.content, shared.content, draftContentRef.current);
+    // Same place edited twice: leave the draft on its old base so the host reports the exact conflict.
+    if (rebased === null) return;
+    draftBaseRef.current = shared;
+    showDraft(rebased);
+  }, [showDraft]);
+
   useEffect(() => {
-    if (!activeBuffer) {
-      setDraftContent('');
-      setDraftBaseVersion(1);
+    // A file the host has not shared arrives with its text withheld. That blank must never become
+    // the base of an edit, or the first keystroke after sharing would replace the whole file.
+    if (!activeBuffer || activeBuffer.consentRequired) {
+      sharedRef.current = null;
+      draftBaseRef.current = null;
+      showDraft('');
       setConflicts([]);
-      draftContentRef.current = '';
-      draftBaseVersionRef.current = 1;
-      serverBufferRef.current = null;
       return;
     }
-
-    const previous = serverBufferRef.current;
-    const changedBuffer = previous?.id !== activeBuffer.id;
-    if (changedBuffer) {
-      setDraftContent(activeBuffer.content);
-      setDraftBaseVersion(activeBuffer.version);
+    if (sharedRef.current?.id !== activeBuffer.id) {
+      blockedByConflictRef.current = false;
       setConflicts([]);
-      draftContentRef.current = activeBuffer.content;
-      draftBaseVersionRef.current = activeBuffer.version;
-      serverBufferRef.current = {
-        id: activeBuffer.id,
-        content: activeBuffer.content,
-        version: activeBuffer.version,
-      };
-      return;
     }
+    sharedRef.current = { id: activeBuffer.id, content: activeBuffer.content, version: activeBuffer.version };
+    reconcile();
+  }, [activeBuffer?.id, activeBuffer?.version, activeBuffer?.content, activeBuffer?.consentRequired, reconcile, showDraft]);
 
-    const localDraftChanged = draftContentRef.current !== (previous?.content ?? activeBuffer.content);
-    if (!localDraftChanged) {
-      setDraftContent(activeBuffer.content);
-      setDraftBaseVersion(activeBuffer.version);
-      setConflicts([]);
-      draftContentRef.current = activeBuffer.content;
-      draftBaseVersionRef.current = activeBuffer.version;
-    } else if (activeBuffer.version > (previous?.version ?? draftBaseVersionRef.current)) {
-      setConflicts([{
-        startLine: 1,
-        endLine: Math.max(1, activeBuffer.content.split('\n').length),
-        baseLines: (previous?.content ?? '').split('\n'),
-        oursLines: activeBuffer.content.split('\n'),
-        theirsLines: draftContentRef.current.split('\n'),
-        reason: 'Remote changes arrived while this buffer has an unsaved local draft.',
-      }]);
-      setError('Remote changes cannot safely overwrite your unsaved draft. Keep the local draft or discard it explicitly.');
-    }
+  /** Collapses a burst of live events into one snapshot fetch that every caller can await. */
+  const refreshSoon = useCallback((): Promise<void> => {
+    refreshRef.current ??= new Promise((resolve) => {
+      window.setTimeout(() => {
+        refreshRef.current = null;
+        void loadSnapshot(true).then(resolve);
+      }, 60);
+    });
+    return refreshRef.current;
+  }, [loadSnapshot]);
 
-    serverBufferRef.current = {
-      id: activeBuffer.id,
-      content: activeBuffer.content,
-      version: activeBuffer.version,
-    };
-  }, [activeBuffer?.id, activeBuffer?.version, activeBuffer?.content]);
+  const applyPresence = useCallback((event: CollabEvent): boolean => {
+    const payload = event.payload as Partial<Pick<CollabPresence, 'activeFilePath' | 'cursor' | 'status'>>;
+    let known = false;
+    setSnapshot((current) => {
+      if (!current) return current;
+      const presence = current.presence.map((p) => {
+        if (p.memberId !== event.actorId || p.clientId !== event.targetId) return p;
+        known = true;
+        return {
+          ...p,
+          activeFilePath: payload.activeFilePath ?? null,
+          cursor: payload.cursor ?? null,
+          status: payload.status ?? p.status,
+          updatedAt: event.createdAt,
+          expiresAt: event.createdAt + (p.expiresAt - p.updatedAt),
+        };
+      });
+      return known ? { ...current, presence } : current;
+    });
+    return known;
+  }, []);
+
+  const presenceKeysRef = useRef(new Set<string>());
+  presenceKeysRef.current = new Set(snapshot?.presence.map((p) => `${p.memberId}:${p.clientId}`));
 
   useEffect(() => {
     if (!roomId) {
@@ -290,24 +372,30 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
       roomId,
       getToken,
       initialCursor: snapshot?.latestSeq ?? replayCursor,
-      onStatus: (status) => setLiveStatus(status),
+      onStatus: (status) => {
+        setLiveStatus(status);
+        if (status === 'connected') void refreshSoon();
+      },
       onError: (code, message) => {
-        setError(code === 'FORBIDDEN' || code === 'UNAUTHORIZED'
-          ? `${code}: ${message}`
-          : message);
+        // Dropped connections retry on their own and show in the status badge.
+        if (code === 'UNAUTHORIZED' || code === 'FORBIDDEN') setError(`Your access to this room ended: ${message}`);
       },
       onEvent: async (event) => {
+        setReplayCursor((current) => Math.max(current, event.seq));
+        if (event.type === 'presence.updated' && presenceKeysRef.current.has(`${event.actorId}:${event.targetId}`)) {
+          applyPresence(event);
+          return;
+        }
         setReplayedEvents((current) => {
           if (current.some((item) => item.id === event.id)) return current;
           return [event, ...current].slice(0, 100);
         });
-        setReplayCursor((current) => Math.max(current, event.seq));
-        await loadSnapshot(true);
+        await refreshSoon();
       },
     });
     transport.start();
     return () => transport.close();
-  }, [roomId, authTokenProvider, loadSnapshot]);
+  }, [roomId, authTokenProvider, refreshSoon, applyPresence]);
 
   const activeComments = useMemo(() => {
     if (!snapshot || !activeBuffer) return [];
@@ -317,28 +405,75 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
   const isDirty = activeBuffer !== null && draftContent !== activeBuffer.content;
 
   // ---- Actions ----
+  /** The project's copy of a file, or null when it does not exist yet. */
+  const readProjectFile = async (filePath: string): Promise<WorkbenchFileReadResponse | null> => {
+    if (!projectId || !isHost) return null;
+    try {
+      return await fetchJson<WorkbenchFileReadResponse>(
+        `/api/workbench/files/read?${new URLSearchParams({ projectId, path: filePath })}`,
+      );
+    } catch (err) {
+      if ((err as { status?: number }).status === 404) return null;
+      throw err;
+    }
+  };
+
+  const handleSaveToProject = async () => {
+    if (!projectId || !activeBuffer) return;
+    const { id, filePath } = activeBuffer;
+    setBusy(true);
+    setError(null);
+    try {
+      const onDisk = await readProjectFile(filePath);
+      const expected = diskDigestRef.current.get(id) ?? null;
+      const shared = sharedRef.current?.content ?? activeBuffer.content;
+      const content = onDisk?.content.includes('\r\n') ? shared.replaceAll('\n', '\r\n') : shared;
+      if (onDisk && onDisk.digest !== expected && onDisk.content !== content) {
+        const replace = window.confirm(
+          `${filePath} in your project is different from the version this shared file started from. Replace it with the shared text?`,
+        );
+        if (!replace) return;
+      }
+      const saved = await fetchJson<WorkbenchFileWriteResponse>('/api/workbench/files/write', {
+        method: 'PUT',
+        body: JSON.stringify({ projectId, path: filePath, content, expectedDigest: onDisk?.digest ?? null, createDirs: true }),
+      });
+      diskDigestRef.current.set(id, saved.digest);
+      notify(`Saved ${filePath} to the project`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'The file was not saved to the project');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCreateBuffer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!roomId || !newBufferPath.trim()) return;
     setBusy(true);
     setError(null);
     try {
+      const existing = await readProjectFile(newBufferPath.trim());
+      if (existing?.binary || existing?.truncated) {
+        throw new Error('This file is binary or too large to edit together.');
+      }
       const created = await fetchJson<CollabBuffer>(`/api/collab/rooms/${encodeURIComponent(roomId)}/buffers`, {
         method: 'POST',
         body: JSON.stringify({
           projectId,
           taskId,
           filePath: newBufferPath.trim(),
-          content: '',
+          content: existing?.content.replaceAll('\r\n', '\n') ?? '',
           shareConsent: false,
           clientEventId: `buf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         }),
       });
+      if (existing) diskDigestRef.current.set(created.id, existing.digest);
       setNewBufferPath('');
       setShowNewBuffer(false);
       setSelectedBufferId(created.id);
       await loadSnapshot(true);
-      notify(`Opened ${created.filePath} (local-only until consent granted)`);
+      notify(`${existing ? 'Opened' : 'Created'} ${created.filePath}. Share it when you are ready.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create buffer');
     } finally {
@@ -346,60 +481,87 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     }
   };
 
-  const handleSavePatch = async () => {
-    if (!roomId || !activeBuffer) return;
-    setBusy(true);
-    setError(null);
-    setConflicts([]);
+  const syncDraft = async () => {
+    const base = draftBaseRef.current;
+    if (!roomId || !base || syncInFlightRef.current) return;
+    const sent = draftContentRef.current;
+    if (sent === base.content) return;
+    syncInFlightRef.current = true;
+    setSyncing(true);
     try {
       const res = await fetchJson<{
         status: 'applied' | 'merged' | 'conflict' | 'duplicate';
         buffer: CollabBuffer;
         conflicts: CollabPatchConflict[];
-      }>(`/api/collab/rooms/${encodeURIComponent(roomId)}/buffers/${encodeURIComponent(activeBuffer.id)}/patch`, {
+      }>(`/api/collab/rooms/${encodeURIComponent(roomId)}/buffers/${encodeURIComponent(base.id)}/patch`, {
         method: 'POST',
         body: JSON.stringify({
-          baseVersion: draftBaseVersion,
+          baseVersion: base.version,
           clientId: clientIdRef.current,
-          clientEventId: `patch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          clientEventId: `patch-${crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}`,
           taskId,
-          operations: [{ kind: 'set-content', content: draftContent }],
-          summary: 'Manual IDE patch',
+          operations: [{ kind: 'set-content', content: sent }],
+          summary: 'Live edit',
         }),
       });
-      if (res.status === 'conflict') {
-        setConflicts(res.conflicts);
-        setError(res.conflicts.length > 0
-          ? 'Concurrent edit conflict detected. Keep or explicitly discard the local draft before retrying.'
-          : 'Concurrent edit conflict detected. The local draft was preserved.');
-        await loadSnapshot(true);
-        return;
+      if (draftBaseRef.current?.id !== base.id) return;
+      // Typing continued during the request: replay those keystrokes on the merged result.
+      const rebased = rebaseDraft(sent, res.buffer.content, draftContentRef.current);
+      if (rebased !== null) {
+        const saved = { id: res.buffer.id, content: res.buffer.content, version: res.buffer.version };
+        draftBaseRef.current = saved;
+        if ((sharedRef.current?.version ?? 0) < saved.version) sharedRef.current = saved;
+        showDraft(rebased);
       }
-      setDraftContent(res.buffer.content);
-      setDraftBaseVersion(res.buffer.version);
-      draftContentRef.current = res.buffer.content;
-      draftBaseVersionRef.current = res.buffer.version;
-      serverBufferRef.current = {
-        id: res.buffer.id,
-        content: res.buffer.content,
-        version: res.buffer.version,
-      };
-      setConflicts([]);
-      await loadSnapshot(true);
-      notify(res.status === 'merged' ? 'Merged cleanly with concurrent edits' : `Saved v${res.buffer.version}`);
+      setError(null);
+      void refreshSoon();
     } catch (err) {
-      const payload = (err as { payload?: { conflicts?: CollabPatchConflict[]; reason?: string; buffer?: CollabBuffer } })
-        .payload;
-      if (payload?.conflicts && payload.conflicts.length > 0) {
+      const payload = (err as { payload?: { conflicts?: CollabPatchConflict[] } }).payload;
+      if (payload?.conflicts?.length) {
+        blockedByConflictRef.current = true;
         setConflicts(payload.conflicts);
-        setError(payload.reason ?? 'Concurrent edit conflict detected. Review hunks below before retrying.');
+        void refreshSoon();
       } else {
-        setError(err instanceof Error ? err.message : 'Failed to sync patch');
+        setError(err instanceof Error ? err.message : 'Your edit was not saved. It is still in the editor.');
       }
     } finally {
-      setBusy(false);
+      syncInFlightRef.current = false;
+      setSyncing(false);
+      reconcile();
     }
   };
+
+  const resolveConflict = (keep: 'mine' | 'theirs') => {
+    const shared = sharedRef.current;
+    if (!shared) return;
+    blockedByConflictRef.current = false;
+    draftBaseRef.current = shared;
+    setConflicts([]);
+    setError(null);
+    if (keep === 'theirs') showDraft(shared.content);
+    else void syncDraft();
+  };
+
+  const sendCursor = () => {
+    if (cursorTimerRef.current !== null) return;
+    const wait = Math.max(0, lastCursorSentRef.current + CURSOR_INTERVAL_MS - Date.now());
+    cursorTimerRef.current = window.setTimeout(() => {
+      cursorTimerRef.current = null;
+      lastCursorSentRef.current = Date.now();
+      void handleHeartbeatPresence();
+    }, wait);
+  };
+
+  useEffect(() => () => {
+    if (cursorTimerRef.current !== null) window.clearTimeout(cursorTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!autoSync || !canEdit || conflicts.length > 0) return;
+    if (!draftBaseRef.current || draftContent === draftBaseRef.current.content) return;
+    const timer = window.setTimeout(() => void syncDraft(), AUTO_SYNC_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [draftContent, autoSync, canEdit, conflicts.length, syncing, activeBuffer?.version]);
 
   const handleUndoRedo = async (mode: 'undo' | 'redo') => {
     if (!roomId || !activeBuffer) return;
@@ -431,7 +593,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
         body: JSON.stringify({ shareConsent: next }),
       });
       await loadSnapshot(true);
-      notify(next ? `Granted shareConsent for ${buf.filePath}` : `Revoked shareConsent for ${buf.filePath}`);
+      notify(next ? `Sharing ${buf.filePath} with the room` : `Stopped sharing ${buf.filePath}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update consent');
     } finally {
@@ -469,7 +631,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
         method: 'DELETE',
       });
       await loadSnapshot(true);
-      notify(`Deleted buffer ${buf.filePath}`);
+      notify(`Closed ${buf.filePath}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete buffer');
     } finally {
@@ -669,9 +831,10 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
         },
       );
       setCreatedInvite(created);
+      setJoinOrigin(await reachableOrigin(fetchJson));
       setInviteLabel('');
       await loadSnapshot(true);
-      notify('Created expiring invite token (stored as SHA-256 hash)');
+      notify('Invite link ready');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create invite');
     } finally {
@@ -772,10 +935,12 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
         body: JSON.stringify({
           clientId: clientIdRef.current,
           activeFilePath: activeBuffer.filePath,
-          status: isDirty ? 'editing' : 'active',
+          cursor: editorRef.current
+            ? caretPosition(draftContentRef.current, editorRef.current.selectionStart)
+            : null,
+          status: Date.now() - lastTypedRef.current < 3000 ? 'editing' : 'active',
         }),
       });
-      await loadSnapshot(true);
     } catch {
       // Non-fatal presence heartbeat
     }
@@ -788,7 +953,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     }, 20_000);
     void handleHeartbeatPresence();
     return () => window.clearInterval(heartbeat);
-  }, [roomId, activeBuffer?.id, activeBuffer?.filePath, isDirty, fetchJson]);
+  }, [roomId, activeBuffer?.id, activeBuffer?.filePath, fetchJson]);
 
   const handleCopyToken = async (value: string) => {
     try {
@@ -796,7 +961,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
       setCopiedToken(true);
       window.setTimeout(() => setCopiedToken(false), 1800);
     } catch {
-      notify('Copy failed — select and copy token manually');
+      notify('Copy failed. Select the link and copy it by hand.');
     }
   };
 
@@ -837,6 +1002,9 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     presence.status !== 'offline' && presence.expiresAt > Date.now()
   );
   const lineCount = Math.max(1, draftContent.split('\n').length);
+  const remoteCursors = activePresence.filter(
+    (p) => p.clientId !== clientIdRef.current && p.cursor && p.activeFilePath === activeBuffer?.filePath,
+  );
 
   return (
     <div className="flex min-h-0 flex-col gap-3">
@@ -860,7 +1028,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
           </Badge>
           <Badge tone="ok" title={snapshot.posture.summary}>
             <Dot tone="ok" />
-            Local-first · Host never exposed
+            Stored on the host machine
           </Badge>
           {activePresence.length > 0 && (
             <div className="flex items-center gap-1 pl-1">
@@ -945,14 +1113,14 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
 
       {/* ---- TAB 1: SHARED EDITOR ---- */}
       {tab === 'editor' && (
-        <div className="grid min-h-[420px] grid-cols-1 gap-3 lg:grid-cols-12">
+        <div className="grid min-h-[420px] shrink-0 auto-rows-max grid-cols-1 gap-3 lg:auto-rows-auto lg:grid-cols-12">
           {/* Buffer sidebar */}
           <Panel
-            title="Buffers"
+            title="Files"
             className="lg:col-span-3"
             actions={
               canEdit && (
-                <IconButton label="New buffer" onClick={() => setShowNewBuffer((v) => !v)}>
+                <IconButton label="Open or create a file" onClick={() => setShowNewBuffer((v) => !v)}>
                   <Plus className="h-3.5 w-3.5" />
                 </IconButton>
               )
@@ -966,14 +1134,14 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                     placeholder="src/example.ts"
                     value={newBufferPath}
                     onChange={(e) => setNewBufferPath(e.target.value)}
-                    aria-label="New buffer file path"
+                    aria-label="File path in the project"
                   />
                   <div className="flex justify-end gap-1.5">
                     <Button size="sm" variant="ghost" onClick={() => setShowNewBuffer(false)}>
                       Cancel
                     </Button>
                     <Button size="sm" variant="primary" type="submit" busy={busy}>
-                      Create
+                      Open
                     </Button>
                   </div>
                 </form>
@@ -983,12 +1151,12 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                 <EmptyState
                   className="py-8"
                   icon={<FileCode2 className="h-6 w-6" />}
-                  title="No shared buffers"
-                  body="Create a buffer to edit together with conflict-safe versioning."
+                  title="No files open"
+                  body="Open a file from the project by its path, or start a new one, and edit it together."
                   action={
                     canEdit ? (
                       <Button size="sm" variant="primary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => setShowNewBuffer(true)}>
-                        New buffer
+                        Open a file
                       </Button>
                     ) : undefined
                   }
@@ -1040,9 +1208,6 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                   <Badge tone="neutral" className="mono">
                     v{activeBuffer.version}
                   </Badge>
-                  <Badge tone="faint" className="mono" title={activeBuffer.contentDigest}>
-                    {shortDigest(activeBuffer.contentDigest)}
-                  </Badge>
                 </div>
               ) : (
                 'Editor'
@@ -1083,7 +1248,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                         )}
                       </IconButton>
                       <IconButton
-                        label="Delete buffer"
+                        label="Close this file for everyone"
                         className="hover:text-bad"
                         onClick={() => void handleDeleteBuffer(activeBuffer)}
                       >
@@ -1091,15 +1256,28 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                       </IconButton>
                     </>
                   )}
-                  <Button
-                    size="sm"
-                    variant={isDirty ? 'primary' : 'secondary'}
-                    disabled={!canEdit || !isDirty || Boolean(activeBuffer.consentRequired)}
-                    busy={busy}
-                    onClick={() => void handleSavePatch()}
-                  >
-                    Sync patch
-                  </Button>
+                  {isHost && projectId && (
+                    <Button size="sm" variant="secondary" disabled={isDirty} busy={busy} onClick={() => void handleSaveToProject()}>
+                      Save to project
+                    </Button>
+                  )}
+                  {canEdit && (
+                    <label className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
+                      <Switch checked={autoSync} onChange={setAutoSync} label="Sync while typing" />
+                      Live
+                    </label>
+                  )}
+                  {canEdit && (
+                    <Button
+                      size="sm"
+                      variant={isDirty && !autoSync ? 'primary' : 'secondary'}
+                      disabled={!isDirty || Boolean(activeBuffer.consentRequired) || conflicts.length > 0}
+                      busy={syncing}
+                      onClick={() => void syncDraft()}
+                    >
+                      {isDirty ? 'Sync now' : 'Synced'}
+                    </Button>
+                  )}
                 </div>
               )
             }
@@ -1108,8 +1286,8 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
               <div className="p-6">
                 <EmptyState
                   icon={<FileCode2 className="h-7 w-7" />}
-                  title="Select or create a buffer"
-                  body="Buffers keep source local until the host explicitly enables shareConsent."
+                  title="Open a file to start"
+                  body="Files stay on this machine until the host shares them with the room."
                 />
               </div>
             ) : (
@@ -1120,22 +1298,22 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                     {activeBuffer.shareConsent ? (
                       <>
                         <Dot tone="ok" />
-                        <span>Shared with authorized room members (explicit host consent active)</span>
+                        <span>Everyone in this room can see this file</span>
                       </>
                     ) : (
                       <>
                         <Dot tone="warn" />
-                        <span>Local-only: explicit host shareConsent required before remote editors can read or patch</span>
+                        <span>Only on this machine. Turn on sharing to edit it with others.</span>
                       </>
                     )}
                   </div>
                   {isHost && (
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-fg-faint">shareConsent</span>
+                      <span className="text-[11.5px] text-fg-subtle">Share with room</span>
                       <Switch
                         checked={activeBuffer.shareConsent}
                         onChange={(next) => void handleToggleConsent(activeBuffer, next)}
-                        label="Toggle shareConsent"
+                        label="Share this file with the room"
                       />
                     </div>
                   )}
@@ -1145,34 +1323,65 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                   <EmptyState
                     className="py-12"
                     icon={<Lock className="h-7 w-7 text-warn" />}
-                    title="Consent required to view local source"
-                    body="Source files remain local by default. Ask the room host to grant shareConsent for this buffer."
+                    title="The host has not shared this file"
+                    body="Files stay on the host machine until they turn on sharing. Ask them to share this one."
                   />
                 ) : (
-                  <div className="flex min-h-[260px] flex-1 overflow-hidden rounded-md border border-line-strong bg-canvas">
+                  <div className="flex max-h-[62vh] min-h-[320px] flex-1 overflow-auto rounded-md border border-line-strong bg-canvas mono text-[12.5px] leading-[20px]">
                     <div
                       aria-hidden="true"
-                      className="select-none border-r border-line bg-surface/60 px-2.5 py-2 text-right mono text-[12px] leading-[1.55] text-fg-faint"
+                      className="sticky left-0 z-10 h-fit min-h-full select-none border-r border-line bg-surface px-2.5 py-2 text-right text-fg-faint"
                     >
-                      {Array.from({ length: lineCount }, (_, idx) => (
-                        <div key={idx}>{idx + 1}</div>
+                      {Array.from({ length: lineCount }, (_, idx) => {
+                        const here = remoteCursors.find((p) => p.cursor!.line === idx + 1);
+                        return (
+                          <div key={idx} style={here ? { color: here.color, fontWeight: 700 } : undefined}>
+                            {idx + 1}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="relative min-w-0 flex-1">
+                      <textarea
+                        key={activeBuffer.id}
+                        ref={mountEditor}
+                        aria-label={`Code editor for ${activeBuffer.filePath}`}
+                        readOnly={!canEdit}
+                        rows={Math.max(15, lineCount)}
+                        wrap="off"
+                        onChange={(e) => {
+                          lastTypedRef.current = Date.now();
+                          draftContentRef.current = e.target.value;
+                          setDraftContent(e.target.value);
+                          setCommentLine(caretPosition(e.target.value, e.target.selectionStart).line);
+                        }}
+                        onSelect={sendCursor}
+                        onBlur={() => void handleHeartbeatPresence()}
+                        spellCheck={false}
+                        autoCapitalize="off"
+                        autoCorrect="off"
+                        className="block w-full resize-none overflow-x-auto overflow-y-hidden bg-transparent px-3 py-2 text-fg focus:outline-none"
+                      />
+                      {remoteCursors.map((p) => (
+                        <div
+                          key={`${p.memberId}-${p.clientId}`}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute left-3 h-5 border-l-2 transition-transform duration-150 motion-reduce:transition-none"
+                          style={{
+                            top: 8,
+                            borderColor: p.color,
+                            transform: `translate(${p.cursor!.column - 1}ch, ${(p.cursor!.line - 1) * 20}px)`,
+                          }}
+                        >
+                          <span
+                            className="absolute left-0 whitespace-nowrap rounded-sm px-1 font-sans text-[10.5px] font-semibold leading-[14px] text-white"
+                            style={{ background: p.color, top: p.cursor!.line === 1 ? 18 : -13 }}
+                          >
+                            {p.displayName}
+                          </span>
+                        </div>
                       ))}
                     </div>
-                    <textarea
-                      aria-label={`Code editor for ${activeBuffer.filePath}`}
-                      value={draftContent}
-                      readOnly={!canEdit}
-                      onChange={(e) => {
-                        setDraftContent(e.target.value);
-                        draftContentRef.current = e.target.value;
-                        const cursorPos = e.target.selectionStart ?? 0;
-                        const ln = e.target.value.slice(0, cursorPos).split('\n').length;
-                        setCommentLine(ln);
-                      }}
-                      onBlur={() => void handleHeartbeatPresence()}
-                      spellCheck={false}
-                      className="min-h-[260px] flex-1 resize-y bg-transparent px-3 py-2 mono text-[12px] leading-[1.55] text-fg focus:outline-none"
-                    />
                   </div>
                 )}
 
@@ -1181,38 +1390,25 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-[12px] font-medium text-bad">
                         <AlertTriangle className="h-3.5 w-3.5" />
-                        {conflicts.length} conflicting hunk(s) detected
+                        You and a teammate changed the same lines
                       </div>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        if (!activeBuffer) return;
-                        setDraftContent(activeBuffer.content);
-                        setDraftBaseVersion(activeBuffer.version);
-                        draftContentRef.current = activeBuffer.content;
-                        draftBaseVersionRef.current = activeBuffer.version;
-                        serverBufferRef.current = {
-                          id: activeBuffer.id,
-                          content: activeBuffer.content,
-                          version: activeBuffer.version,
-                        };
-                        setConflicts([]);
-                        setError(null);
-                        notify('Discarded the local draft; server version restored');
-                      }}
-                    >
-                      Discard local draft
-                      </Button>
+                      <div className="flex gap-1.5">
+                        <Button size="sm" variant="secondary" onClick={() => resolveConflict('theirs')}>
+                          Use shared version
+                        </Button>
+                        <Button size="sm" variant="primary" onClick={() => resolveConflict('mine')}>
+                          Keep my version
+                        </Button>
+                      </div>
                     </div>
                     {conflicts.map((c, idx) => (
                       <div key={idx} className="grid grid-cols-1 gap-2 rounded border border-line bg-canvas p-2 text-[11px] mono sm:grid-cols-2">
                         <div>
-                          <div className="mb-1 text-fg-faint">Current server (L{c.startLine}-{c.endLine})</div>
+                          <div className="mb-1 text-fg-faint">Shared version, line {c.startLine}</div>
                           <pre className="overflow-x-auto text-ok">{c.oursLines.join('\n') || '(empty)'}</pre>
                         </div>
                         <div>
-                          <div className="mb-1 text-fg-faint">Your patch</div>
+                          <div className="mb-1 text-fg-faint">Yours</div>
                           <pre className="overflow-x-auto text-warn">{c.theirsLines.join('\n') || '(empty)'}</pre>
                         </div>
                       </div>
@@ -1612,22 +1808,34 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                 )}
 
                 {createdInvite && (
-                  <div className="space-y-1.5 rounded-md border border-ok/35 bg-ok/10 p-2.5 text-[11.5px]">
-                    <div className="flex items-center justify-between text-ok">
-                      <span className="font-medium">One-time raw token (stored as SHA-256 hash)</span>
+                  <div className="space-y-2 rounded-md border border-ok/35 bg-ok/10 p-3 text-[12px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-fg">Send this link. It is shown once.</span>
                       <Button
                         size="sm"
-                        variant="ghost"
-                        className="h-6 px-2 text-ok"
+                        variant="primary"
                         icon={copiedToken ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        onClick={() => void handleCopyToken(createdInvite.token)}
+                        onClick={() => void handleCopyToken(joinLink(joinOrigin, createdInvite.token))}
                       >
-                        {copiedToken ? 'Copied' : 'Copy'}
+                        {copiedToken ? 'Copied' : 'Copy link'}
                       </Button>
                     </div>
-                    <div className="truncate rounded bg-canvas px-2 py-1 mono text-[11px] text-fg">
-                      {createdInvite.token}
+                    <div className="break-all rounded bg-canvas px-2 py-1.5 mono text-[11px] text-fg">
+                      {joinLink(joinOrigin, createdInvite.token)}
                     </div>
+                    <p className="text-fg-subtle">
+                      {isLoopbackOrigin(joinOrigin)
+                        ? 'Works on this computer only. Restart FORGE with --lan to invite people on your network.'
+                        : 'Works for anyone on your network.'}{' '}
+                      <a
+                        className="text-brand-light underline underline-offset-2"
+                        href={joinLink(window.location.origin, createdInvite.token)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Join as a guest in a new tab
+                      </a>
+                    </p>
                   </div>
                 )}
 

@@ -168,7 +168,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
   };
 
   return (
-    <div className="mx-auto flex max-w-[1200px] flex-col gap-4">
+    <div className="mx-auto flex max-w-[1280px] flex-col gap-5">
       <PageHeader
         title="Live hooks & guardrails"
         description="Every tool call, approval and handoff in this room, live. Guardrail changes apply to the next agent action."
@@ -193,7 +193,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
                 isViewer
                   ? 'Read-only viewer cannot trigger hook probes'
                   : shellGateOff
-                    ? 'approve-shell-commands is OFF — enable it below so this probe triggers Needs You'
+                    ? 'approve-shell-commands is off. Turn it on below so this probe triggers Needs You'
                     : 'Fire a live PreToolUse Bash probe to light up Needs You across connected screens'
               }
               onClick={() => void onTestApprovalGate()}
@@ -230,7 +230,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
       {(shellGateOff || shellGateNonAsk) && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-warn/30 bg-warn/[0.06] px-3.5 py-2 text-[12px] text-fg-muted"
+          className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-warn/30 bg-warn/[0.06] px-3.5 py-2 text-[13px] text-fg-muted"
         >
           <div className="flex min-w-0 items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
@@ -277,14 +277,14 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
                 tabIndex={active ? 0 : -1}
                 onClick={() => setFilter(key)}
                 className={cx(
-                  'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[12px] transition-colors',
+                  'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] transition-colors',
                   active
                     ? 'border-line-strong bg-hover text-fg'
                     : 'border-line bg-surface text-fg-subtle hover:bg-raised hover:text-fg-muted',
                 )}
               >
                 {key}
-                {count > 0 && <span className="mono text-[10.5px] text-fg-subtle tabular-nums">{count}</span>}
+                {count > 0 && <span className="mono text-[11px] text-fg-subtle tabular-nums">{count}</span>}
               </button>
             );
           })}
@@ -309,12 +309,12 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
         ) : (
           <section className="flex min-w-0 flex-col rounded-lg border border-line bg-surface">
             <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-              <h3 className="flex items-center gap-2 text-[12px] font-medium text-fg-muted">
+              <h3 className="flex items-center gap-2 text-[13px] font-medium text-fg-muted">
                 <Shield className="h-3.5 w-3.5 text-fg-faint" />
                 Event timeline
                 <span className="mono text-fg-faint">{timeline.length}</span>
               </h3>
-              <span className="text-[11px] text-fg-faint">Click any event to inspect JSON or comment</span>
+              <span className="text-[12px] text-fg-faint">Click any event to inspect JSON or comment</span>
             </header>
 
             {timeline.length === 0 ? (
@@ -361,7 +361,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
         {showRecipes && (
           <aside className="flex h-fit flex-col rounded-lg border border-line bg-surface" aria-label="Hook policy recipes">
             <header className="flex items-center justify-between border-b border-line px-4 py-2.5">
-              <h3 className="flex items-center gap-2 text-[12px] font-medium text-fg-muted">
+              <h3 className="flex items-center gap-2 text-[13px] font-medium text-fg-muted">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-fg-faint" />
                 Guardrails
               </h3>
@@ -374,8 +374,8 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
                   <li key={p.ruleKey} className="space-y-2 px-4 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="text-[12.5px] font-medium text-fg">{p.name}</div>
-                        <p className="mt-0.5 text-[11.5px] leading-relaxed text-fg-subtle">{p.description}</p>
+                        <div className="text-[13.5px] font-medium text-fg">{p.name}</div>
+                        <p className="mt-0.5 text-[12px] leading-relaxed text-fg-subtle">{p.description}</p>
                       </div>
                       <Switch
                         label={`Toggle ${p.name}`}
@@ -385,7 +385,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
                       />
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <Badge tone={hookEventTone(p.eventType)} className="h-[18px] text-[10px]">
+                      <Badge tone={hookEventTone(p.eventType)} className="h-[18px] text-[11px]">
                         {p.eventType}
                       </Badge>
                       <select
@@ -393,7 +393,7 @@ export const HooksPanel: React.FC<HooksPanelProps> = ({
                         disabled={isViewer || busy}
                         value={p.action}
                         onChange={(e) => updatePolicy(p.ruleKey, { action: e.target.value as HookDecision })}
-                        className="field h-7 w-auto py-0.5 text-[12px]"
+                        className="field h-7 w-auto py-0.5 text-[13px]"
                       >
                         <option value="deny">Deny</option>
                         <option value="ask">Ask a human</option>
@@ -421,8 +421,8 @@ const HandoffTimelineRow: React.FC<{
       <ArrowRightLeft className="h-3.5 w-3.5" />
     </span>
     <div className="min-w-0 flex-1 space-y-1">
-      <div className="flex flex-wrap items-center gap-2 text-[12px]">
-        <Badge tone="run" className="h-[18px] text-[10px]">
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <Badge tone="run" className="h-[18px] text-[11px]">
           Handoff
         </Badge>
         <span className="font-medium text-fg">{handoff.fromName}</span>
@@ -437,14 +437,14 @@ const HandoffTimelineRow: React.FC<{
             {task.title}
           </button>
         )}
-        <span className="ml-auto shrink-0 text-[11px] text-fg-faint">{relativeTime(handoff.createdAt)}</span>
+        <span className="ml-auto shrink-0 text-[12px] text-fg-faint">{relativeTime(handoff.createdAt)}</span>
       </div>
-      <p className="text-[12.5px] leading-relaxed text-fg-muted">{handoff.summary}</p>
+      <p className="text-[13.5px] leading-relaxed text-fg-muted">{handoff.summary}</p>
       {handoff.branchName && (
-        <div className="mono text-[11px] text-fg-faint">branch {handoff.branchName}</div>
+        <div className="mono text-[12px] text-fg-faint">branch {handoff.branchName}</div>
       )}
       {handoff.decisions.length > 0 && (
-        <ul className="space-y-0.5 border-l border-line-strong pl-3 pt-1 text-[11.5px] text-fg-subtle">
+        <ul className="space-y-0.5 border-l border-line-strong pl-3 pt-1 text-[12px] text-fg-subtle">
           {handoff.decisions.map((d, i) => (
             <li key={i}>{d}</li>
           ))}
@@ -541,26 +541,26 @@ const HookEventRow: React.FC<{
         </button>
 
         <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
             <Dot tone={hookEventTone(event.eventType)} />
             <span className="font-medium text-fg">{event.eventType}</span>
-            <Badge tone={decision.tone} className="h-[18px] mono text-[10px] uppercase">
+            <Badge tone={decision.tone} className="h-[18px] mono text-[11px]">
               {decision.label}
             </Badge>
-            {event.toolName && <span className="mono text-[11px] text-fg-muted">{event.toolName}</span>}
-            {event.agentName && !task && <span className="text-[11.5px] text-fg-subtle">{event.agentName}</span>}
+            {event.toolName && <span className="mono text-[12px] text-fg-muted">{event.toolName}</span>}
+            {event.agentName && !task && <span className="text-[12px] text-fg-subtle">{event.agentName}</span>}
             {event.durationMs !== null && (
-              <span className="mono text-[10.5px] tabular-nums text-fg-faint">{duration(event.durationMs)}</span>
+              <span className="mono text-[11px] tabular-nums text-fg-faint">{duration(event.durationMs)}</span>
             )}
-            <span className="ml-auto shrink-0 text-[11px] text-fg-faint">{relativeTime(event.createdAt)}</span>
+            <span className="ml-auto shrink-0 text-[12px] text-fg-faint">{relativeTime(event.createdAt)}</span>
           </div>
 
-          <p className="text-[12.5px] leading-relaxed text-fg-muted">{event.summary}</p>
+          <p className="text-[13.5px] leading-relaxed text-fg-muted">{event.summary}</p>
 
           <div className="flex flex-wrap items-center gap-2">
             {event.targetPath && <PathChip path={event.targetPath} tone={event.decision === 'deny' ? 'bad' : 'default'} />}
             {event.command && (
-              <code className="inline-flex max-w-full items-center gap-1 truncate rounded border border-line-strong bg-canvas px-2 py-0.5 mono text-[11px] text-fg-muted">
+              <code className="inline-flex max-w-full items-center gap-1 truncate rounded border border-line-strong bg-canvas px-2 py-0.5 mono text-[12px] text-fg-muted">
                 <Terminal className="h-3 w-3 shrink-0 text-fg-faint" />
                 <span className="truncate">{event.command}</span>
               </code>
@@ -569,7 +569,7 @@ const HookEventRow: React.FC<{
               <button
                 type="button"
                 onClick={() => onSelectTask(task.id)}
-                className="text-[11.5px] text-fg-subtle underline decoration-line-strong underline-offset-2 hover:text-fg"
+                className="text-[12px] text-fg-subtle underline decoration-line-strong underline-offset-2 hover:text-fg"
               >
                 {task.title}
               </button>
@@ -580,7 +580,7 @@ const HookEventRow: React.FC<{
                 ref={commentButtonRef}
                 onClick={onToggleComposer}
                 aria-expanded={composerOpen}
-                className="ml-auto inline-flex items-center gap-1 text-[11.5px] text-fg-subtle hover:text-fg"
+                className="ml-auto inline-flex items-center gap-1 text-[12px] text-fg-subtle hover:text-fg"
               >
                 <MessageSquarePlus className="h-3 w-3" />
                 Comment{comments.length > 0 ? ` (${comments.length})` : ''}
@@ -589,7 +589,7 @@ const HookEventRow: React.FC<{
           </div>
 
           {expanded && formattedJson && (
-            <pre className="mt-2 max-h-56 overflow-auto rounded-md border border-line bg-canvas p-3 mono text-[11px] leading-relaxed text-fg-muted">
+            <pre className="mt-2 max-h-56 overflow-auto rounded-md border border-line bg-canvas p-3 mono text-[12px] leading-relaxed text-fg-muted">
               {formattedJson}
             </pre>
           )}

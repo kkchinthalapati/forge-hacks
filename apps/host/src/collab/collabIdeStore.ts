@@ -717,6 +717,34 @@ export interface CollabIdeServiceOptions {
   now?: () => number;
 }
 
+const TRANSACTIONAL_WRITES = [
+  'createRoom',
+  'createInvite',
+  'revokeInvite',
+  'acceptInvite',
+  'updateMember',
+  'removeMember',
+  'revokeSession',
+  'createBuffer',
+  'patchBuffer',
+  'undoBuffer',
+  'redoBuffer',
+  'setBufferConsent',
+  'updateBufferPermissions',
+  'deleteBuffer',
+  'updatePresence',
+  'createComment',
+  'updateComment',
+  'approveComment',
+  'deleteComment',
+  'pinFile',
+  'setPinnedFileConsent',
+  'deletePinnedFile',
+  'createContextNote',
+  'setContextNoteConsent',
+  'deleteContextNote',
+] as const satisfies ReadonlyArray<keyof CollabIdeService>;
+
 export class CollabIdeService {
   private readonly db: DatabaseSync;
   private readonly now: () => number;
@@ -725,6 +753,7 @@ export class CollabIdeService {
   private readonly eventListeners = new Set<(event: CollabEvent) => void>();
   private readonly revocationListeners = new Set<(notice: CollabRevocationNotice) => void>();
   private readonly posture: CollabPosture;
+  private afterCommit: Array<() => void> | null = null;
 
   constructor(db: DatabaseSync, options: CollabIdeServiceOptions = {}) {
     this.db = db;
@@ -740,6 +769,37 @@ export class CollabIdeService {
       shareConsentRequired: true,
     };
     initCollabIdeTables(db);
+
+    // Every public write is all-or-nothing; subscribers only hear about it after commit.
+    const methods = this as unknown as Record<string, (...args: unknown[]) => unknown>;
+    for (const name of TRANSACTIONAL_WRITES) {
+      const write = methods[name]!.bind(this);
+      methods[name] = (...args: unknown[]) => this.inTransaction(() => write(...args));
+    }
+  }
+
+  private inTransaction<T>(write: () => T): T {
+    if (this.afterCommit) return write();
+    const queue: Array<() => void> = [];
+    this.afterCommit = queue;
+    this.db.exec('SAVEPOINT collab_write');
+    let result: T;
+    try {
+      result = write();
+      this.db.exec('RELEASE collab_write');
+    } catch (err) {
+      this.db.exec('ROLLBACK TO collab_write; RELEASE collab_write');
+      throw err;
+    } finally {
+      this.afterCommit = null;
+    }
+    for (const notify of queue) notify();
+    return result;
+  }
+
+  private notifyAfterCommit(notify: () => void): void {
+    if (this.afterCommit) this.afterCommit.push(notify);
+    else notify();
   }
 
   getPosture(): CollabPosture {
@@ -894,13 +954,15 @@ export class CollabIdeService {
   }
 
   private emitRevocation(notice: CollabRevocationNotice): void {
-    for (const listener of [...this.revocationListeners]) {
-      try {
-        listener(notice);
-      } catch {
-        // Isolate subscriber failures
+    this.notifyAfterCommit(() => {
+      for (const listener of [...this.revocationListeners]) {
+        try {
+          listener(notice);
+        } catch {
+          // Isolate subscriber failures
+        }
       }
-    }
+    });
   }
 
   private isBufferConsented(roomId: string, bufferId: string | null, payload: Record<string, unknown>): boolean {
@@ -1204,12 +1266,35 @@ export class CollabIdeService {
     return this.mapMember(row);
   }
 
-  private findEventByClientId(roomId: string, clientEventId: string | null | undefined): CollabEvent | null {
+  /**
+   * Finds the event an earlier attempt of the same write recorded. A clientEventId that already
+   * belongs to a different member, target or kind of write is refused: treating it as a retry
+   * would report success for a change that was never saved.
+   */
+  private findRetriedEvent(
+    auth: CollabAuthContext,
+    clientEventId: string | null | undefined,
+    types: readonly CollabEventType[],
+    targetId?: string,
+  ): CollabEvent | null {
     if (!clientEventId || !clientEventId.trim()) return null;
     const row = this.db
       .prepare('SELECT * FROM collab_ide_events WHERE room_id = ? AND client_event_id = ?')
-      .get(roomId, clientEventId.trim()) as Record<string, unknown> | undefined;
-    return row ? this.mapEvent(row) : null;
+      .get(auth.roomId, clientEventId.trim()) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const event = this.mapEvent(row);
+    const sameWrite =
+      event.actorId === auth.memberId &&
+      types.includes(event.type) &&
+      (targetId === undefined || event.targetId === targetId);
+    if (!sameWrite) {
+      throw new CollabIdeError(
+        409,
+        'CLIENT_EVENT_ID_REUSED',
+        'clientEventId was already used for a different change. Retry with a new one.',
+      );
+    }
+    return event;
   }
 
   private latestSeqForRoom(roomId: string): number {
@@ -1262,6 +1347,11 @@ export class CollabIdeService {
       payload,
       createdAt,
     };
+    this.notifyAfterCommit(() => this.emitEvent(event));
+    return event;
+  }
+
+  private emitEvent(event: CollabEvent): void {
     if (this.onEvent) {
       try {
         this.onEvent(event);
@@ -1276,7 +1366,6 @@ export class CollabIdeService {
         // Isolate subscriber failures so one broken listener cannot affect others.
       }
     }
-    return event;
   }
 
   private appendAudit(
@@ -1435,8 +1524,9 @@ export class CollabIdeService {
 
     // Fire verification invalidation hook for each affected task
     if (this.onReviewedContentChanged) {
+      const onChanged = this.onReviewedContentChanged;
       for (const tid of invalidatedTaskIds) {
-        this.onReviewedContentChanged(tid, filePath, newDigest);
+        this.notifyAfterCommit(() => onChanged(tid, filePath, newDigest));
       }
     }
 
@@ -1563,9 +1653,9 @@ export class CollabIdeService {
     const member = this.mapMember(row);
     const sessionRow = this.db
       .prepare(
-        `SELECT * FROM collab_ide_sessions WHERE room_id = ? AND member_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+        `SELECT * FROM collab_ide_sessions WHERE room_id = ? AND member_id = ? AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1`,
       )
-      .get(roomId, member.id) as Record<string, unknown> | undefined;
+      .get(roomId, member.id, this.now()) as Record<string, unknown> | undefined;
     return {
       sessionId: sessionRow ? String(sessionRow.id) : `owner:${member.id}`,
       memberId: member.id,
@@ -1970,7 +2060,7 @@ export class CollabIdeService {
       return this.mapBuffer(existing, auth.role);
     }
 
-    const dup = this.findEventByClientId(roomId, req.clientEventId);
+    const dup = this.findRetriedEvent(auth, req.clientEventId, ['buffer.created']);
     if (dup && dup.targetId) {
       const row = this.db
         .prepare('SELECT * FROM collab_ide_buffers WHERE id = ? AND room_id = ?')
@@ -2081,7 +2171,12 @@ export class CollabIdeService {
     this.assertCanMutateBuffer(auth, row);
 
     // Deduplicate retries via clientEventId before mutating
-    const existingEvent = this.findEventByClientId(roomId, req.clientEventId);
+    const existingEvent = this.findRetriedEvent(
+      auth,
+      req.clientEventId,
+      ['buffer.patched', 'buffer.merged'],
+      bufferId,
+    );
     if (existingEvent) {
       return {
         status: 'duplicate',
@@ -2146,6 +2241,7 @@ export class CollabIdeService {
     const nextVersion = currentVersion + 1;
     const now = this.now();
     const revisionId = randomUUID();
+    const summary = req.summary ? redactText(req.summary).slice(0, 120) : null;
 
     this.db
       .prepare(
@@ -2175,7 +2271,7 @@ export class CollabIdeService {
         auth.displayName,
         clientId,
         req.clientEventId ?? null,
-        req.summary ? redactText(req.summary.slice(0, 120)) : null,
+        summary,
         now,
       );
 
@@ -2214,7 +2310,7 @@ export class CollabIdeService {
         version: nextVersion,
         contentDigest: nextDigest,
         clientId,
-        summary: req.summary ?? null,
+        summary,
       },
       req.clientEventId,
     );
@@ -2579,7 +2675,7 @@ export class CollabIdeService {
     const body = redactText(req.body.trim());
     if (!body) throw new CollabIdeError(400, 'EMPTY_COMMENT', 'Comment body is required');
 
-    const dup = this.findEventByClientId(roomId, req.clientEventId);
+    const dup = this.findRetriedEvent(auth, req.clientEventId, ['comment.created']);
     if (dup && dup.targetId) {
       const existing = this.db
         .prepare('SELECT * FROM collab_ide_comments WHERE id = ? AND room_id = ?')
@@ -2771,7 +2867,7 @@ export class CollabIdeService {
     this.assertRole(auth, ['host', 'editor']);
 
     const filePath = normalizeCollabPath(req.filePath);
-    const dup = this.findEventByClientId(roomId, req.clientEventId);
+    const dup = this.findRetriedEvent(auth, req.clientEventId, ['context.pinned']);
     if (dup && dup.targetId) {
       const existing = this.db
         .prepare('SELECT * FROM collab_ide_pinned_files WHERE id = ? AND room_id = ?')
@@ -2892,7 +2988,7 @@ export class CollabIdeService {
     const kind: CollabContextNoteKind =
       req.kind === 'decision' || req.kind === 'handoff' ? req.kind : 'note';
 
-    const dup = this.findEventByClientId(roomId, req.clientEventId);
+    const dup = this.findRetriedEvent(auth, req.clientEventId, ['context.note_created']);
     if (dup && dup.targetId) {
       const existing = this.db
         .prepare('SELECT * FROM collab_ide_context_notes WHERE id = ? AND room_id = ?')

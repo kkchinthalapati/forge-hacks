@@ -162,6 +162,36 @@ describe('verification evidence', () => {
     expect(scan?.output).not.toContain('ghp_');
   });
 
+  it('sends a suite that was already red on main to a person, and still fails one the task broke', async () => {
+    const repo = makeTempDir('forge-redmain-');
+    initGitRepo(repo);
+    const git = new GitService();
+    const wt = await git.createWorktree(repo, 'red', 'forge/red', 'main');
+    mkdirSync(path.join(wt.worktreePath, 'src'), { recursive: true });
+    writeFileSync(path.join(wt.worktreePath, 'src', 'ok.js'), 'export const ok = 1;\n');
+    const { project, task } = projectAndTask(repo, 'red');
+    const verifier = new VerificationEngine(git);
+
+    project.verifyConfig.testCmd = 'node -e "console.log(\'old failure\');process.exit(3)"';
+    const preExisting = await verifier.verifyTask({ project, task, worktreePath: wt.worktreePath });
+    const check = preExisting.checks.find((c) => c.name === 'Test Suite');
+    expect(check?.status).toBe('incomplete');
+    expect(check?.exitCode).toBe(3);
+    expect(check?.output).toContain('without this task');
+    expect(preExisting.overallStatus).toBe('incomplete');
+    expect(preExisting.manualSignOffRequired).toBe(true);
+
+    // Green on main, red with this task: a real failure.
+    project.verifyConfig.testCmd = 'node -e "process.exit(require(\'fs\').existsSync(\'src/ok.js\')?1:0)"';
+    const broken = await verifier.verifyTask({ project, task, worktreePath: wt.worktreePath });
+    expect(broken.checks.find((c) => c.name === 'Test Suite')?.status).toBe('failed');
+    expect(broken.overallStatus).toBe('failed');
+
+    // The comparison checkout is gone afterwards.
+    const list = execFileSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' });
+    expect(list).not.toContain('.forge/baseline');
+  }, 60_000);
+
   it('verification commands do not inherit host secrets', async () => {
     const repo = makeTempDir('forge-env-');
     initGitRepo(repo);

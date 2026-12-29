@@ -490,7 +490,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
       setActionNotice({
         tone: 'ok',
         text: res.verificationInvalidated
-          ? 'Sent to repair — verification invalidated.'
+          ? 'Sent to repair. The old verification no longer counts.'
           : res.message,
       });
       onRepairTriggered?.(res.feedback);
@@ -518,9 +518,9 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <Globe className="h-4 w-4 text-brand-light" aria-hidden="true" />
-            <h3 className="text-[13px] font-semibold text-fg">Mission Browser</h3>
-            {branchName && <span className="mono text-[11px] text-fg-muted">{branchName}</span>}
-            {commitHash && <span className="mono text-[11px] text-fg-faint">@{shortDigest(commitHash)}</span>}
+            <h3 className="text-[14px] font-semibold text-fg">Mission Browser</h3>
+            {branchName && <span className="mono text-[12px] text-fg-muted">{branchName}</span>}
+            {commitHash && <span className="mono text-[12px] text-fg-faint">@{shortDigest(commitHash)}</span>}
             {stale ? (
               <Badge tone="bad">
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
@@ -575,12 +575,12 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
         {stale && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-bad/30 bg-bad/[0.08] px-3.5 py-2 text-[12px]"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-bad/30 bg-bad/[0.08] px-3.5 py-2 text-[13px]"
           >
             <div className="flex items-start gap-2 text-fg-muted">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-bad" aria-hidden="true" />
               <span>
-                <strong className="text-bad">Preview digest is stale</strong> — preview{' '}
+                <strong className="text-bad">Preview digest is stale</strong>: preview{' '}
                 <code className="mono text-fg">{shortDigest(previewDigest)}</code> vs worktree{' '}
                 <code className="mono text-fg">{shortDigest(currentDigest)}</code>
                 {branchName ? ` on ${branchName}` : ''}
@@ -605,7 +605,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
           <div
             role="status"
             className={cx(
-              'flex items-center justify-between gap-2 border-b px-3.5 py-1.5 text-[12px]',
+              'flex items-center justify-between gap-2 border-b px-3.5 py-1.5 text-[13px]',
               actionNotice.tone === 'ok'
                 ? 'border-ok/25 bg-ok/10 text-ok'
                 : 'border-bad/25 bg-bad/10 text-bad',
@@ -627,20 +627,20 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
         {diagOpen && (
           <div className="border-b border-line bg-canvas/70 px-3.5 py-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="text-[12px] font-semibold text-fg">Host &amp; Desktop Diagnostics</span>
+              <span className="text-[13px] font-semibold text-fg">Host &amp; Desktop Diagnostics</span>
               <Button size="sm" variant="ghost" icon={<RefreshCw className={cx('h-3 w-3', diagLoading && 'animate-spin')} />} onClick={() => void loadDiagnostics()} disabled={diagLoading}>
                 Refresh
               </Button>
             </div>
             {diagLoading && !diag ? (
-              <p className="flex items-center gap-2 text-[12px] text-fg-subtle"><Spinner /> Checking runtime prerequisites…</p>
+              <p className="flex items-center gap-2 text-[13px] text-fg-subtle"><Spinner /> Checking runtime prerequisites…</p>
             ) : diag ? (
               <div className="grid gap-2 sm:grid-cols-2">
                 {diag.checks.map((c) => (
-                  <div key={c.name} className="rounded-md border border-line bg-surface px-3 py-2 text-[11.5px]">
+                  <div key={c.name} className="rounded-md border border-line bg-surface px-3 py-2 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-fg">{c.name}</span>
-                      <Badge tone={c.status === 'ok' ? 'ok' : c.status === 'warn' ? 'warn' : 'bad'} className="h-[18px] text-[10px]">
+                      <Badge tone={c.status === 'ok' ? 'ok' : c.status === 'warn' ? 'warn' : 'bad'} className="h-[18px] text-[11px]">
                         {c.status.toUpperCase()}
                       </Badge>
                     </div>
@@ -649,7 +649,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                 ))}
               </div>
             ) : (
-              <p className="text-[12px] text-fg-subtle">Diagnostics unavailable.</p>
+              <p className="text-[13px] text-fg-subtle">Diagnostics unavailable.</p>
             )}
           </div>
         )}
@@ -657,11 +657,11 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
         {/* Persisted browser tabs */}
         <div className="flex flex-wrap items-center gap-1 border-b border-line bg-canvas/50 px-2.5 py-1.5" role="tablist" aria-label="Worktree preview tabs">
           {tabsLoading ? (
-            <span className="flex items-center gap-1.5 px-2 py-1 text-[11.5px] text-fg-subtle">
+            <span className="flex items-center gap-1.5 px-2 py-1 text-[12px] text-fg-subtle">
               <Spinner /> Loading tabs…
             </span>
           ) : tabs.length === 0 ? (
-            <span className="px-2 py-1 text-[11.5px] text-fg-faint">No saved tabs yet for this worktree.</span>
+            <span className="px-2 py-1 text-[12px] text-fg-faint">No saved tabs yet for this worktree.</span>
           ) : (
             tabs.map((tab) => (
               <div
@@ -669,7 +669,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                 role="tab"
                 aria-selected={tab.id === activeTab?.id}
                 className={cx(
-                  'group flex max-w-[200px] items-center gap-1.5 rounded-md border px-2 py-1 text-[11.5px] transition-colors',
+                  'group flex max-w-[200px] items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] transition-colors',
                   tab.id === activeTab?.id
                     ? 'border-brand/50 bg-raised text-fg'
                     : 'border-transparent text-fg-subtle hover:bg-hover hover:text-fg',
@@ -706,7 +706,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="http://127.0.0.1:4173"
-            className="field h-8 min-w-[180px] flex-1 mono text-[12px]"
+            className="field h-8 min-w-[180px] flex-1 mono text-[13px]"
             disabled={isViewer}
           />
           {!isViewer && (
@@ -716,7 +716,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
               value={newTabTitle}
               onChange={(e) => setNewTabTitle(e.target.value)}
               placeholder="Tab label"
-              className="field h-8 w-44 text-[12px]"
+              className="field h-8 w-44 text-[13px]"
             />
           )}
           {!isViewer && (
@@ -749,7 +749,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
         </form>
 
         {(urlError || tabsError) && (
-          <p role="alert" className="border-b border-bad/30 bg-bad/[0.08] px-3.5 py-1.5 text-[12px] text-bad">
+          <p role="alert" className="border-b border-bad/30 bg-bad/[0.08] px-3.5 py-1.5 text-[13px] text-bad">
             {urlError || tabsError}
           </p>
         )}
@@ -757,7 +757,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
         {/* Sandboxed localhost iframe */}
         {effectiveUrl && isSafeLocalUrl(effectiveUrl) ? (
           <div className="bg-canvas">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/60 px-3 py-1 text-[11px] text-fg-subtle">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface/60 px-3 py-1 text-[12px] text-fg-subtle">
               <span className="truncate mono">{effectiveUrl}</span>
               <span>Loopback-only sandboxed iframe</span>
             </div>
@@ -771,7 +771,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
             />
           </div>
         ) : (
-          <div className="px-4 py-8 text-center text-[12.5px] text-fg-subtle">
+          <div className="px-4 py-8 text-center text-[13.5px] text-fg-subtle">
             Open a <code className="mono text-fg">http://localhost:*</code> or{' '}
             <code className="mono text-fg">http://127.0.0.1:*</code> URL above to load a sandboxed preview.
           </div>
@@ -783,15 +783,15 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
           open={logsOpen}
           onToggle={(e) => setLogsOpen((e.currentTarget as HTMLDetailsElement).open)}
         >
-          <summary className="flex items-center gap-2 px-3.5 py-2 text-[12px] text-fg-subtle hover:bg-raised/40 hover:text-fg">
+          <summary className="flex items-center gap-2 px-3.5 py-2 text-[13px] text-fg-subtle hover:bg-raised/40 hover:text-fg">
             <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
             <Terminal className="h-3.5 w-3.5" />
             <span>Live redacted logs</span>
-            <span className="ml-auto mono text-[11px] text-fg-faint">
+            <span className="ml-auto mono text-[12px] text-fg-faint">
               seq {logSeq} · {logs.length} lines{logTruncated ? ' · truncated' : ''}
             </span>
           </summary>
-          <div className="max-h-52 overflow-auto border-t border-line bg-canvas px-3.5 py-2 mono text-[11.5px] leading-relaxed">
+          <div className="max-h-52 overflow-auto border-t border-line bg-canvas px-3.5 py-2 mono text-[12px] leading-relaxed">
             {logs.length === 0 ? (
               <p className="text-fg-faint">No log output captured yet.</p>
             ) : (
@@ -802,7 +802,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                     {entry.line}
                   </span>
                   {entry.redacted && (
-                    <Badge tone="warn" className="h-[16px] shrink-0 text-[9px]">
+                    <Badge tone="warn" className="h-[16px] shrink-0 text-[11px]">
                       redacted
                     </Badge>
                   )}
@@ -819,10 +819,10 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3.5 py-2.5">
             <div className="flex items-center gap-2">
               <MessageSquarePlus className="h-4 w-4 text-fg-subtle" aria-hidden="true" />
-              <h3 className="text-[12.5px] font-semibold text-fg">Design Feedback Annotation</h3>
+              <h3 className="text-[13.5px] font-semibold text-fg">Design Feedback Annotation</h3>
             </div>
             <div className="flex items-center gap-2">
-              <span className="mono text-[11px] text-fg-faint">
+              <span className="mono text-[12px] text-fg-faint">
                 digest {shortDigest(previewDigest ?? currentDigest)}
               </span>
               <Button
@@ -838,14 +838,14 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
 
           <form onSubmit={handleSubmitFeedback} className="space-y-3 px-3.5 py-3">
             {pickerActive && (
-              <p className="rounded-md border border-line-strong bg-canvas/60 px-3 py-2 text-[11.5px] text-fg-subtle">
+              <p className="rounded-md border border-line-strong bg-canvas/60 px-3 py-2 text-[12px] text-fg-subtle">
                 Sandboxed cross-origin iframes block direct DOM inspection. Enter or paste the target CSS selector, tag, bounding rect, and snippet from DevTools below to bind this annotation to revision <code className="mono text-fg">{shortDigest(previewDigest ?? currentDigest)}</code>.
               </p>
             )}
 
             <div className="grid gap-2.5 sm:grid-cols-3">
               <div>
-                <label htmlFor="df-selector" className="mb-1 block text-[11.5px] font-medium text-fg-muted">
+                <label htmlFor="df-selector" className="mb-1 block text-[12px] font-medium text-fg-muted">
                   CSS selector *
                 </label>
                 <input
@@ -853,12 +853,12 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                   value={selector}
                   onChange={(e) => setSelector(e.target.value)}
                   placeholder="button.submit-btn"
-                  className="field h-8 mono text-[12px]"
+                  className="field h-8 mono text-[13px]"
                   required
                 />
               </div>
               <div>
-                <label htmlFor="df-tag" className="mb-1 block text-[11.5px] font-medium text-fg-muted">
+                <label htmlFor="df-tag" className="mb-1 block text-[12px] font-medium text-fg-muted">
                   Tag name
                 </label>
                 <input
@@ -866,11 +866,11 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                   value={tagName}
                   onChange={(e) => setTagName(e.target.value)}
                   placeholder="button"
-                  className="field h-8 mono text-[12px]"
+                  className="field h-8 mono text-[13px]"
                 />
               </div>
               <div>
-                <label htmlFor="df-route" className="mb-1 block text-[11.5px] font-medium text-fg-muted">
+                <label htmlFor="df-route" className="mb-1 block text-[12px] font-medium text-fg-muted">
                   Route
                 </label>
                 <input
@@ -878,22 +878,22 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                   value={route}
                   onChange={(e) => setRoute(e.target.value)}
                   placeholder="/settings"
-                  className="field h-8 mono text-[12px]"
+                  className="field h-8 mono text-[13px]"
                 />
               </div>
             </div>
 
             {pickerActive && (
               <div className="grid gap-2.5 sm:grid-cols-4">
-                <input aria-label="Bounding rect X" type="number" value={rectX} onChange={(e) => setRectX(e.target.value)} placeholder="x (px)" className="field h-8 mono text-[12px]" />
-                <input aria-label="Bounding rect Y" type="number" value={rectY} onChange={(e) => setRectY(e.target.value)} placeholder="y (px)" className="field h-8 mono text-[12px]" />
-                <input aria-label="Bounding rect width" type="number" value={rectW} onChange={(e) => setRectW(e.target.value)} placeholder="width (px)" className="field h-8 mono text-[12px]" />
-                <input aria-label="Bounding rect height" type="number" value={rectH} onChange={(e) => setRectH(e.target.value)} placeholder="height (px)" className="field h-8 mono text-[12px]" />
+                <input aria-label="Bounding rect X" type="number" value={rectX} onChange={(e) => setRectX(e.target.value)} placeholder="x (px)" className="field h-8 mono text-[13px]" />
+                <input aria-label="Bounding rect Y" type="number" value={rectY} onChange={(e) => setRectY(e.target.value)} placeholder="y (px)" className="field h-8 mono text-[13px]" />
+                <input aria-label="Bounding rect width" type="number" value={rectW} onChange={(e) => setRectW(e.target.value)} placeholder="width (px)" className="field h-8 mono text-[13px]" />
+                <input aria-label="Bounding rect height" type="number" value={rectH} onChange={(e) => setRectH(e.target.value)} placeholder="height (px)" className="field h-8 mono text-[13px]" />
               </div>
             )}
 
             <div>
-              <label htmlFor="df-snippet" className="mb-1 block text-[11.5px] font-medium text-fg-muted">
+              <label htmlFor="df-snippet" className="mb-1 block text-[12px] font-medium text-fg-muted">
                 DOM snippet (optional, auto-redacted)
               </label>
               <textarea
@@ -902,12 +902,12 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                 value={domSnippet}
                 onChange={(e) => setDomSnippet(e.target.value)}
                 placeholder="<button class=&quot;submit-btn&quot;>Save</button>"
-                className="field min-h-[48px] mono text-[11.5px]"
+                className="field min-h-[48px] mono text-[12px]"
               />
             </div>
 
             <div>
-              <label htmlFor="df-note" className="mb-1 block text-[11.5px] font-medium text-fg-muted">
+              <label htmlFor="df-note" className="mb-1 block text-[12px] font-medium text-fg-muted">
                 Feedback note *
               </label>
               <textarea
@@ -916,13 +916,13 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="Describe the spacing, alignment, contrast, or behavior issue…"
-                className="field min-h-[56px] text-[12.5px]"
+                className="field min-h-[56px] text-[13.5px]"
                 required
               />
             </div>
 
             <div className="space-y-2 rounded-md border border-line-strong bg-canvas/50 p-2.5">
-              <label className="flex cursor-pointer items-start gap-2 text-[12px] text-fg-muted">
+              <label className="flex cursor-pointer items-start gap-2 text-[13px] text-fg-muted">
                 <input
                   type="checkbox"
                   checked={screenshotConsent}
@@ -934,7 +934,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                       setScreenshotInfo(null);
                     }
                   }}
-                  className="mt-0.5 accent-[#3456d9]"
+                  className="mt-0.5"
                 />
                 <span>
                   I consent to attaching an optional screenshot image (PNG, JPEG, or WebP, max 1.5 MB) to this task&apos;s local feedback record.
@@ -946,21 +946,21 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     onChange={handleScreenshotFile}
-                    className="text-[11.5px] text-fg-subtle file:mr-2 file:rounded file:border file:border-line-strong file:bg-raised file:px-2 file:py-1 file:text-[11.5px] file:text-fg"
+                    className="text-[12px] text-fg-subtle file:mr-2 file:rounded file:border file:border-line-strong file:bg-raised file:px-2 file:py-1 file:text-[12px] file:text-fg"
                   />
-                  {screenshotInfo && <span className="text-[11px] text-ok">{screenshotInfo}</span>}
+                  {screenshotInfo && <span className="text-[12px] text-ok">{screenshotInfo}</span>}
                 </div>
               )}
             </div>
 
             {feedbackError && (
-              <p role="alert" className="text-[12px] text-bad">
+              <p role="alert" className="text-[13px] text-bad">
                 {feedbackError}
               </p>
             )}
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-fg-faint">
+              <span className="text-[12px] text-fg-faint">
                 Bound to task <span className="mono">{taskId}</span> · mission <span className="mono">{missionId}</span>
               </span>
               <Button type="submit" size="sm" variant="primary" busy={submitting} disabled={!selector.trim() || !note.trim()}>
@@ -974,24 +974,24 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
       {/* Saved Annotations */}
       <section className="rounded-lg border border-line bg-surface">
         <header className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
-          <h3 className="text-[12.5px] font-semibold text-fg">Saved Annotations ({annotations.length})</h3>
+          <h3 className="text-[13.5px] font-semibold text-fg">Saved Annotations ({annotations.length})</h3>
           <Button size="sm" variant="ghost" icon={<RefreshCw className="h-3 w-3" />} onClick={() => void loadAnnotations()}>
             Refresh
           </Button>
         </header>
 
         {feedbackLoading ? (
-          <p className="flex items-center gap-2 px-3.5 py-4 text-[12px] text-fg-subtle">
+          <p className="flex items-center gap-2 px-3.5 py-4 text-[13px] text-fg-subtle">
             <Spinner /> Loading annotations…
           </p>
         ) : annotations.length === 0 ? (
-          <p className="px-3.5 py-5 text-center text-[12px] text-fg-subtle">
+          <p className="px-3.5 py-5 text-center text-[13px] text-fg-subtle">
             No design feedback annotations recorded for this task yet.
           </p>
         ) : (
           <ul className="divide-y divide-line">
             {annotations.map((ann) => (
-              <li key={ann.id} className="space-y-2 px-3.5 py-3 text-[12px]">
+              <li key={ann.id} className="space-y-2 px-3.5 py-3 text-[13px]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Badge tone={statusTone(ann.status)}>{ann.status}</Badge>
                   {ann.stale && <Badge tone="bad">stale revision</Badge>}
@@ -1002,10 +1002,10 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                       repair triggered
                     </Badge>
                   )}
-                  <code className="mono text-[11px] text-brand-light">{ann.selector}</code>
-                  {ann.tagName && <span className="mono text-[11px] text-fg-faint">&lt;{ann.tagName}&gt;</span>}
-                  {ann.route && <span className="mono text-[11px] text-fg-subtle">{ann.route}</span>}
-                  <span className="ml-auto mono text-[10.5px] text-fg-faint" title={ann.revisionDigest ?? undefined}>
+                  <code className="mono text-[12px] text-brand-light">{ann.selector}</code>
+                  {ann.tagName && <span className="mono text-[12px] text-fg-faint">&lt;{ann.tagName}&gt;</span>}
+                  {ann.route && <span className="mono text-[12px] text-fg-subtle">{ann.route}</span>}
+                  <span className="ml-auto mono text-[11px] text-fg-faint" title={ann.revisionDigest ?? undefined}>
                     rev {shortDigest(ann.revisionDigest)}
                   </span>
                 </div>
@@ -1013,7 +1013,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                 <p className="text-fg">{ann.note}</p>
 
                 {ann.domSnippet && (
-                  <pre className="overflow-x-auto rounded border border-line bg-canvas px-2.5 py-1.5 mono text-[11px] text-fg-muted">
+                  <pre className="overflow-x-auto rounded border border-line bg-canvas px-2.5 py-1.5 mono text-[12px] text-fg-muted">
                     {ann.domSnippet}
                   </pre>
                 )}
@@ -1027,7 +1027,7 @@ export const DesignFeedbackBrowser: React.FC<DesignFeedbackBrowserProps> = ({
                 )}
 
                 {ann.repairResultSummary && (
-                  <p className="text-[11px] text-fg-subtle">{ann.repairResultSummary}</p>
+                  <p className="text-[12px] text-fg-subtle">{ann.repairResultSummary}</p>
                 )}
 
                 {!isViewer && (

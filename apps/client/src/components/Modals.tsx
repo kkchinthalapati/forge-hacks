@@ -16,7 +16,7 @@ export const ProjectFields: React.FC<{
       label="Absolute path"
       hint={
         <>
-          Trying the demo? Run <span className="mono text-fg-subtle">npm run demo:sandbox</span> and paste the path it prints — it ends in{' '}
+          Trying the demo? Run <span className="mono text-fg-subtle">npm run demo:sandbox</span> and paste the path it prints. It ends in{' '}
           <span className="mono text-fg-subtle">.demo-sandbox{isWindows ? '\\' : '/'}forge-demo-app</span>.
         </>
       }
@@ -24,7 +24,7 @@ export const ProjectFields: React.FC<{
       {(id) => (
         <input
           id={id}
-          className="field mono text-[12px]"
+          className="field mono text-[13px]"
           value={path}
           onChange={(e) => onPath(e.target.value)}
           placeholder={isWindows ? 'C:\\code\\my-repo' : '/Users/you/code/my-repo'}
@@ -94,7 +94,7 @@ export const MissionFields: React.FC<{ value: MissionDraft; onChange: (next: Mis
         />
       )}
     </Field>
-    <label className="flex cursor-pointer items-start gap-2 text-[12px] text-fg-muted">
+    <label className="flex cursor-pointer items-start gap-2 text-[13px] text-fg-muted">
       <input
         type="checkbox"
         checked={value.simulator}
@@ -190,7 +190,7 @@ export const MissionModal: React.FC<{
       title="New mission"
       description={
         <>
-          Describe the goal for <span className="text-fg-muted">{project.name}</span>. FORGE proposes a task plan for you to review — nothing runs until you
+          Describe the goal for <span className="text-fg-muted">{project.name}</span>. FORGE proposes a task plan for you to review. Nothing runs until you
           approve it.
         </>
       }
@@ -216,7 +216,7 @@ export const MissionModal: React.FC<{
     >
       <MissionFields value={draft} onChange={setDraft} />
       <div>
-        <span className="mb-1.5 block text-[12px] font-medium text-fg-muted">Agents in parallel</span>
+        <span className="mb-1.5 block text-[13px] font-medium text-fg-muted">Agents in parallel</span>
         <Segmented
           label="Agents in parallel"
           value={maxConcurrent}

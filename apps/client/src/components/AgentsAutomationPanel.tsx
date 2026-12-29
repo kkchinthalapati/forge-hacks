@@ -611,12 +611,12 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto sm:p-2">
       <PageHeader
-        title="Agents, Routing, MCP & Automations"
-        description="Capability-based provider registry, honest usage & mission budgets, trust-gated MCP servers, searchable sessions, and guarded triggers."
+        title="Agents and automation"
+        description="Which agents are installed, how work is routed between them, what they cost, and what runs on its own."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge tone={readyProviderCount > 0 ? 'ok' : 'warn'}>
               <Dot tone={readyProviderCount > 0 ? 'ok' : 'warn'} />
               {readyProviderCount} ready real provider{readyProviderCount === 1 ? '' : 's'}
@@ -637,12 +637,12 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
         <div
           role={notice.kind === 'err' ? 'alert' : 'status'}
           className={cx(
-            'flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-[12px]',
+            'flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-[13px]',
             notice.kind === 'err' ? 'border-bad/35 bg-bad/10 text-bad' : 'border-ok/35 bg-ok/10 text-ok',
           )}
         >
           <span>{notice.text}</span>
-          <button type="button" onClick={() => setNotice(null)} className="text-[11px] opacity-80 hover:opacity-100">
+          <button type="button" onClick={() => setNotice(null)} className="text-[12px] opacity-80 hover:opacity-100">
             Dismiss
           </button>
         </div>
@@ -665,7 +665,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
               tabIndex={active ? 0 : -1}
               onClick={() => setTab(t.key)}
               className={cx(
-                'inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[12.5px] transition-colors',
+                'inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[13.5px] transition-colors',
                 active
                   ? 'border-line-strong bg-raised text-fg font-medium'
                   : 'border-transparent text-fg-subtle hover:bg-hover hover:text-fg-muted',
@@ -701,8 +701,8 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                 <div key={p.id} className="flex flex-col gap-2 px-3.5 py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-fg">{p.name}</span>
-                      <span className="mono text-[11px] text-fg-faint">{p.id}</span>
+                      <span className="text-[14px] font-medium text-fg">{p.name}</span>
+                      <span className="mono text-[12px] text-fg-faint">{p.id}</span>
                       <Badge tone={providerTone(p.status)}>
                         <Dot tone={providerTone(p.status)} />
                         {p.status}
@@ -738,21 +738,21 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                       </Badge>
                     </div>
                   </div>
-                  <p className="text-[12px] text-fg-subtle">{p.statusDetail}</p>
+                  <p className="text-[13px] text-fg-subtle">{p.statusDetail}</p>
                   {!p.isSimulator && (effectiveKeyPreview || effectiveBaseUrl || effectiveModel) && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-subtle">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-fg-subtle">
                       {effectiveKeyPreview && (
-                        <Badge tone="ok" className="mono text-[10px]">
+                        <Badge tone="ok" className="mono text-[11px]">
                           Key {effectiveKeyPreview}
                         </Badge>
                       )}
                       {effectiveModel && (
-                        <Badge tone="neutral" className="mono text-[10px]">
+                        <Badge tone="neutral" className="mono text-[11px]">
                           model: {effectiveModel}
                         </Badge>
                       )}
                       {effectiveBaseUrl && (
-                        <span className="mono truncate max-w-[280px] text-[10.5px] text-fg-faint" title={effectiveBaseUrl}>
+                        <span className="mono truncate max-w-[280px] text-[11px] text-fg-faint" title={effectiveBaseUrl}>
                           {effectiveBaseUrl}
                         </span>
                       )}
@@ -761,12 +761,12 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                   {testRes && (
                     <div
                       className={cx(
-                        'flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[11.5px]',
+                        'flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-[12px]',
                         testRes.ok ? 'border-ok/35 bg-ok/10 text-ok' : 'border-bad/35 bg-bad/10 text-bad',
                       )}
                     >
                       <span className="truncate">{testRes.ok ? 'Connected' : 'Failed'}: {testRes.detail}</span>
-                      <span className="mono text-[10.5px] opacity-80 shrink-0">{testRes.latencyMs}ms</span>
+                      <span className="mono text-[11px] opacity-80 shrink-0">{testRes.latencyMs}ms</span>
                     </div>
                   )}
                   {isEditing && !p.isSimulator && (
@@ -850,11 +850,11 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                   )}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {p.capabilities.map((tag) => (
-                      <Badge key={tag} tone="neutral" className="text-[10px]">
+                      <Badge key={tag} tone="neutral" className="text-[11px]">
                         {tag}
                       </Badge>
                     ))}
-                    <span className="ml-auto mono text-[10.5px] text-fg-faint">
+                    <span className="ml-auto mono text-[11px] text-fg-faint">
                       net:{p.permissions.allowNetwork ? 'on' : 'off'} · shell:{p.permissions.allowShell ? 'on' : 'off'} · write:{p.permissions.allowFileWrite ? 'on' : 'off'} · scoped:{p.permissions.ownedPathsOnly ? 'on' : 'off'}
                     </span>
                   </div>
@@ -917,7 +917,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                   />
                 )}
               </Field>
-              <div className="grid grid-cols-2 gap-2 text-[12px] text-fg-muted">
+              <div className="grid grid-cols-2 gap-2 text-[13px] text-fg-muted">
                 {(['allowNetwork', 'allowShell', 'allowFileWrite', 'ownedPathsOnly'] as const).map((perm) => (
                   <label key={perm} className="flex items-center justify-between gap-2 rounded border border-line bg-canvas px-2 py-1.5">
                     <span className="truncate">{perm}</span>
@@ -937,9 +937,9 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
 
             {adapters.length > 0 && (
               <div className="border-t border-line pt-3 space-y-2">
-                <p className="text-[11px] font-medium uppercase tracking-wider text-fg-faint">Saved Custom Adapters</p>
+                <p className="text-[12px] font-medium text-fg-faint">Saved Custom Adapters</p>
                 {adapters.map((a) => (
-                  <div key={a.id} className="flex items-center justify-between rounded border border-line bg-canvas px-2.5 py-1.5 text-[12px]">
+                  <div key={a.id} className="flex items-center justify-between rounded border border-line bg-canvas px-2.5 py-1.5 text-[13px]">
                     <span className="truncate font-medium text-fg">{a.name}</span>
                     <Button
                       size="sm"
@@ -964,8 +964,8 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
           <Panel title="Capability Router & Policy" bodyClassName="p-3.5 space-y-4">
             <div className="flex items-center justify-between gap-3 rounded border border-line bg-canvas px-3 py-2">
               <div>
-                <p className="text-[12.5px] font-medium text-fg">Allow Simulator Opt-In</p>
-                <p className="text-[11.5px] text-fg-subtle">Off by default. Real unavailable providers never silently fall back.</p>
+                <p className="text-[13.5px] font-medium text-fg">Allow Simulator Opt-In</p>
+                <p className="text-[12px] text-fg-subtle">Off by default. Real unavailable providers never silently fall back.</p>
               </div>
               <Switch
                 label="Allow simulator opt-in"
@@ -995,7 +995,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
             </Field>
 
             <div className="space-y-2 border-t border-line pt-3">
-              <p className="text-[12px] font-medium text-fg-muted">Test Routing Decision</p>
+              <p className="text-[13px] font-medium text-fg-muted">Test Routing Decision</p>
               <div className="flex flex-wrap gap-1.5">
                 {ALL_TAGS.map((tag) => {
                   const selected = routeTags.includes(tag);
@@ -1009,7 +1009,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                         )
                       }
                       className={cx(
-                        'rounded border px-2 py-0.5 text-[11px] transition-colors',
+                        'rounded border px-2 py-0.5 text-[12px] transition-colors',
                         selected
                           ? 'border-run/50 bg-run/20 text-run'
                           : 'border-line-strong bg-canvas text-fg-subtle hover:text-fg',
@@ -1041,19 +1041,19 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
             </div>
 
             <div className="space-y-2 border-t border-line pt-3">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-fg-faint">Recent Routing Decisions</p>
+              <p className="text-[12px] font-medium text-fg-faint">Recent Routing Decisions</p>
               {decisions.length === 0 ? (
-                <p className="text-[12px] text-fg-subtle">No routing decisions recorded yet.</p>
+                <p className="text-[13px] text-fg-subtle">No routing decisions recorded yet.</p>
               ) : (
                 <div className="max-h-56 space-y-1.5 overflow-y-auto">
                   {decisions.slice(0, 10).map((d) => (
-                    <div key={d.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[11.5px]">
+                    <div key={d.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[12px]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-fg">
                           {d.selectedProviderId}
                           {d.override ? ' (override)' : ''}
                         </span>
-                        <span className="mono text-[10.5px] text-fg-faint">{formatTs(d.createdAt)}</span>
+                        <span className="mono text-[11px] text-fg-faint">{formatTs(d.createdAt)}</span>
                       </div>
                       <p className="mt-0.5 text-fg-subtle">{d.reason}</p>
                     </div>
@@ -1067,7 +1067,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
             {missionId ? (
               <>
                 {budget?.paused && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-[12px] text-bad">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-[13px] text-bad">
                     <span className="flex items-center gap-1.5">
                       <ShieldAlert className="h-4 w-4 shrink-0" />
                       Paused: {budget.pauseReason ?? 'Budget limit exceeded.'}
@@ -1080,9 +1080,9 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 gap-2 text-[12px]">
+                <div className="grid grid-cols-3 gap-2 text-[13px]">
                   <div className="rounded border border-line bg-canvas p-2.5">
-                    <p className="text-fg-faint text-[11px]">Reported Cost</p>
+                    <p className="text-fg-faint text-[12px]">Reported Cost</p>
                     <p className="mt-0.5 mono font-medium text-fg">
                       {budgetUsage?.reportedCostUsd !== null && budgetUsage?.reportedCostUsd !== undefined
                         ? `$${budgetUsage.reportedCostUsd.toFixed(4)}`
@@ -1090,7 +1090,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                     </p>
                   </div>
                   <div className="rounded border border-line bg-canvas p-2.5">
-                    <p className="text-fg-faint text-[11px]">Reported Tokens</p>
+                    <p className="text-fg-faint text-[12px]">Reported Tokens</p>
                     <p className="mt-0.5 mono font-medium text-fg">
                       {budgetUsage?.reportedTotalTokens !== null && budgetUsage?.reportedTotalTokens !== undefined
                         ? budgetUsage.reportedTotalTokens.toLocaleString()
@@ -1098,7 +1098,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                     </p>
                   </div>
                   <div className="rounded border border-line bg-canvas p-2.5">
-                    <p className="text-fg-faint text-[11px]">Unknown Entries</p>
+                    <p className="text-fg-faint text-[12px]">Unknown Entries</p>
                     <p className="mt-0.5 mono font-medium text-fg">{budgetUsage?.unknownEntriesCount ?? 0}</p>
                   </div>
                 </div>
@@ -1155,17 +1155,17 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                 </form>
               </>
             ) : (
-              <p className="text-[12px] text-fg-subtle">Select a mission to configure per-mission budgets.</p>
+              <p className="text-[13px] text-fg-subtle">Select a mission to configure per-mission budgets.</p>
             )}
 
             <div className="space-y-2 border-t border-line pt-3">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-fg-faint">Usage Ledger</p>
+              <p className="text-[12px] font-medium text-fg-faint">Usage Ledger</p>
               {usageEntries.length === 0 ? (
-                <p className="text-[12px] text-fg-subtle">No usage entries recorded yet.</p>
+                <p className="text-[13px] text-fg-subtle">No usage entries recorded yet.</p>
               ) : (
                 <div className="max-h-56 space-y-1.5 overflow-y-auto">
                   {usageEntries.slice(0, 15).map((u) => (
-                    <div key={u.id} className="flex items-center justify-between gap-2 rounded border border-line bg-canvas px-2.5 py-1.5 text-[11.5px]">
+                    <div key={u.id} className="flex items-center justify-between gap-2 rounded border border-line bg-canvas px-2.5 py-1.5 text-[12px]">
                       <div className="min-w-0">
                         <span className="font-medium text-fg">{u.providerId}</span>{' '}
                         <Badge tone={u.status === 'reported' ? 'ok' : 'warn'}>{u.status}</Badge>
@@ -1195,7 +1195,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                 <div key={s.id} className="space-y-2 px-3.5 py-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-fg">{s.name}</span>
+                      <span className="text-[14px] font-medium text-fg">{s.name}</span>
                       <Badge tone="neutral">{s.scope}</Badge>
                       <Badge tone="neutral">{s.transport}</Badge>
                       <Badge tone={s.trustStatus === 'approved' ? 'ok' : s.trustStatus === 'rejected' ? 'bad' : 'needs'}>
@@ -1239,10 +1239,10 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                       )}
                     </div>
                   </div>
-                  <p className="mono text-[11.5px] text-fg-subtle">
+                  <p className="mono text-[12px] text-fg-subtle">
                     {s.transport === 'stdio' ? `${s.command} ${s.args.join(' ')}`.trim() : s.url}
                   </p>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-fg-faint">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-faint">
                     <span className="inline-flex items-center gap-1">
                       <KeyRound className="h-3 w-3" />
                       env keys: {s.envKeys.length ? s.envKeys.join(', ') : 'none'}
@@ -1338,13 +1338,13 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
             {searchResults.length > 0 && (
               <div className="max-h-52 space-y-1.5 overflow-y-auto border-t border-line pt-2">
                 {searchResults.map((ev) => (
-                  <div key={ev.id} className="rounded border border-line bg-canvas px-2.5 py-1.5 text-[11.5px]">
+                  <div key={ev.id} className="rounded border border-line bg-canvas px-2.5 py-1.5 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-fg">
                         {ev.providerId} · {ev.eventType}
                         {ev.toolName ? ` (${ev.toolName})` : ''}
                       </span>
-                      <span className="mono text-[10.5px] text-fg-faint">{formatTs(ev.createdAt)}</span>
+                      <span className="mono text-[11px] text-fg-faint">{formatTs(ev.createdAt)}</span>
                     </div>
                     <p className="mt-0.5 text-fg-subtle">{ev.text}</p>
                   </div>
@@ -1359,10 +1359,10 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                 <EmptyState title="No recorded sessions" body="Structured session records and tool events appear here." />
               ) : (
                 sessions.map((s) => (
-                  <div key={s.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-[12px]">
+                  <div key={s.id} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-[13px]">
                     <div className="min-w-0">
                       <p className="truncate font-medium text-fg">{s.name}</p>
-                      <p className="mono text-[11px] text-fg-faint">
+                      <p className="mono text-[12px] text-fg-faint">
                         {s.providerId} · {s.state} · {s.eventCount} events
                       </p>
                     </div>
@@ -1377,10 +1377,10 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
                 <EmptyState title="No handoffs recorded" body="Agent handoffs and human takeover records are persisted here." />
               ) : (
                 handoffs.map((h) => (
-                  <div key={h.id} className="px-3.5 py-2.5 text-[12px]">
+                  <div key={h.id} className="px-3.5 py-2.5 text-[13px]">
                     <div className="flex items-center justify-between gap-2">
                       <Badge tone={h.kind === 'human-takeover' ? 'needs' : 'run'}>{h.kind}</Badge>
-                      <span className="mono text-[10.5px] text-fg-faint">{formatTs(h.createdAt)}</span>
+                      <span className="mono text-[11px] text-fg-faint">{formatTs(h.createdAt)}</span>
                     </div>
                     <p className="mt-1 text-fg">
                       {h.fromActor} → {h.toActor}
@@ -1415,7 +1415,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
               </form>
               <div className="space-y-1.5 border-t border-line pt-2">
                 {schedules.map((sc) => (
-                  <div key={sc.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[11.5px]">
+                  <div key={sc.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[12px]">
                     <p className="font-medium text-fg">{sc.name}</p>
                     <p className="mono text-fg-faint">{sc.expression} · {sc.timezone} · {sc.missedRunPolicy}</p>
                     <p className="text-fg-subtle">Next: {formatTs(sc.nextRunAt)}</p>
@@ -1435,7 +1435,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
               </form>
               <div className="space-y-1.5 border-t border-line pt-2">
                 {webhooks.map((w) => (
-                  <div key={w.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[11.5px]">
+                  <div key={w.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-fg">{w.name}</span>
                       <Badge tone={w.hasSecret ? 'ok' : 'warn'}>{w.hasSecret ? 'secret set' : 'env missing'}</Badge>
@@ -1466,7 +1466,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
               </form>
               <div className="space-y-1.5 border-t border-line pt-2">
                 {connectors.map((c) => (
-                  <div key={c.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[11.5px]">
+                  <div key={c.id} className="rounded border border-line bg-canvas px-2.5 py-2 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-fg">
                         {c.name} ({c.kind})
@@ -1485,14 +1485,14 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
               <EmptyState title="No automation runs yet" body="Triggered schedules, verified webhooks, and intake runs appear here." />
             ) : (
               runs.map((r) => (
-                <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[12px]">
+                <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[13px]">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <Badge tone={runTone(r.status)}>{r.status}</Badge>
                       <span className="font-medium text-fg">{r.summary}</span>
-                      <span className="mono text-[10.5px] text-fg-faint">{r.sourceType}</span>
+                      <span className="mono text-[11px] text-fg-faint">{r.sourceType}</span>
                     </div>
-                    {r.error && <p className="mt-0.5 text-[11.5px] text-bad">{r.error}</p>}
+                    {r.error && <p className="mt-0.5 text-[12px] text-bad">{r.error}</p>}
                   </div>
                   <div className="flex items-center gap-1.5">
                     {isHost && r.status === 'pending-approval' && (

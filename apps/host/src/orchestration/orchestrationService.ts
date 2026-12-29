@@ -51,6 +51,7 @@ import { discoverProviders, findProvider } from '../runtime/providers.ts';
 import type { ProviderCredentialStore } from '../runtime/providerCredentials.ts';
 import type { ProviderRegistry } from '../automation/providerRegistry.ts';
 import type { RoutingBudgetService } from '../automation/routingBudgetService.ts';
+import { redactText } from '../runtime/redact.ts';
 import { SessionManager } from '../runtime/sessionManager.ts';
 import { computeConfigDigest, VerificationEngine } from '../verification/verificationEngine.ts';
 import { detectConflicts, reconcileConflicts } from './conflictDetector.ts';
@@ -123,6 +124,9 @@ function detectVerifyConfig(rootPath: string): VerifyConfig {
 function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'task';
 }
+
+/** How often a verification restarts because the base branch moved under it. */
+const MAX_BASE_MOVE_RERUNS = 3;
 
 export class OrchestrationService extends EventEmitter<{
   changed: [projectId: string | null, reason: string];
@@ -1057,6 +1061,7 @@ export class OrchestrationService extends EventEmitter<{
       branchName: wt.branchName,
       briefMarkdown,
       oneLinePrompt: buildOneLinePrompt(task, briefRelPath, repair),
+      allowedCommands: Object.values(project.verifyConfig).filter((cmd): cmd is string => typeof cmd === 'string' && Boolean(cmd.trim())),
       agentToken: token,
       apiUrl: this.apiUrl,
       binDir: this.binDir,
@@ -1099,7 +1104,7 @@ export class OrchestrationService extends EventEmitter<{
     if (!task) return;
     if (task.status === 'running') {
       if (code === 0) {
-        await this.triggerVerification(task.id, 'agent-exit');
+        await this.triggerVerification(task.id, 'agent-exit').catch(() => {});
       } else {
         task.status = 'failed';
         task.error = `Agent session exited with code ${code ?? 'unknown'}.`;
@@ -1173,6 +1178,20 @@ export class OrchestrationService extends EventEmitter<{
   }
 
   // ---- Independent Verification ----
+  /** A check that could not run is a failure a person can see and retry, never a task stuck on "verifying". */
+  private failUnverifiableTask(taskId: string, err: unknown): void {
+    if (this.closed) return;
+    const task = this.db.getTask(taskId);
+    if (!task || task.status !== 'verifying') return;
+    task.status = 'failed';
+    task.error = `Verification could not run: ${redactText(err instanceof Error ? err.message : String(err))}`;
+    task.updatedAt = Date.now();
+    this.db.upsertTask(task);
+    if (task.sessionId) this.sessions.setState(task.sessionId, 'failed');
+    this.db.audit(task.projectId, 'forge-verifier', 'verify.error', task.title, task.error);
+    this.notify(task.projectId, 'verification-failed-to-run');
+  }
+
   async triggerVerification(taskId: string, actor = 'forge-verifier'): Promise<VerificationReport> {
     if (this.verifyingTasks.has(taskId)) {
       throw new ForgeError(409, 'Verification is already running for this task');
@@ -1194,14 +1213,24 @@ export class OrchestrationService extends EventEmitter<{
       // Commit agent worktree changes so diffs/reviews are reproducible and inspectable
       await this.git.commitAllInWorktree(task.worktreePath, `forge(${task.id.slice(0, 8)}): ${task.title}`);
 
-      const report = await this.verifier.verifyTask({
+      const worktreePath = task.worktreePath;
+      const runChecks = () => this.verifier.verifyTask({
         project,
         task,
-        worktreePath: task.worktreePath,
+        worktreePath,
         onProgress: (checkName, status) => {
           this.emit('verificationProgress', task.id, checkName, status);
         },
       });
+      let report = await runChecks();
+      // Another task merging mid-check is normal in parallel work and not this task's
+      // fault: check again on the new base. Changed files are still an invalidation.
+      for (let rerun = 0; rerun < MAX_BASE_MOVE_RERUNS && report.mutatedDuringVerification && !this.closed; rerun += 1) {
+        const now = await this.git.computeWorktreeSnapshot(worktreePath, project.defaultBranch);
+        if (now.contentDigest !== report.contentDigest) break;
+        this.db.audit(project.id, 'forge-verifier', 'verify.rerun', task.title, `${project.defaultBranch} moved during verification`);
+        report = await runChecks();
+      }
 
       if (this.closed) return report;
       this.db.saveVerification(report);
@@ -1293,6 +1322,9 @@ export class OrchestrationService extends EventEmitter<{
       this.notify(project.id, 'verification-completed');
       void this.tick(project.id);
       return report;
+    } catch (err) {
+      this.failUnverifiableTask(taskId, err);
+      throw err;
     } finally {
       this.verifyingTasks.delete(taskId);
     }
@@ -2042,7 +2074,8 @@ export class OrchestrationService extends EventEmitter<{
       task.summary = summary.slice(0, 2000);
       task.updatedAt = Date.now();
       this.db.upsertTask(task);
-      void this.triggerVerification(task.id, session?.name ?? 'agent');
+      // The task itself records why a verification could not run.
+      void this.triggerVerification(task.id, session?.name ?? 'agent').catch(() => {});
     }
     return { task };
   }

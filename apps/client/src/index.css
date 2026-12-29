@@ -1,35 +1,63 @@
 @import "tailwindcss";
 
+/* Bundled, so the app looks the same offline and never calls a font CDN. */
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/martian-mono/wdth.css";
+
 /*
- * FORGE design tokens — crisp dark slate utility palette (Amoeba x Orca).
- * Colour carries semantic meaning: status, role identity, and approval urgency.
+ * FORGE design tokens. See docs/BRAND.md.
+ * These are the "Broadsheet" theme; lib/themeStore.ts overrides them at runtime, and
+ * a test keeps the two in step. Status colours always carry meaning: never use
+ * them as decoration, and never use brand to signal a state.
  */
-@theme {
-  --color-canvas: #10131b;
-  --color-surface: #171b26;
-  --color-raised: #202535;
-  --color-hover: #282e40;
-  --color-line: #303647;
-  --color-line-strong: #41495e;
+@theme static {
+  --color-canvas: #f6f7f5;
+  --color-surface: #ffffff;
+  --color-raised: #eff1ee;
+  --color-hover: #e3e6e2;
+  --color-line: #d8dcd8;
+  --color-line-strong: #a7aeaa;
+  --color-fg: #14171a;
+  --color-fg-muted: #383e43;
+  --color-fg-subtle: #50575d;
+  --color-fg-faint: #626a70;
+  --color-brand: #1f35d6;
+  --color-ok: #17693f;
+  --color-run: #00647c;
+  --color-warn: #7a5200;
+  --color-needs: #ad3d08;
+  --color-bad: #b3202c;
+  --color-brand-hover: #4759dd;
+  --color-brand-light: #1f35d6;
+  --color-on-brand: #ffffff;
+  --color-on-ok: #ffffff;
+  --color-on-needs: #ffffff;
+  --color-line-hover: #828886;
+  --color-code-add: #153829;
+  --color-code-del: #541b21;
+  --temper: linear-gradient(90deg, #f5c21b, #ff6a1f, #1f35d6, #14171a);
+  --temper-1: #f5c21b;
+  --temper-2: #ff6a1f;
+  --temper-3: #1f35d6;
+  --temper-4: #14171a;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
 
-  --color-fg: #f0f0f3;
-  --color-fg-muted: #c8c8d1;
-  --color-fg-subtle: #a3a3b0;
-  --color-fg-faint: #898998;
-  --color-brand: #3456d9;
-  --color-brand-light: #a6b7ff;
+  --font-sans-default: "Archivo Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono-default: "Martian Mono Variable", "SFMono-Regular", "Cascadia Code", ui-monospace, Menlo, monospace;
+  --font-display-default: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-sans-default);
+  --font-mono: var(--font-mono-default);
+  --font-display: var(--font-display-default);
 
-  --color-ok: #3eb87a;
-  --color-run: #539bf5;
-  --color-warn: #dba344;
-  --color-needs: #eb8544;
-  --color-bad: #e5585f;
-
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", "SFMono-Regular", "Cascadia Code", ui-monospace, Menlo, monospace;
+  --shadow-pop: 0 10px 28px -10px rgb(0 0 0 / 0.3);
+  --shadow-dialog: 0 24px 64px -16px rgb(0 0 0 / 0.45);
 
   --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
   --animate-needs-ring: needs-ring 2s ease-in-out infinite;
+  --animate-strike: strike 420ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
 
   @keyframes pulse-soft {
     0%, 100% { opacity: 1; }
@@ -37,8 +65,15 @@
   }
 
   @keyframes needs-ring {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(235, 133, 68, 0.35); }
-    50% { box-shadow: 0 0 0 4px rgba(235, 133, 68, 0); }
+    0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-needs) 40%, transparent); }
+    50% { box-shadow: 0 0 0 4px transparent; }
+  }
+
+  /* The touchmark being struck: used once, when a mission is complete. */
+  @keyframes strike {
+    0% { opacity: 0; transform: scale(1.7) rotate(-6deg); }
+    60% { opacity: 1; transform: scale(0.94); }
+    100% { opacity: 1; transform: none; }
   }
 }
 
@@ -48,7 +83,7 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    font-size: 13px;
+    font-size: 14px;
     background-color: var(--color-canvas);
     color: var(--color-fg);
     -webkit-font-smoothing: antialiased;
@@ -63,7 +98,7 @@
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--color-run) 35%, transparent);
+    background: color-mix(in oklab, var(--color-brand-light) 32%, transparent);
   }
 
   button:not(:disabled),
@@ -74,19 +109,23 @@
   }
 
   :focus-visible {
-    outline: 2px solid color-mix(in oklab, var(--color-run) 75%, white);
+    outline: 2px solid var(--color-brand-light);
     outline-offset: 2px;
+  }
+
+  html {
+    color-scheme: light;
   }
 
   input,
   textarea,
   select {
-    color-scheme: dark;
+    accent-color: var(--color-brand-light);
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2e2e36 transparent;
+    scrollbar-color: var(--color-line-strong) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -95,7 +134,7 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    background-color: #2e2e36;
+    background-color: var(--color-line-strong);
     border-radius: 4px;
   }
 
@@ -110,28 +149,42 @@
 
 @utility mono {
   font-family: var(--font-mono);
+  font-stretch: 80%;
   font-feature-settings: "liga" 0, "calt" 0;
   font-variant-ligatures: none;
 }
 
+/* Headings: Archivo set narrow and heavy, like a newspaper headline. */
+@utility headline {
+  font-family: var(--font-display);
+  font-stretch: 84%;
+  font-weight: 700;
+  letter-spacing: -0.012em;
+}
+
+/* The temper band: progress, dialogs and the mark. Decoration only, never status. */
+@utility temper {
+  background-image: var(--temper);
+}
+
 @utility field {
   width: 100%;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-line-strong);
-  background-color: var(--color-canvas);
-  padding: 7px 10px;
-  font-size: 13px;
+  background-color: var(--color-surface);
+  padding: 8px 11px;
+  font-size: 14px;
   color: var(--color-fg);
   transition: border-color 120ms;
   &::placeholder {
     color: var(--color-fg-faint);
   }
   &:hover {
-    border-color: #40404a;
+    border-color: var(--color-line-hover);
   }
   &:focus {
     outline: none;
-    border-color: var(--color-fg-subtle);
+    border-color: var(--color-brand-light);
   }
   &:disabled {
     opacity: 0.55;
@@ -172,7 +225,7 @@
 
   &:hover::-webkit-slider-thumb {
     transform: scale(1.12);
-    background: #ffffff;
+    background: var(--color-brand-light);
   }
 
   &:focus-visible {
@@ -214,7 +267,7 @@
 }
 
 /* Personalization (onboarding): density + motion preferences */
-html[data-density="compact"] { font-size: 12px; }
+html[data-density="compact"] { font-size: 13px; }
 html[data-density="compact"] .field { padding: 5px 8px; }
 html[data-reduce-motion="true"] *,
 html[data-reduce-motion="true"] *::before,

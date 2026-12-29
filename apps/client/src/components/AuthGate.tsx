@@ -1,18 +1,12 @@
 import React, { useState } from 'react';
 import { KeyRound } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { BrandScene } from './BrandScene.tsx';
+import { Wordmark } from './ForgeMark.tsx';
 import { Button, Field } from './ui.tsx';
-import { ForgeMark } from './ForgeMark.tsx';
-
-export const Wordmark: React.FC = () => (
-  <div className="flex items-center gap-2.5">
-    <ForgeMark size={26} />
-    <span className="text-[14px] font-semibold tracking-[0.02em]">FORGE</span>
-  </div>
-);
 
 export const FormError: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p role="alert" className="rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[12.5px] leading-relaxed text-bad">
+  <p role="alert" className="rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[13.5px] leading-relaxed text-bad">
     {children}
   </p>
 );
@@ -60,13 +54,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({ notice, initialEmail = '', o
   const shown = error ?? notice;
 
   return (
-    <main className="flex h-full overflow-y-auto p-6">
-      <div className="m-auto w-full max-w-sm">
+    <BrandScene>
+      <div className="m-auto w-full max-w-md">
         <Wordmark />
-        <form key={mode} onSubmit={submit} className="mt-6 space-y-4">
+        <form key={mode} onSubmit={submit} className="mt-10 space-y-4">
           <div>
-            <h1 className="text-[17px] font-semibold text-fg">{mode === 'login' ? 'Log in' : 'Connect with a host token'}</h1>
-            <p className="mt-1.5 text-[12.5px] leading-relaxed text-fg-subtle">
+            <h1 className="headline text-[44px] leading-[0.98] text-fg">{mode === 'login' ? 'Log in' : 'Connect with a host token'}</h1>
+            <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-subtle">
               {mode === 'login' ? (
                 <>
                   First time here? Open the link printed by <span className="mono text-fg-muted">npm start</span> to create your account.
@@ -126,7 +120,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ notice, initialEmail = '', o
                       id={id}
                       type="password"
                       autoComplete="off"
-                      className="field pl-8 mono text-[12px]"
+                      className="field pl-8 mono text-[13px]"
                       value={token}
                       onChange={(e) => setToken(e.target.value)}
                       autoFocus
@@ -150,6 +144,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({ notice, initialEmail = '', o
           </Button>
         </div>
       </div>
-    </main>
+    </BrandScene>
   );
 };

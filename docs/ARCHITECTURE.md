@@ -28,4 +28,6 @@ Every task completion triggers `VerificationEngine.verifyTask()` in a separate p
 2. **File Ownership Scope** — fails if any modified path falls outside `task.ownedPaths`.
 3. **Secret Scan** — scans added diff lines for API keys, private keys, and token patterns.
 4. **Acceptance Criteria** — executes optional command assertions or checks expected files.
-5. **Project Pipeline** — executes configured `typecheck`, `test`, `build`, and `regression` commands with timeouts and captured stdout/stderr evidence.
+5. **Project Pipeline** — executes configured `typecheck`, `test`, `build`, and `regression` commands with timeouts and captured stdout/stderr evidence. A failing command is run again on the untouched base commit in a throwaway checkout. If it fails there too, the check is marked incomplete and needs a person's sign-off, so a task is never sent to repair something it did not break.
+
+If another task merges while the checks run, they start again on the new base (up to three times). A change to the task's own files during the checks always invalidates them.

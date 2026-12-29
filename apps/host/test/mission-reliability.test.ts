@@ -409,9 +409,66 @@ describe('Mission reliability & verification hardening', () => {
     expect(existsSync(path.join(doneB.worktreePath!, 'src', 'consumer.js'))).toBe(true);
   });
 
+  it('fails a task visibly when its verification cannot run, so it can be retried', async () => {
+    const h = await setupHost(true);
+    const { mission } = await h.orch.createMission({
+      projectId: h.project.id,
+      title: 'Unverifiable',
+      objective: 'Lose the worktree',
+      acceptanceCriteria: [],
+      autoPropose: false,
+    });
+    const task = await h.orch.addManualTask(mission.id, { title: 'Vanishing worktree', ownedPaths: ['src/**'] });
+    h.db.upsertTask({ ...task, status: 'running', worktreeName: 'gone', worktreePath: path.join(h.repoDir, 'gone') });
+
+    await expect(h.orch.triggerVerification(task.id)).rejects.toThrow();
+    expect(h.db.getTask(task.id)).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('Verification could not run'),
+    });
+    // The lock is released too: a second attempt reaches the same error rather than "already running".
+    await expect(h.orch.triggerVerification(task.id)).rejects.not.toThrow(/already running/);
+  });
+
+  it('checks a task again when a sibling merge moves main during its verification', async () => {
+    const h = await setupHost(true);
+    const script = path.join(h.dataDir, 'check.cjs');
+    const marker = path.join(h.dataDir, 'merged-once');
+    writeFileSync(script, `
+      const fs = require('fs');
+      if (fs.existsSync(${JSON.stringify(marker)})) process.exit(0);
+      fs.writeFileSync(${JSON.stringify(marker)}, '');
+      require('child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.test', 'commit', '--allow-empty', '-m', 'sibling'], { cwd: ${JSON.stringify(h.repoDir)} });
+    `);
+    const project = h.db.getProject(h.project.id)!;
+    h.db.upsertProject({ ...project, verifyConfig: { ...project.verifyConfig, testCmd: `node "${script}"` } });
+
+    const { mission } = await h.orch.createMission({
+      projectId: h.project.id, title: 'Parallel merge', objective: 'Merge during a check', acceptanceCriteria: [], autoPropose: false,
+    });
+    const task = await h.orch.addManualTask(mission.id, { title: 'Edit app.js', ownedPaths: ['src/**'], providerId: 'simulator' });
+    const wt = await h.git.createWorktree(h.repoDir, task.id, `forge/${task.id}`, 'main');
+    writeFileSync(path.join(wt.worktreePath, 'src', 'app.js'), 'export const value = 3;\n', 'utf8');
+    h.db.upsertTask({ ...task, status: 'running', attempts: 1, ...wt });
+
+    const report = await h.orch.triggerVerification(task.id);
+    expect(report.mutatedDuringVerification).toBe(false);
+    expect(report.stale).toBe(false);
+    expect(report.overallStatus).not.toBe('failed');
+    expect(h.db.getTask(task.id)?.status).toBe('review');
+  }, 60_000);
+
   it('addManualTask() does not hardcode an unavailable claude provider when providerId is omitted', async () => {
     const restorePath = isolatePath();
     cleanups.push(restorePath);
+    // A developer's own API keys would otherwise make a provider ready.
+    for (const key of Object.keys(process.env).filter((k) => k.endsWith('_API_KEY'))) {
+      const value = process.env[key];
+      delete process.env[key];
+      cleanups.push(() => {
+        process.env[key] = value;
+      });
+    }
 
     const h = await setupHost(true);
     await h.orch.refreshProviders(false);

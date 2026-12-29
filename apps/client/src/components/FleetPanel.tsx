@@ -73,7 +73,7 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 max-md:h-auto max-md:shrink-0">
       <ProviderStrip providers={providers} />
-      <WorktreeNotice className="shrink-0 py-1.5 text-[11px]" />
+      <WorktreeNotice className="shrink-0 py-1.5 text-[12px]" />
 
       {ordered.length === 0 ? (
         <EmptyState
@@ -86,11 +86,11 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
         <div className="flex min-h-0 flex-1 gap-3 max-md:flex-none max-md:flex-col">
           <section className="flex w-[290px] shrink-0 flex-col max-md:w-full rounded-lg border border-line bg-surface">
             <header className="flex items-center justify-between border-b border-line px-3.5 py-2">
-              <h3 className="text-[12px] font-medium text-fg-muted">
+              <h3 className="text-[13px] font-medium text-fg-muted">
                 Sessions <span className="text-fg-faint">{ordered.length}</span>
               </h3>
               {liveCount > 0 && (
-                <span className="flex items-center gap-1.5 text-[11.5px] text-run">
+                <span className="flex items-center gap-1.5 text-[12px] text-run">
                   <Dot tone="run" live /> {liveCount} live
                 </span>
               )}
@@ -121,18 +121,18 @@ export const FleetPanel: React.FC<FleetPanelProps> = ({
                       <ParticipantAvatar
                         name={s.name}
                         kind="agent"
-                        color={s.state === 'waiting-approval' ? '#eb8544' : '#539bf5'}
+                        color={s.state === 'waiting-approval' ? 'var(--color-needs)' : 'var(--color-run)'}
                         status={pStatus}
                         size="sm"
                       />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
-                          <span className={cx('min-w-0 flex-1 truncate text-[12.5px]', sel ? 'text-fg font-medium' : 'text-fg-muted')}>
+                          <span className={cx('min-w-0 flex-1 truncate text-[13.5px]', sel ? 'text-fg font-medium' : 'text-fg-muted')}>
                             {task?.title ?? s.name}
                           </span>
-                          {isSimulatorProvider(s.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[9px]" label="SIM" />}
+                          {isSimulatorProvider(s.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[11px]" label="SIM" />}
                         </span>
-                        <span className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-fg-faint">
+                        <span className="mt-0.5 flex items-center justify-between gap-2 text-[12px] text-fg-faint">
                           <span className="truncate">
                             {providers.find((p) => p.id === s.providerId)?.name ?? s.providerId} · {st.label.toLowerCase()}
                           </span>
@@ -257,7 +257,7 @@ const SessionTerminal: React.FC<{
       setStdinDraft('');
       notify('ok', 'Input sent to agent stdin.');
     } else {
-      notify('err', 'WebSocket not connected — could not send stdin.');
+      notify('err', 'Not connected to the host, so the input was not sent.');
     }
   };
 
@@ -268,11 +268,11 @@ const SessionTerminal: React.FC<{
           <StatusBadge meta={st} />
           {isSimulated && <SimulatorBadge />}
           {task ? (
-            <button type="button" onClick={() => onSelectTask(task.id)} className="truncate text-[13px] font-medium text-fg hover:underline">
+            <button type="button" onClick={() => onSelectTask(task.id)} className="truncate text-[14px] font-medium text-fg hover:underline">
               {task.title}
             </button>
           ) : (
-            <span className="truncate text-[13px] font-medium text-fg">{session.name}</span>
+            <span className="truncate text-[14px] font-medium text-fg">{session.name}</span>
           )}
         </div>
         <div className="flex items-center gap-1.5">
@@ -303,7 +303,7 @@ const SessionTerminal: React.FC<{
           )}
         </div>
       </header>
-      <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-b border-line bg-surface px-3.5 py-1.5 text-[11px] text-fg-faint">
+      <div className="flex shrink-0 flex-wrap gap-x-4 gap-y-1 border-b border-line bg-surface px-3.5 py-1.5 text-[12px] text-fg-faint">
         <span>{providerName}</span>
         {session.branchName && <span className="mono">{session.branchName}</span>}
         {session.pid !== null && <span className="mono">pid {session.pid}</span>}
@@ -315,7 +315,7 @@ const SessionTerminal: React.FC<{
         <pre
           ref={termRef}
           onScroll={onScroll}
-          className="absolute inset-0 overflow-auto whitespace-pre-wrap break-words px-4 py-3 mono text-[12px] leading-[1.6] text-fg-muted"
+          className="absolute inset-0 overflow-auto whitespace-pre-wrap break-words px-4 py-3 mono text-[13px] leading-[1.6] text-fg-muted"
           aria-live={live ? 'polite' : undefined}
           aria-label="Agent output"
         >
@@ -326,7 +326,7 @@ const SessionTerminal: React.FC<{
           <button
             type="button"
             onClick={() => setFollow(true)}
-            className="absolute bottom-3 right-4 flex items-center gap-1.5 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[11.5px] text-fg-muted shadow-lg hover:text-fg"
+            className="absolute bottom-3 right-4 flex items-center gap-1.5 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[12px] text-fg-muted shadow-lg hover:text-fg"
           >
             <ArrowDown className="h-3 w-3" /> Jump to latest
           </button>
@@ -336,7 +336,7 @@ const SessionTerminal: React.FC<{
       {/* WS stdin input bar with @agent / @human / @task autocomplete */}
       {!isViewer && (
         <div className="flex shrink-0 items-center gap-2 border-t border-line bg-surface px-3 py-2">
-          <span className="select-none mono text-[11px] text-fg-faint" aria-hidden="true">
+          <span className="select-none mono text-[12px] text-fg-faint" aria-hidden="true">
             stdin&gt;
           </span>
           <MentionInput
@@ -345,9 +345,9 @@ const SessionTerminal: React.FC<{
             items={mentionItems}
             disabled={!live}
             ariaLabel="Send stdin to agent session"
-            placeholder={live ? 'Send input or type @agent / @human / @task…' : 'Session exited — stdin closed'}
+            placeholder={live ? 'Send input or type @agent / @human / @task…' : 'Session exited, input closed'}
             onSubmitShortcut={submitStdin}
-            className="mono text-[12px]"
+            className="mono text-[13px]"
           />
           <Button
             size="sm"
@@ -371,7 +371,7 @@ const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) =
   });
   return (
     <details className="group shrink-0 rounded-lg border border-line bg-surface">
-      <summary className="flex items-center gap-3 px-3.5 py-2.5 text-[12.5px]">
+      <summary className="flex items-center gap-3 px-3.5 py-2.5 text-[13.5px]">
         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform group-open:rotate-90" />
         <Cpu className="h-3.5 w-3.5 shrink-0 text-fg-faint" />
         <span className="text-fg-muted">Agent providers</span>
@@ -379,15 +379,15 @@ const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) =
           {providers.map((p) => {
             const rm = providerReadinessMeta(p);
             return (
-              <span key={p.id} className={cx('flex items-center gap-1.5 text-[12px]', rm.readiness === 'missing' ? 'text-fg-faint' : 'text-fg-muted')}>
+              <span key={p.id} className={cx('flex items-center gap-1.5 text-[13px]', rm.readiness === 'missing' ? 'text-fg-faint' : 'text-fg-muted')}>
                 <Dot tone={rm.tone} />
                 {p.name}
-                {rm.isSimulator && <span className="text-[10px] font-semibold text-warn">SIM</span>}
+                {rm.isSimulator && <span className="text-[11px] font-semibold text-warn">SIM</span>}
               </span>
             );
           })}
         </span>
-        <span className="shrink-0 text-[11.5px] text-fg-subtle max-md:ml-auto">
+        <span className="shrink-0 text-[12px] text-fg-subtle max-md:ml-auto">
           {readyReal.length} real provider{readyReal.length === 1 ? '' : 's'} ready
         </span>
       </summary>
@@ -397,10 +397,10 @@ const ProviderStrip: React.FC<{ providers: ProviderInfo[] }> = ({ providers }) =
           return (
             <li key={p.id} className="bg-surface px-3.5 py-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-medium text-fg">{p.name}</span>
+                <span className="text-[13.5px] font-medium text-fg">{p.name}</span>
                 <ReadinessBadge provider={p} />
               </div>
-              <p className="mt-1 truncate mono text-[11px] text-fg-subtle" title={rm.hint}>
+              <p className="mt-1 truncate mono text-[12px] text-fg-subtle" title={rm.hint}>
                 {p.installed ? (p.resolvedPath ?? p.command) : rm.hint}
               </p>
             </li>

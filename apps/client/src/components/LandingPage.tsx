@@ -1,21 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowDown,
-  ArrowUpRight,
-  Check,
-  ChevronRight,
-  Code2,
-  Download,
-  GitBranch,
-  GitMerge,
-  Monitor,
-  Network,
-  ShieldAlert,
-  ShieldCheck,
-  Terminal,
-} from 'lucide-react';
-import { ForgeMark } from './ForgeMark.tsx';
+import { AlertTriangle, ArrowRight, Check, Copy, Download, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { copyText } from '../lib/clipboard.ts';
+import { ForgeMark, Wordmark } from './ForgeMark.tsx';
 import './landing.css';
 
 interface DemoRow {
@@ -82,8 +68,8 @@ function detectPlatform(): PlatformKey {
 
 const DEMO_STEPS: DemoStep[] = [
   {
-    title: 'Plan Preview',
-    heading: 'Wave order & conflict check',
+    title: 'Plan',
+    heading: 'Order and conflict check',
     caption: 'Before anything runs, FORGE checks file ownership overlaps, dependency ordering, and missing verify commands.',
     notice: {
       tone: 'warn',
@@ -96,8 +82,8 @@ const DEMO_STEPS: DemoStep[] = [
     ],
   },
   {
-    title: 'Execute',
-    heading: 'Isolated worktree & checks',
+    title: 'Run',
+    heading: 'Separate worktree and checks',
     caption: 'Each task runs on its own Git worktree branch. Worktrees isolate branches, not OS processes or external files.',
     notice: {
       tone: 'ok',
@@ -110,8 +96,8 @@ const DEMO_STEPS: DemoStep[] = [
     ],
   },
   {
-    title: 'Mission Review',
-    heading: 'Stale check caught → Sign off → Merge',
+    title: 'Merge',
+    heading: 'Stale evidence caught, signed off, merged',
     caption: 'Any edit after verification invalidates the snapshot. Merge unlocks only for the exact approved contentDigest.',
     notice: {
       tone: 'bad',
@@ -125,7 +111,7 @@ const DEMO_STEPS: DemoStep[] = [
   },
 ];
 
-const RELEASE_VERSION = '0.1.2';
+const RELEASE_VERSION = '0.1.3';
 const RELEASE_BASE = `https://github.com/kkchinthalapati/forge-hacks/releases/download/v${RELEASE_VERSION}`;
 const LOCAL_INSTALLER = '/downloads/FORGE-Setup.exe';
 const LOCAL_MANIFEST = '/downloads/release-manifest.json';
@@ -145,76 +131,95 @@ function getManifestEntries(manifest: ReleaseManifest | null): ManifestArtifact[
   return [];
 }
 
-function WorkflowPreview() {
+function Walkthrough() {
   const [step, setStep] = useState(0);
   const current = DEMO_STEPS[step]!;
+  const Icon = current.notice?.tone === 'bad' ? ShieldAlert : current.notice?.tone === 'warn' ? AlertTriangle : ShieldCheck;
 
   return (
-    <div className="product-preview" aria-label="Scripted, simulated walkthrough of the FORGE mission workflow">
-      <div className="preview-title">
-        <ForgeMark size={22} />
-        <strong>Mission Control</strong>
-        <span className="preview-sim-badge">Scripted example · simulated</span>
-      </div>
-      <div className="preview-body">
-        <div className="preview-label">SIMULATED WALKTHROUGH (NOT LIVE AGENT EXECUTION)</div>
-        <h3>Search experience</h3>
-        <div className="preview-tabs" role="group" aria-label="Simulated workflow stage">
-          {DEMO_STEPS.map((item, index) => (
-            <button
-              key={item.title}
-              type="button"
-              aria-pressed={step === index}
-              onClick={() => setStep(index)}
-            >
-              <span>0{index + 1}</span> {item.title}
-            </button>
-          ))}
-        </div>
-
-        <div className="preview-stage" aria-live="polite">
-          <div className="stage-heading">
-            <Network size={15} aria-hidden="true" /> {current.heading}
-          </div>
-          <p className="stage-caption">{current.caption}</p>
-
-          {current.notice && (
-            <div className={`preview-notice preview-notice-${current.notice.tone}`}>
-              {current.notice.tone === 'bad' ? (
-                <ShieldAlert size={14} aria-hidden="true" />
-              ) : current.notice.tone === 'warn' ? (
-                <AlertTriangle size={14} aria-hidden="true" />
-              ) : (
-                <ShieldCheck size={14} aria-hidden="true" />
-              )}
-              <span>{current.notice.text}</span>
-            </div>
-          )}
-
-          {current.rows.map((row) => (
-            <div className="preview-row" key={row.label}>
-              <div className="preview-row-main">
-                <Code2 size={14} aria-hidden="true" />
-                <div>
-                  <span className="preview-row-label">{row.label}</span>
-                  <span className="preview-row-detail">{row.detail}</span>
-                </div>
-              </div>
-              <small className={`tone-${row.tone}`}>{row.status}</small>
-            </div>
-          ))}
-        </div>
-
-        <div className="preview-bottom">
-          <span>Step {step + 1} of {DEMO_STEPS.length} · Scripted data</span>
-          <button type="button" onClick={() => setStep((step + 1) % DEMO_STEPS.length)}>
-            {step === DEMO_STEPS.length - 1 ? 'Restart walkthrough' : 'Next step'} <ChevronRight size={15} aria-hidden="true" />
+    <div className="lp-demo" role="group" aria-label="Scripted, simulated walkthrough of a FORGE mission">
+      <div className="lp-demo-tabs" role="group" aria-label="Walkthrough stage">
+        {DEMO_STEPS.map((item, index) => (
+          <button key={item.title} type="button" aria-pressed={step === index} onClick={() => setStep(index)}>
+            <span aria-hidden="true">{index + 1}</span> {item.title}
           </button>
-        </div>
+        ))}
+      </div>
+      <div className="lp-demo-body" aria-live="polite">
+        <h3>{current.heading}</h3>
+        <p>{current.caption}</p>
+        <ul>
+          {current.rows.map((row) => (
+            <li key={row.label}>
+              <span>
+                <strong>{row.label}</strong>
+                <code>{row.detail}</code>
+              </span>
+              <em className={`tone-${row.tone}`}>{row.status}</em>
+            </li>
+          ))}
+        </ul>
+        {current.notice && (
+          <p className={`lp-demo-notice tone-${current.notice.tone}`}>
+            <Icon size={18} aria-hidden="true" />
+            <span>{current.notice.text}</span>
+          </p>
+        )}
+      </div>
+      <div className="lp-demo-foot">
+        <span>Scripted example with simulated data. No agent is running here.</span>
+        <button type="button" onClick={() => setStep((step + 1) % DEMO_STEPS.length)}>
+          {step === DEMO_STEPS.length - 1 ? 'Start over' : 'Next step'} <ArrowRight size={16} aria-hidden="true" />
+        </button>
       </div>
     </div>
   );
 }
+
+const STAGES = [
+  ['Plan', 'FORGE turns a goal into tasks. Each one names the files it owns, the tasks it waits for and the agent that will do it. You edit the plan. Nothing runs until you approve it.'],
+  ['Run', 'Independent tasks start together, each in its own Git worktree and branch. When an agent wants to run a guarded shell command, it stops and asks.'],
+  ['Verify', 'A separate verifier checks the diff, file scope, secrets, acceptance criteria, types, tests and build. A failed check goes back to the agent with the evidence.'],
+  ['Merge', 'You read the diff and the evidence, then confirm. If the files or the base branch changed after the checks, FORGE refuses the merge until they run again.'],
+] as const;
+
+const FEATURES = [
+  ['One room for people and agents', 'Share a room by link or QR code. Editors can approve and comment from a phone on your network, and viewers can only watch.'],
+  ['Collisions caught early', 'FORGE flags tasks that claim the same files and live diffs that touch each other. One click makes one task wait for the other.'],
+  ['Rules on every tool call', 'Five built-in guardrails cover file scope, shell approval, leaked secrets, overlapping edits and automatic checks. Every decision lands in a hash-chained log.'],
+  ['Your own agents', 'Works with Claude Code, Codex, Gemini and other installed agent CLIs, or direct API keys. No key? The built-in simulator runs the whole flow, and says so.'],
+] as const;
+
+const RUN_STEPS = [
+  { title: 'Get FORGE', body: 'You need Node.js 24 or newer and Git 2.30 or newer.', code: `git clone https://github.com/kkchinthalapati/forge-hacks.git\ncd forge-hacks\nnpm install\nnpm run build` },
+  { title: 'Make a practice repo', body: 'A small Git project with real tests, safe to throw away. It prints the path you will need.', code: 'npm run demo:sandbox' },
+  { title: 'Start it', body: 'Open the link it prints and create a local account. Connect the practice repo, choose "Use demo example", and approve the plan.', code: 'npm start' },
+] as const;
+
+const CopyBlock: React.FC<{ code: string }> = ({ code }) => {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="lp-code">
+      <pre>
+        <code>{code}</code>
+      </pre>
+      <button
+        type="button"
+        onClick={async () => {
+          try {
+            await copyText(code);
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          } catch {
+            // Clipboard blocked. The text stays selectable.
+          }
+        }}
+      >
+        {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />} {copied ? 'Copied' : 'Copy'}
+      </button>
+    </div>
+  );
+};
 
 export function LandingPage() {
   const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>(() => detectPlatform());
@@ -256,202 +261,201 @@ export function LandingPage() {
   const activeDownloadUrl = activeIsLocal ? LOCAL_INSTALLER : `${RELEASE_BASE}/${activePlatform.filename}`;
 
   return (
-    <div className="site-shell">
-      <a href="#main-content" className="skip-link">
+    <div className="lp">
+      <a href="#main-content" className="lp-skip">
         Skip to main content
       </a>
 
-      <header className="site-header">
-        <div className="site-container header-inner">
-          <a href="/" className="site-brand">
-            <ForgeMark size={30} /> FORGE
-          </a>
-          <nav aria-label="Main navigation">
-            <a href="#workflow">Workflow</a>
-            <a href="#demo">Walkthrough</a>
-            <a href="#install">Downloads</a>
-          </nav>
-          <a className="header-workspace" href={activeDownloadUrl}>
-            Download <Download size={15} aria-hidden="true" />
-          </a>
-        </div>
+      <header className="lp-head lp-wrap">
+        <a href="/" aria-label="FORGE home">
+          <Wordmark />
+        </a>
+        <nav aria-label="Main navigation">
+          <a href="#workflow">How it works</a>
+          <a href="#demo">Walkthrough</a>
+          <a href="#install">Downloads</a>
+          <a href={REPO_PAGE}>Source</a>
+        </nav>
+        <a className="lp-btn lp-btn-quiet" href="#run">
+          Run it yourself
+        </a>
       </header>
 
       <main id="main-content">
-        <section className="hero-section">
-          <div className="site-container hero-layout">
-            <div className="hero-copy">
-              <div className="site-eyebrow">
-                <span aria-hidden="true" /> LOCAL-FIRST DEVELOPMENT
-              </div>
-              <h1>Coordinate your coding agents.</h1>
-              <p>
-                Plan work with explicit file ownership, run agents in isolated Git worktrees, and review snapshot-bound verification evidence before anything enters your branch.
-              </p>
-
-              <div className="hero-actions">
-                <a className="download-button" href={activeDownloadUrl}>
-                  <Download size={17} aria-hidden="true" /> Download for {activePlatform.shortLabel}
-                </a>
-                <a className="demo-link" href="#demo">
-                  Simulated walkthrough <ArrowDown size={16} aria-hidden="true" />
-                </a>
-              </div>
-
-              <div className="platform-note">
-                <Monitor size={15} aria-hidden="true" />
-                <span>
-                  {activePlatform.label} · v{RELEASE_VERSION} ·{' '}
-                  <a href={RELEASE_SUMS} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>
-                    SHA256SUMS.txt
-                  </a>
-                </span>
-              </div>
-            </div>
-
-            <div id="demo" className="hero-demo">
-              <WorkflowPreview />
-            </div>
-          </div>
-        </section>
-
-        <section className="workflow-section site-container" id="workflow">
-          <div className="section-intro">
-            <div className="site-eyebrow">
-              <span aria-hidden="true" /> THE WORKFLOW
-            </div>
-            <h2>From mission to merge.</h2>
-            <p>Every stage answers what changed, what proved it, and what still needs your decision.</p>
-          </div>
-          <div className="workflow-list">
-            {[
-              {
-                icon: Network,
-                title: 'Plan Preview',
-                text: 'Inspect deterministic execution waves, ownership overlaps, and unconfigured checks before execution.',
-              },
-              {
-                icon: GitBranch,
-                title: 'Execute',
-                text: 'Run tasks in separate Git worktrees. Worktrees isolate branches, not OS processes or external paths.',
-              },
-              {
-                icon: ShieldCheck,
-                title: 'Verify',
-                text: 'Separate Passed, Failed, Incomplete, Skipped, and Warning checks bound to an exact contentDigest.',
-              },
-              {
-                icon: GitMerge,
-                title: 'Merge',
-                text: 'Stale evidence blocks merge automatically. Sign off incomplete checks explicitly, then approve.',
-              },
-            ].map(({ icon: Icon, title, text }, i) => (
-              <article key={title}>
-                <div className="workflow-number">
-                  0{i + 1} <Icon size={19} aria-hidden="true" />
-                </div>
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-
-        <section className="install-section" id="install">
-          <div className="site-container install-layout">
-            <div className="install-copy">
-              <div className="site-eyebrow">
-                <span aria-hidden="true" /> INSTALLATION &amp; AVAILABILITY
-              </div>
-              <h2>Set up FORGE locally.</h2>
-              <p>
-                FORGE runs on your machine with local SQLite state and Git worktrees.
-                {hasLocalWindows
-                  ? ' A local Windows installer is served with this site; macOS and Linux installers remain unverified until published with checksums.'
-                  : ' No verified public installer release is published yet — run from source below or monitor GitHub Releases.'}
-              </p>
-
-              <pre className="source-block" aria-label="Run FORGE from source">
-                <code>{`git clone ${REPO_PAGE}.git\ncd forge-hacks\nnpm install\nnpm run demo:sandbox\nnpm run dev`}</code>
-              </pre>
-            </div>
-
-            <div className="install-actions">
-              <div className="availability-box" role="region" aria-label="Platform availability">
-                <h3>Choose your platform</h3>
-                <div className="platform-pills" role="group" aria-label="Operating system">
-                  {PLATFORMS.map((p) => {
-                    const active = p.key === selectedPlatform;
-                    return (
-                      <button
-                        key={p.key}
-                        type="button"
-                        aria-pressed={active}
-                        className={active ? 'platform-pill is-active' : 'platform-pill'}
-                        onClick={() => setSelectedPlatform(p.key)}
-                      >
-                        {p.shortLabel}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <p className="platform-detail">
-                  <strong>{activePlatform.label}</strong> — <code>{activePlatform.filename}</code>
-                  <br />
-                  {activePlatform.note}
-                </p>
-
-                {activeIsLocal ? (
-                  <>
-                    <a className="download-button download-button-compact" href={LOCAL_INSTALLER}>
-                      <Download size={16} aria-hidden="true" /> Download {activePlatform.filename}
-                    </a>
-                    {activeArtifact && (
-                      <p className="checksum-line">
-                        <Check size={13} aria-hidden="true" /> SHA-256: <code>{activeArtifact.sha256}</code>
-                      </p>
-                    )}
-                    <a className="release-link" href={LOCAL_SUMS}>
-                      View SHA256SUMS.txt <ArrowUpRight size={14} aria-hidden="true" />
-                    </a>
-                  </>
-                ) : activeIsVerifiedRemote && activeArtifact ? (
-                  <>
-                    <a className="download-button download-button-compact" href={activeArtifact.url}>
-                      <Download size={16} aria-hidden="true" /> Download {activePlatform.filename}
-                    </a>
-                    <p className="checksum-line">
-                      <Check size={13} aria-hidden="true" /> Verified SHA-256: <code>{activeArtifact.sha256}</code>
-                    </p>
-                  </>
-                ) : (
-                  <>
-                    <p className="platform-status-note">
-                      Status: <strong>Not published yet</strong> — no verified HTTP 200 release artifact with matching <code>SHA256SUMS.txt</code> is confirmed for {activePlatform.label}.
-                    </p>
-                    <a className="release-link" href={RELEASES_PAGE}>
-                      Check GitHub Releases <ArrowUpRight size={14} aria-hidden="true" />
-                    </a>
-                  </>
-                )}
-              </div>
-
-              <a className="release-link" href={REPO_PAGE}>
-                View source repository <ArrowUpRight size={14} aria-hidden="true" />
+        <section className="lp-hero lp-wrap">
+          <h1>Many agents. One careful merge.</h1>
+          <div className="lp-hero-side">
+            <p>
+              FORGE runs coding agents side by side on your machine, each in its own Git worktree. It checks their work independently, and nothing reaches your branch until a person says so.
+            </p>
+            <div className="lp-actions">
+              <a className="lp-btn" href="#run">
+                Run it yourself <ArrowRight size={17} aria-hidden="true" />
+              </a>
+              <a className="lp-link" href={activeDownloadUrl}>
+                <Download size={16} aria-hidden="true" /> Download for {activePlatform.shortLabel}
               </a>
             </div>
           </div>
         </section>
+
+        <figure className="lp-shot lp-wrap">
+          <img src="/screens/mission-control.webp" width="1440" height="900" alt="Mission Control: a board listing each agent, its task, the files it owns, its state, elapsed time and latest activity." />
+          <figcaption>Mission Control during a real run. The agents shown are the built-in simulator, which FORGE always labels.</figcaption>
+        </figure>
+
+        <section className="lp-section lp-wrap" id="workflow">
+          <h2>From goal to merge, with evidence at each step</h2>
+          <ol className="lp-stages">
+            {STAGES.map(([title, text], i) => (
+              <li key={title}>
+                <span aria-hidden="true">{i + 1}</span>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section className="lp-section lp-wrap lp-split">
+          <div>
+            <h2>The checks don&apos;t take the agent&apos;s word for it</h2>
+            <p>
+              Verification runs outside the agent and is tied to the exact files it looked at. Checks that can&apos;t be automated stay marked incomplete until a person signs them off by name.
+            </p>
+          </div>
+          <figure>
+            <img src="/screens/review.webp" width="1192" height="900" loading="lazy" alt="Review and merge: verification checks on the left, the diff on the right, and a merge button above." />
+          </figure>
+        </section>
+
+        <section className="lp-section lp-wrap lp-split">
+          <div>
+            <h2>Afterwards, replay the whole mission</h2>
+            <p>Step through every run, approval, check and merge on one timeline. Then open the evidence report, a single file that shows what was checked, what it found and who approved it.</p>
+          </div>
+          <figure>
+            <img src="/screens/replay.webp" width="1192" height="820" loading="lazy" alt="Mission replay: a lane for each task with its runs, checks and human decisions, and a scrubber below." />
+          </figure>
+        </section>
+
+        <section className="lp-section lp-wrap lp-split">
+          <div>
+            <h2>Edit the same file together, live</h2>
+            <p>Send a link and a teammate joins from their browser, with no account. You see each other&apos;s cursors, separate edits merge as you type, and when two people change the same line FORGE asks instead of guessing.</p>
+          </div>
+          <figure>
+            <img src="/screens/shared-editor.webp" width="1192" height="640" loading="lazy" alt="Shared editor: two people editing one file, with the other person's named cursor on line five." />
+          </figure>
+        </section>
+
+        <section className="lp-section lp-wrap">
+          <h2>Built for a team, not a tab per agent</h2>
+          <dl className="lp-features">
+            {FEATURES.map(([title, text]) => (
+              <div key={title}>
+                <dt>{title}</dt>
+                <dd>{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+
+        <section className="lp-section lp-wrap lp-split" id="demo">
+          <div>
+            <h2>What FORGE catches before you merge</h2>
+            <p>Three moments from a typical mission: two tasks claiming one file, a check that needs a person, and evidence that went stale.</p>
+          </div>
+          <Walkthrough />
+        </section>
+
+        <section className="lp-run" id="run">
+          <div className="lp-wrap">
+            <h2>Run it yourself</h2>
+            <p>No cloud account and no API key. The practice run uses the simulator, so it behaves the same way every time.</p>
+            <ol>
+              {RUN_STEPS.map((s) => (
+                <li key={s.title}>
+                  <h3>{s.title}</h3>
+                  <p>{s.body}</p>
+                  <CopyBlock code={s.code} />
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        <section className="lp-section lp-wrap lp-split" id="install">
+          <div>
+            <h2>Desktop app</h2>
+            <p>
+              {hasLocalWindows
+                ? 'A Windows installer is served with this site. macOS and Linux builds are listed once they are published with checksums.'
+                : 'Installers are listed on GitHub Releases. The builds are unsigned, so your system may warn you. Running from source works everywhere.'}
+            </p>
+            <p className="lp-fine">
+              Worktrees keep branches and files apart. They do not sandbox processes, the network or files outside the repo.
+            </p>
+          </div>
+          <div role="region" aria-label="Platform availability">
+            <div className="lp-platforms" role="group" aria-label="Operating system">
+              {PLATFORMS.map((p) => (
+                <button key={p.key} type="button" aria-pressed={p.key === selectedPlatform} onClick={() => setSelectedPlatform(p.key)}>
+                  {p.shortLabel}
+                </button>
+              ))}
+            </div>
+            <h3>{activePlatform.label}</h3>
+            <p>
+              <code>{activePlatform.filename}</code>
+              <br />
+              {activePlatform.note}
+            </p>
+            {activeIsLocal ? (
+              <>
+                <a className="lp-btn" href={LOCAL_INSTALLER}>
+                  <Download size={16} aria-hidden="true" /> Download {activePlatform.filename}
+                </a>
+                {activeArtifact && (
+                  <p className="lp-sum">
+                    SHA-256 <code>{activeArtifact.sha256}</code>
+                  </p>
+                )}
+                <a className="lp-link" href={LOCAL_SUMS}>
+                  SHA256SUMS.txt
+                </a>
+              </>
+            ) : activeIsVerifiedRemote && activeArtifact ? (
+              <>
+                <a className="lp-btn" href={activeArtifact.url}>
+                  <Download size={16} aria-hidden="true" /> Download {activePlatform.filename}
+                </a>
+                <p className="lp-sum">
+                  SHA-256 <code>{activeArtifact.sha256}</code>
+                </p>
+              </>
+            ) : (
+              <div className="lp-actions">
+                <a className="lp-btn" href={activeDownloadUrl}>
+                  <Download size={16} aria-hidden="true" /> Download v{RELEASE_VERSION}
+                </a>
+                <a className="lp-link" href={RELEASES_PAGE}>
+                  Release notes
+                </a>
+                <a className="lp-link" href={RELEASE_SUMS}>
+                  Checksums
+                </a>
+              </div>
+            )}
+          </div>
+        </section>
       </main>
 
-      <footer className="site-footer site-container">
-        <a className="site-brand" href="/">
-          <ForgeMark size={24} /> FORGE
-        </a>
-        <a href="#workflow">
-          Back to workflow <ChevronRight size={14} aria-hidden="true" />
-        </a>
+      <footer className="lp-foot lp-wrap">
+        <span>
+          <ForgeMark size={22} /> FORGE, built for ForgeHacks 2026
+        </span>
+        <a href={REPO_PAGE}>Source on GitHub</a>
       </footer>
     </div>
   );

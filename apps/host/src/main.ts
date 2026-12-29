@@ -56,7 +56,9 @@ async function main() {
   const sessions = new SessionManager();
   const verifier = new VerificationEngine(git);
   const apiUrl = `http://127.0.0.1:${port}`;
-  const clientDistDir = path.resolve(__dirname, '../../client/dist');
+  const clientDistDir = process.env.FORGE_CLIENT_DIST
+    ? path.resolve(process.env.FORGE_CLIENT_DIST)
+    : path.resolve(__dirname, '../../client/dist');
 
   const orchestration = new OrchestrationService({
     db,
@@ -99,6 +101,11 @@ async function main() {
     const clientPort = Number(process.env.FORGE_CLIENT_PORT ?? 5173);
     console.log(`[forge] dev client: http://localhost:${clientPort}/#token=${ownerToken}`);
   }
+
+  // One failed background job must not take down every other running agent.
+  process.on('unhandledRejection', (reason) => {
+    console.error('[forge] background task failed:', reason);
+  });
 
   let shuttingDown = false;
   const shutdown = async () => {
