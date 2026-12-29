@@ -100,6 +100,17 @@ export class CollabIdeLiveTransport {
     }
   }
 
+  private resetCursor(): void {
+    this.appliedCursor = 0;
+    this.highestCompletedSeq = 0;
+    this.seenEvents.clear();
+    try {
+      window.localStorage.setItem(cursorStorageKey(this.options.roomId), '0');
+    } catch {
+      // The in-memory cursor is what the next connection uses.
+    }
+  }
+
   private clearTimers(): void {
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
@@ -230,6 +241,11 @@ export class CollabIdeLiveTransport {
     if (value.type === 'error') {
       const code = typeof value.code === 'string' ? value.code : 'INTERNAL_ERROR';
       const message = typeof value.message === 'string' ? value.message : 'Live transport error';
+      if (code === 'INVALID_CURSOR') {
+        // The host's log is shorter than our saved position (its data was reset): start over.
+        this.resetCursor();
+        return;
+      }
       if (code === 'UNAUTHORIZED' || code === 'FORBIDDEN') {
         this.options.onError?.(code as CollabLiveErrorCode, message);
         this.stopReconnectAndClose();
@@ -257,8 +273,10 @@ export class CollabIdeLiveTransport {
   private async handleReplay(value: Record<string, unknown>): Promise<void> {
     if (value.type === 'replay-complete') {
       const parsed = parseCollabLiveServerMessage(JSON.stringify(value));
-      if (parsed?.type === 'replay-complete' && this.pendingEventSeqs.size === 0) {
-        this.persistCursor(parsed.nextSeq);
+      if (parsed?.type !== 'replay-complete') return;
+      if (this.pendingEventSeqs.size === 0) this.persistCursor(parsed.nextSeq);
+      if (parsed.hasMore && this.socket?.readyState === WebSocket.OPEN) {
+        this.socket.send(JSON.stringify({ type: 'replay', sinceSeq: parsed.nextSeq, limit: 100 }));
       }
       return;
     }

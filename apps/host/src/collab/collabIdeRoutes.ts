@@ -581,7 +581,7 @@ export class CollabLiveHub {
       scannedSeq = ev.seq;
       const safe = this.service.filterEventForAuth(conn.auth, ev);
       if (safe) {
-        const ok = this.sendBounded(conn, { type: 'event', event: safe });
+        const ok = this.sendBounded(conn, { type: 'event', event: safe }, page.events.length);
         if (!ok) return;
       }
     }
@@ -602,7 +602,7 @@ export class CollabLiveHub {
       nextSeq,
       latestSeq: hasMore ? latestSeq : nextSeq,
       hasMore,
-    });
+    }, page.events.length);
     if (!completeOk) return;
 
     if (!transitionToLive || hasMore) {
@@ -702,7 +702,8 @@ export class CollabLiveHub {
     }
   }
 
-  private sendBounded(conn: LiveConnection, frame: CollabLiveServerMessage): boolean {
+  /** `pageAllowance` lets one replay page exceed the message limit; the byte limits still apply. */
+  private sendBounded(conn: LiveConnection, frame: CollabLiveServerMessage, pageAllowance = 0): boolean {
     if (conn.state === 'closed') return false;
     if (conn.socket.readyState !== 1) {
       conn.close(COLLAB_WS_CLOSE.GOING_AWAY, 'Socket not open');
@@ -715,7 +716,7 @@ export class CollabLiveHub {
 
     if (
       buffered > this.maxBufferedBytes ||
-      conn.inFlightMessages >= this.maxQueuedMessages ||
+      conn.inFlightMessages >= this.maxQueuedMessages + pageAllowance ||
       conn.inFlightBytes + bytes > this.maxQueuedBytes
     ) {
       conn.close(COLLAB_WS_CLOSE.SLOW_CONSUMER, 'Slow consumer queue limit exceeded');
@@ -1095,12 +1096,12 @@ export function registerCollabIdeRoutes(app: FastifyInstance, deps: CollabIdeRou
       const auth = resolveAuth(req, reply, req.params.roomId);
       if (!auth) return;
       try {
-        return reply.send(
-          service.replayEvents(auth, req.params.roomId, {
-            sinceSeq: parseIntParam(req.query.sinceSeq, 0),
-            limit: parseIntParam(req.query.limit, 100),
-          }),
-        );
+        const page = service.replayEvents(auth, req.params.roomId, {
+          sinceSeq: parseIntParam(req.query.sinceSeq, 0),
+          limit: parseIntParam(req.query.limit, 100),
+        });
+        const events = page.events.flatMap((event) => service.filterEventForAuth(auth, event) ?? []);
+        return reply.send({ ...page, events });
       } catch (err) {
         return handleError(reply, err);
       }
