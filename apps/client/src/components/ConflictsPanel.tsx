@@ -83,21 +83,21 @@ export const ConflictsPanel: React.FC<ConflictsPanelProps> = ({
 
       {closed.length > 0 && (
         <details className="group rounded-lg border border-line bg-surface">
-          <summary className="flex items-center gap-2 px-4 py-2.5 text-[12.5px] text-fg-subtle hover:text-fg">
+          <summary className="flex items-center gap-2 px-4 py-2.5 text-[13.5px] text-fg-subtle hover:text-fg">
             <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
             {closed.length} resolved or dismissed
           </summary>
           <ul className="divide-y divide-line border-t border-line">
             {closed.map((c) => (
-              <li key={c.id} className="flex items-start gap-3 px-4 py-2.5 text-[12.5px]">
+              <li key={c.id} className="flex items-start gap-3 px-4 py-2.5 text-[13.5px]">
                 <Badge tone="faint" className="mt-px">
                   {c.status}
                 </Badge>
                 <div className="min-w-0 flex-1">
                   <p className="text-fg-muted">{c.summary}</p>
-                  {c.resolution && <p className="mt-0.5 text-[12px] text-fg-faint">{c.resolution}</p>}
+                  {c.resolution && <p className="mt-0.5 text-[13px] text-fg-faint">{c.resolution}</p>}
                 </div>
-                <span className="shrink-0 text-[11px] text-fg-faint">{relativeTime(c.updatedAt)}</span>
+                <span className="shrink-0 text-[12px] text-fg-faint">{relativeTime(c.updatedAt)}</span>
               </li>
             ))}
           </ul>
@@ -161,13 +161,13 @@ const ConflictCard: React.FC<{
     <li className="rounded-lg border border-line bg-surface">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
         <Dot tone={severityTone[c.severity]} />
-        <span className="text-[12.5px] font-medium text-fg">{conflictKindLabel(c.kind)}</span>
+        <span className="text-[13.5px] font-medium text-fg">{conflictKindLabel(c.kind)}</span>
         <Badge tone={severityTone[c.severity]}>{c.severity}</Badge>
-        <span className="ml-auto text-[11px] text-fg-faint">detected {relativeTime(c.createdAt)}</span>
+        <span className="ml-auto text-[12px] text-fg-faint">detected {relativeTime(c.createdAt)}</span>
       </div>
 
       <div className="space-y-3 px-4 py-3.5">
-        <p className="text-[13px] leading-relaxed text-fg">{c.summary}</p>
+        <p className="text-[14px] leading-relaxed text-fg">{c.summary}</p>
 
         {involved.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -175,11 +175,11 @@ const ConflictCard: React.FC<{
               const meta = taskStatusMeta(t.status);
               return (
                 <React.Fragment key={t.id}>
-                  {i > 0 && <span className="text-[11px] text-fg-faint">and</span>}
+                  {i > 0 && <span className="text-[12px] text-fg-faint">and</span>}
                   <button
                     type="button"
                     onClick={() => onSelectTask(t.id)}
-                    className="flex max-w-[320px] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[12.5px] text-fg hover:border-line-hover"
+                    className="flex max-w-[320px] items-center gap-2 rounded-md border border-line-strong bg-raised px-2.5 py-1 text-[13.5px] text-fg hover:border-line-hover"
                   >
                     <Dot tone={meta.tone} live={meta.live} />
                     <span className="truncate">{t.title}</span>
@@ -192,21 +192,21 @@ const ConflictCard: React.FC<{
 
         {c.paths.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11.5px] text-fg-faint">Files</span>
+            <span className="mr-1 text-[12px] text-fg-faint">Files</span>
             {c.paths.map((p) => (
               <PathChip key={p} path={p} />
             ))}
           </div>
         )}
 
-        {c.suggestion && <p className="text-[12.5px] leading-relaxed text-fg-subtle">{c.suggestion}</p>}
+        {c.suggestion && <p className="text-[13.5px] leading-relaxed text-fg-subtle">{c.suggestion}</p>}
 
         {showReassign && !isViewer && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-line-strong bg-canvas p-3">
             {involved.length > 1 && (
               <select
                 aria-label="Task to reassign"
-                className="field h-8 w-auto min-w-[180px] py-1 text-[12px]"
+                className="field h-8 w-auto min-w-[180px] py-1 text-[13px]"
                 value={reassignTaskId}
                 onChange={(e) => setReassignTaskId(e.target.value)}
               >
@@ -219,7 +219,7 @@ const ConflictCard: React.FC<{
             )}
             <select
               aria-label="New provider"
-              className="field h-8 w-auto min-w-[180px] py-1 text-[12px]"
+              className="field h-8 w-auto min-w-[180px] py-1 text-[13px]"
               value={newProviderId}
               onChange={(e) => setNewProviderId(e.target.value)}
             >

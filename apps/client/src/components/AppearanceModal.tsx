@@ -83,8 +83,8 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({ onClose, notif
         )}
 
         <section className="border-t border-line pt-4">
-          <h3 className="text-[13px] font-semibold text-fg">Import a theme</h3>
-          <p className="mt-1 max-w-prose text-[12.5px] leading-relaxed text-fg-subtle">
+          <h3 className="text-[14px] font-semibold text-fg">Import a theme</h3>
+          <p className="mt-1 max-w-prose text-[13.5px] leading-relaxed text-fg-subtle">
             Drop in a FORGE theme or a VS Code colour theme (.json). To make your own, download the current theme, edit the colours and import it again. Only
             canvas, fg and brand are required.
           </p>
@@ -119,7 +119,7 @@ export const AppearanceModal: React.FC<AppearanceModalProps> = ({ onClose, notif
             <div className="mt-3 space-y-2">
               <textarea
                 aria-label="Theme JSON"
-                className="field mono min-h-[120px] resize-y text-[11.5px] leading-relaxed"
+                className="field mono min-h-[120px] resize-y text-[12px] leading-relaxed"
                 value={pasted}
                 onChange={(e) => setPasted(e.target.value)}
                 placeholder={'{ "name": "Mine", "colors": { "canvas": "#101820", "fg": "#f2f2f2", "brand": "#7fd1c7" } }'}
@@ -145,7 +145,7 @@ const ThemeGrid: React.FC<{
   onRemove?: (theme: Theme) => void;
 }> = ({ label, themes, activeId, onChoose, onRemove }) => (
   <section>
-    <h3 className="mb-2.5 text-[13px] font-semibold text-fg">{label}</h3>
+    <h3 className="mb-2.5 text-[14px] font-semibold text-fg">{label}</h3>
     <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
       {themes.map((theme) => {
         const selected = theme.id === activeId;
@@ -153,7 +153,7 @@ const ThemeGrid: React.FC<{
           <li key={theme.id} className="group relative min-w-0">
             <button type="button" aria-pressed={selected} onClick={() => onChoose(theme)} title={theme.description} className="w-full rounded-lg text-left">
               <ThemePreview theme={theme} selected={selected} />
-              <span className="mt-1.5 flex items-center gap-1.5 text-[12.5px] font-medium text-fg">
+              <span className="mt-1.5 flex items-center gap-1.5 text-[13.5px] font-medium text-fg">
                 <span className="truncate">{theme.name}</span>
                 {selected && <Check className="h-3.5 w-3.5 shrink-0 text-brand-light" aria-hidden="true" />}
               </span>

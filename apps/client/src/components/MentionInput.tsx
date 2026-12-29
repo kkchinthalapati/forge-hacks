@@ -96,7 +96,7 @@ export const MentionInput: React.FC<MentionInputProps> = ({
                     insertMention(item);
                   }}
                   className={cx(
-                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors',
+                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition-colors',
                     selected ? 'bg-hover text-fg' : 'text-fg-muted hover:bg-hover/70',
                   )}
                 >
@@ -106,9 +106,9 @@ export const MentionInput: React.FC<MentionInputProps> = ({
                       item.kind === 'agent' ? 'text-run' : item.kind === 'human' ? 'text-ok' : 'text-fg-subtle',
                     )}
                   />
-                  <span className="mono text-[11.5px] font-medium text-fg">@{item.handle}</span>
-                  <span className="min-w-0 flex-1 truncate text-[11.5px] text-fg-subtle">{item.label}</span>
-                  <span className="shrink-0 text-[10.5px] text-fg-faint">{item.detail}</span>
+                  <span className="mono text-[12px] font-medium text-fg">@{item.handle}</span>
+                  <span className="min-w-0 flex-1 truncate text-[12px] text-fg-subtle">{item.label}</span>
+                  <span className="shrink-0 text-[11px] text-fg-faint">{item.detail}</span>
                 </button>
               </li>
             );

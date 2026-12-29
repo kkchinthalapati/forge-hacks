@@ -373,7 +373,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <Server className="h-4 w-4 text-brand-light" aria-hidden="true" />
-            <h2 className="text-[13px] font-semibold text-fg">Remote SSH Workspaces</h2>
+            <h2 className="text-[14px] font-semibold text-fg">Remote SSH Workspaces</h2>
             {binaryStatus && (
               <Badge tone={binaryStatus.available ? 'ok' : 'warn'} title={binaryStatus.detail}>
                 <Dot tone={binaryStatus.available ? 'ok' : 'warn'} />
@@ -394,7 +394,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
         </header>
 
         {binaryStatus && !binaryStatus.available && (
-          <div role="alert" className="flex items-start gap-2 border-b border-warn/30 bg-warn/[0.08] px-4 py-2 text-[12px] text-fg-muted">
+          <div role="alert" className="flex items-start gap-2 border-b border-warn/30 bg-warn/[0.08] px-4 py-2 text-[13px] text-fg-muted">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
             <span>{binaryStatus.detail} Connections will report an honest offline error until OpenSSH is installed.</span>
           </div>
@@ -404,7 +404,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
           <div
             role="status"
             className={cx(
-              'flex items-center justify-between gap-2 border-b px-4 py-1.5 text-[12px]',
+              'flex items-center justify-between gap-2 border-b px-4 py-1.5 text-[13px]',
               notice.tone === 'ok' ? 'border-ok/25 bg-ok/10 text-ok' : 'border-bad/25 bg-bad/10 text-bad',
             )}
           >
@@ -416,7 +416,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
         )}
 
         {error && !formOpen && (
-          <p role="alert" className="border-b border-bad/30 bg-bad/[0.08] px-4 py-2 text-[12px] text-bad">
+          <p role="alert" className="border-b border-bad/30 bg-bad/[0.08] px-4 py-2 text-[13px] text-bad">
             {error}
           </p>
         )}
@@ -425,11 +425,11 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
           {/* Profile list */}
           <aside className="border-b border-line lg:border-b-0 lg:border-r">
             {loading && profiles.length === 0 ? (
-              <p className="flex items-center gap-2 px-4 py-6 text-[12px] text-fg-subtle">
+              <p className="flex items-center gap-2 px-4 py-6 text-[13px] text-fg-subtle">
                 <Spinner /> Loading profiles…
               </p>
             ) : profiles.length === 0 ? (
-              <div className="px-4 py-8 text-center text-[12px] text-fg-subtle">
+              <div className="px-4 py-8 text-center text-[13px] text-fg-subtle">
                 <p className="font-medium text-fg">No SSH workspaces configured</p>
                 <p className="mt-1">Add an authenticated profile with strict host-key pinning to work against a remote repository.</p>
               </div>
@@ -449,16 +449,16 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-[12.5px] font-medium text-fg">{p.name}</span>
-                          <Badge tone={meta.tone} className="h-[18px] text-[10px]">
+                          <span className="truncate text-[13.5px] font-medium text-fg">{p.name}</span>
+                          <Badge tone={meta.tone} className="h-[18px] text-[11px]">
                             <Dot tone={meta.tone} live={meta.live} />
                             {meta.label}
                           </Badge>
                         </div>
-                        <p className="mt-0.5 truncate mono text-[11px] text-fg-subtle">
+                        <p className="mt-0.5 truncate mono text-[12px] text-fg-subtle">
                           {p.username}@{p.host}:{p.port}
                         </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-fg-faint">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-fg-faint">
                           <span>{p.hostKeyPolicy === 'strict-pin' ? (p.hostKeyFingerprint ? 'Pinned key' : 'Pin missing') : 'known_hosts'}</span>
                           <span>·</span>
                           <span>{p.authMode}</span>
@@ -474,7 +474,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
           {/* Selected profile detail */}
           <div className="min-w-0 space-y-3 p-4">
             {!selected ? (
-              <div className="py-10 text-center text-[12.5px] text-fg-subtle">
+              <div className="py-10 text-center text-[13.5px] text-fg-subtle">
                 Select or add an SSH workspace profile to manage host-key pinning, permissions, and remote execution.
               </div>
             ) : (
@@ -482,7 +482,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-[14px] font-semibold text-fg">{selected.name}</h3>
+                      <h3 className="text-[15px] font-semibold text-fg">{selected.name}</h3>
                       {(() => {
                         const meta = stateBadgeMeta(selected.connectionState);
                         return (
@@ -497,11 +497,11 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                         {selected.hostKeyPolicy}
                       </Badge>
                     </div>
-                    <p className="mt-1 mono text-[11.5px] text-fg-subtle">
+                    <p className="mt-1 mono text-[12px] text-fg-subtle">
                       {selected.username}@{selected.host}:{selected.port} · {selected.remoteRepoPath}
                     </p>
                     {selected.keyEnvOrPathRef && (
-                      <p className="mt-0.5 mono text-[11px] text-fg-faint">
+                      <p className="mt-0.5 mono text-[12px] text-fg-faint">
                         key ref: {selected.keyEnvOrPathRef} (reference only — raw key never stored)
                       </p>
                     )}
@@ -526,7 +526,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                 </div>
 
                 {selected.lastError && (
-                  <div role="alert" className="rounded-md border border-bad/30 bg-bad/[0.08] px-3 py-2 text-[12px] text-bad">
+                  <div role="alert" className="rounded-md border border-bad/30 bg-bad/[0.08] px-3 py-2 text-[13px] text-bad">
                     <strong>{selected.lastErrorCode ?? 'error'}:</strong> {selected.lastError}
                     {selected.backoffMs > 0 && (
                       <span className="ml-2 text-fg-subtle">
@@ -537,23 +537,23 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                 )}
 
                 {/* Permissions overview */}
-                <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-canvas/50 px-3 py-2 text-[11.5px]">
+                <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-canvas/50 px-3 py-2 text-[12px]">
                   <Lock className="h-3.5 w-3.5 text-fg-subtle" aria-hidden="true" />
                   <span className="text-fg-subtle">Scopes:</span>
                   <Badge tone={selected.permissions.allowRead ? 'ok' : 'faint'}>read {selected.permissions.allowRead ? 'on' : 'off'}</Badge>
                   <Badge tone={selected.permissions.allowWrite ? 'warn' : 'faint'}>write {selected.permissions.allowWrite ? 'on' : 'off'}</Badge>
                   <Badge tone={selected.permissions.allowExec ? 'needs' : 'faint'}>exec {selected.permissions.allowExec ? 'on' : 'off'}</Badge>
-                  <span className="mono text-[11px] text-fg-faint">
+                  <span className="mono text-[12px] text-fg-faint">
                     paths: {selected.permissions.allowedRemotePaths.join(', ')}
                   </span>
                 </div>
 
                 {/* Host key fingerprint pin */}
                 <form onSubmit={handlePinHostKey} className="space-y-2 rounded-md border border-line bg-canvas/40 p-3">
-                  <div className="flex items-center gap-2 text-[12px] font-medium text-fg">
+                  <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
                     <KeyRound className="h-3.5 w-3.5 text-brand-light" aria-hidden="true" />
                     Host-key SHA-256 fingerprint pin
-                    <span className="ml-auto text-[11px] font-normal text-fg-faint">StrictHostKeyChecking=yes enforced</span>
+                    <span className="ml-auto text-[12px] font-normal text-fg-faint">StrictHostKeyChecking=yes enforced</span>
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <input
@@ -561,7 +561,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                       value={pinInput}
                       onChange={(e) => setPinInput(e.target.value)}
                       placeholder="SHA256:43-char-base64-fingerprint"
-                      className="field h-8 min-w-[240px] flex-1 mono text-[12px]"
+                      className="field h-8 min-w-[240px] flex-1 mono text-[13px]"
                       disabled={isViewer}
                     />
                     {!isViewer && (
@@ -575,11 +575,11 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                 {/* Guarded remote command runner */}
                 {!isViewer && (
                   <form onSubmit={handleExec} className="space-y-2.5 rounded-md border border-line bg-canvas/40 p-3">
-                    <div className="flex items-center gap-2 text-[12px] font-medium text-fg">
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
                       <Terminal className="h-3.5 w-3.5 text-fg-subtle" aria-hidden="true" />
                       Remote command runner
                       {!selected.permissions.allowExec && (
-                        <Badge tone="faint" className="ml-auto text-[10px]">allowExec disabled</Badge>
+                        <Badge tone="faint" className="ml-auto text-[11px]">allowExec disabled</Badge>
                       )}
                     </div>
                     <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_200px]">
@@ -588,7 +588,7 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                         value={command}
                         onChange={(e) => setCommand(e.target.value)}
                         placeholder="git status --short"
-                        className="field h-8 mono text-[12px]"
+                        className="field h-8 mono text-[13px]"
                         disabled={!selected.permissions.allowExec}
                       />
                       <input
@@ -596,11 +596,11 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                         value={cwd}
                         onChange={(e) => setCwd(e.target.value)}
                         placeholder={selected.remoteRepoPath}
-                        className="field h-8 mono text-[12px]"
+                        className="field h-8 mono text-[13px]"
                         disabled={!selected.permissions.allowExec}
                       />
                     </div>
-                    <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-fg-muted">
+                    <label className="flex cursor-pointer items-center gap-2 text-[12px] text-fg-muted">
                       <input
                         type="checkbox"
                         checked={confirmed}
@@ -632,29 +632,29 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
 
                 {/* Bounded redacted execution log */}
                 <div className="space-y-1.5">
-                  <h4 className="text-[12px] font-semibold text-fg">Recent output log ({history.length})</h4>
+                  <h4 className="text-[13px] font-semibold text-fg">Recent output log ({history.length})</h4>
                   {history.length === 0 ? (
-                    <p className="rounded border border-line bg-canvas/30 px-3 py-3 text-[11.5px] text-fg-faint">
+                    <p className="rounded border border-line bg-canvas/30 px-3 py-3 text-[12px] text-fg-faint">
                       No remote command executions recorded yet.
                     </p>
                   ) : (
                     <div className="space-y-2">
                       {history.slice(0, 6).map((item) => (
                         <div key={item.id} className="overflow-hidden rounded-md border border-line bg-canvas">
-                          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface/60 px-3 py-1.5 text-[11px]">
-                            <Badge tone={item.status === 'completed' ? 'ok' : item.status === 'running' ? 'run' : 'bad'} className="h-[16px] text-[9.5px]">
+                          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface/60 px-3 py-1.5 text-[12px]">
+                            <Badge tone={item.status === 'completed' ? 'ok' : item.status === 'running' ? 'run' : 'bad'} className="h-[16px] text-[11px]">
                               {item.status}
                             </Badge>
                             <code className="mono text-fg">{item.command}</code>
                             <span className="mono text-fg-faint">{item.cwd}</span>
-                            {item.redacted && <Badge tone="warn" className="h-[16px] text-[9.5px]">redacted</Badge>}
-                            {item.truncated && <Badge tone="faint" className="h-[16px] text-[9.5px]">truncated</Badge>}
+                            {item.redacted && <Badge tone="warn" className="h-[16px] text-[11px]">redacted</Badge>}
+                            {item.truncated && <Badge tone="faint" className="h-[16px] text-[11px]">truncated</Badge>}
                             <span className="ml-auto mono text-fg-faint">
                               exit {item.exitCode ?? '—'}{item.durationMs !== null ? ` · ${item.durationMs}ms` : ''}
                             </span>
                           </div>
                           {(item.stdout || item.stderr || item.error) && (
-                            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 py-2 mono text-[11px] leading-relaxed text-fg-muted">
+                            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-3 py-2 mono text-[12px] leading-relaxed text-fg-muted">
                               {item.stdout}
                               {item.stderr ? `\n[stderr]\n${item.stderr}` : ''}
                               {item.error && !item.stderr ? `\n[error] ${item.error}` : ''}
@@ -671,12 +671,12 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setAuditOpen((v) => !v)}
-                    className="text-[11.5px] font-medium text-brand-light hover:underline"
+                    className="text-[12px] font-medium text-brand-light hover:underline"
                   >
                     {auditOpen ? 'Hide' : 'Show'} audit trail ({audit.length})
                   </button>
                   {auditOpen && (
-                    <ul className="mt-2 max-h-44 divide-y divide-line overflow-y-auto rounded-md border border-line bg-canvas/50 text-[11px]">
+                    <ul className="mt-2 max-h-44 divide-y divide-line overflow-y-auto rounded-md border border-line bg-canvas/50 text-[12px]">
                       {audit.map((entry) => (
                         <li key={entry.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5">
                           <span className="mono text-fg-subtle">{entry.action}</span>
@@ -698,45 +698,45 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
         <div role="dialog" aria-modal="true" aria-label={form.id ? 'Edit SSH profile' : 'Add SSH workspace'} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <form onSubmit={handleSaveProfile} className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-lg border border-line-strong bg-surface p-4 shadow-xl">
             <div className="flex items-center justify-between border-b border-line pb-2">
-              <h3 className="text-[14px] font-semibold text-fg">{form.id ? 'Edit SSH workspace' : 'Add SSH workspace'}</h3>
+              <h3 className="text-[15px] font-semibold text-fg">{form.id ? 'Edit SSH workspace' : 'Add SSH workspace'}</h3>
               <button type="button" aria-label="Close modal" onClick={() => setFormOpen(false)}>
                 <X className="h-4 w-4 text-fg-subtle" />
               </button>
             </div>
 
-            {error && <p role="alert" className="text-[12px] text-bad">{error}</p>}
+            {error && <p role="alert" className="text-[13px] text-bad">{error}</p>}
 
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <label className="block text-[11.5px] text-fg-muted sm:col-span-2">
+              <label className="block text-[12px] text-fg-muted sm:col-span-2">
                 Profile name *
-                <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Staging GPU box" className="field mt-1 h-8 text-[12px]" />
+                <input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Staging GPU box" className="field mt-1 h-8 text-[13px]" />
               </label>
-              <label className="block text-[11.5px] text-fg-muted">
+              <label className="block text-[12px] text-fg-muted">
                 Host *
-                <input required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="dev.internal.example" className="field mt-1 h-8 mono text-[12px]" />
+                <input required value={form.host} onChange={(e) => setForm({ ...form, host: e.target.value })} placeholder="dev.internal.example" className="field mt-1 h-8 mono text-[13px]" />
               </label>
-              <label className="block text-[11.5px] text-fg-muted">
+              <label className="block text-[12px] text-fg-muted">
                 Port
-                <input type="number" min={1} max={65535} value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} className="field mt-1 h-8 mono text-[12px]" />
+                <input type="number" min={1} max={65535} value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} className="field mt-1 h-8 mono text-[13px]" />
               </label>
-              <label className="block text-[11.5px] text-fg-muted">
+              <label className="block text-[12px] text-fg-muted">
                 Username *
-                <input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="ubuntu" className="field mt-1 h-8 mono text-[12px]" />
+                <input required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} placeholder="ubuntu" className="field mt-1 h-8 mono text-[13px]" />
               </label>
-              <label className="block text-[11.5px] text-fg-muted">
+              <label className="block text-[12px] text-fg-muted">
                 Remote repo path *
-                <input required value={form.remoteRepoPath} onChange={(e) => setForm({ ...form, remoteRepoPath: e.target.value })} placeholder="/workspace/repo" className="field mt-1 h-8 mono text-[12px]" />
+                <input required value={form.remoteRepoPath} onChange={(e) => setForm({ ...form, remoteRepoPath: e.target.value })} placeholder="/workspace/repo" className="field mt-1 h-8 mono text-[13px]" />
               </label>
-              <label className="block text-[11.5px] text-fg-muted">
+              <label className="block text-[12px] text-fg-muted">
                 Auth mode
-                <select value={form.authMode} onChange={(e) => setForm({ ...form, authMode: e.target.value as SshAuthMode })} className="field mt-1 h-8 text-[12px]">
+                <select value={form.authMode} onChange={(e) => setForm({ ...form, authMode: e.target.value as SshAuthMode })} className="field mt-1 h-8 text-[13px]">
                   <option value="ssh-agent">ssh-agent</option>
                   <option value="key-ref">key-ref (reference only)</option>
                 </select>
               </label>
-              <label className="block text-[11.5px] text-fg-muted">
+              <label className="block text-[12px] text-fg-muted">
                 Host-key policy
-                <select value={form.hostKeyPolicy} onChange={(e) => setForm({ ...form, hostKeyPolicy: e.target.value as SshHostKeyPolicy })} className="field mt-1 h-8 text-[12px]">
+                <select value={form.hostKeyPolicy} onChange={(e) => setForm({ ...form, hostKeyPolicy: e.target.value as SshHostKeyPolicy })} className="field mt-1 h-8 text-[13px]">
                   <option value="strict-pin">strict-pin (default)</option>
                   <option value="known-hosts">known-hosts</option>
                 </select>
@@ -744,18 +744,18 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
             </div>
 
             {form.authMode === 'key-ref' && (
-              <label className="block text-[11.5px] text-fg-muted">
+              <label className="block text-[12px] text-fg-muted">
                 Key reference (env:VAR or path — NEVER raw private keys)
-                <input required value={form.keyEnvOrPathRef} onChange={(e) => setForm({ ...form, keyEnvOrPathRef: e.target.value })} placeholder="env:MY_SSH_KEY_PATH" className="field mt-1 h-8 mono text-[12px]" />
+                <input required value={form.keyEnvOrPathRef} onChange={(e) => setForm({ ...form, keyEnvOrPathRef: e.target.value })} placeholder="env:MY_SSH_KEY_PATH" className="field mt-1 h-8 mono text-[13px]" />
               </label>
             )}
 
-            <label className="block text-[11.5px] text-fg-muted">
+            <label className="block text-[12px] text-fg-muted">
               Expected SHA-256 host key fingerprint
-              <input value={form.hostKeyFingerprint} onChange={(e) => setForm({ ...form, hostKeyFingerprint: e.target.value })} placeholder="SHA256:..." className="field mt-1 h-8 mono text-[12px]" />
+              <input value={form.hostKeyFingerprint} onChange={(e) => setForm({ ...form, hostKeyFingerprint: e.target.value })} placeholder="SHA256:..." className="field mt-1 h-8 mono text-[13px]" />
             </label>
 
-            <div className="space-y-2 rounded-md border border-line bg-canvas/50 p-2.5 text-[12px]">
+            <div className="space-y-2 rounded-md border border-line bg-canvas/50 p-2.5 text-[13px]">
               <span className="font-medium text-fg">Scoped permissions</span>
               <div className="flex flex-wrap gap-4">
                 <label className="flex items-center gap-1.5 text-fg-muted">
@@ -768,9 +768,9 @@ export const SshWorkspacesPanel: React.FC<SshWorkspacesPanelProps> = ({
                   <input type="checkbox" checked={form.allowExec} onChange={(e) => setForm({ ...form, allowExec: e.target.checked })} /> Execute commands
                 </label>
               </div>
-              <label className="block text-[11px] text-fg-subtle">
+              <label className="block text-[12px] text-fg-subtle">
                 Allowed remote paths (one per line)
-                <textarea rows={2} value={form.allowedRemotePathsText} onChange={(e) => setForm({ ...form, allowedRemotePathsText: e.target.value })} className="field mt-1 mono text-[11.5px]" />
+                <textarea rows={2} value={form.allowedRemotePathsText} onChange={(e) => setForm({ ...form, allowedRemotePathsText: e.target.value })} className="field mt-1 mono text-[12px]" />
               </label>
             </div>
 

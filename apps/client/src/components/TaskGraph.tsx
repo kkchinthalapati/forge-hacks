@@ -115,7 +115,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
           {Array.from({ length: layout.columns }, (_, i) => (
             <span
               key={i}
-              className="absolute top-1.5 text-[10.5px] font-medium text-fg-faint"
+              className="absolute top-1.5 text-[11px] font-medium text-fg-faint"
               style={{ left: PAD + i * (NODE_W + COL_GAP) }}
             >
               {i === 0 ? 'Starts immediately' : `Wave ${i + 1}`}
@@ -180,12 +180,12 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={cx('flex items-center gap-1.5 text-[11px] font-medium', toneClass[meta.tone].text)}>
+                  <span className={cx('flex items-center gap-1.5 text-[12px] font-medium', toneClass[meta.tone].text)}>
                     <Dot tone={meta.tone} live={meta.live} />
                     {meta.label}
                   </span>
                   <span className="flex items-center gap-1">
-                    {isSimulatorProvider(task.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[9px]" label="SIM" />}
+                    {isSimulatorProvider(task.providerId, providers) && <SimulatorBadge className="h-4 px-1 text-[11px]" label="SIM" />}
                     {hasConflict && (
                       <span title="Open conflict">
                         <AlertTriangle className="h-3.5 w-3.5 text-warn" />
@@ -193,8 +193,8 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
                     )}
                   </span>
                 </div>
-                <div className="line-clamp-2 text-[12.5px] font-medium leading-snug text-fg">{task.title}</div>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-fg-faint">
+                <div className="line-clamp-2 text-[13.5px] font-medium leading-snug text-fg">{task.title}</div>
+                <div className="flex items-center justify-between gap-2 text-[12px] text-fg-faint">
                   <span className="truncate mono" title={task.ownedPaths.join(', ')}>
                     {task.ownedPaths[0] ?? 'no scope'}
                     {task.ownedPaths.length > 1 && ` +${task.ownedPaths.length - 1}`}
@@ -207,7 +207,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-fg-faint">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-faint">
         <span className="flex items-center gap-1.5">
           <svg width="22" height="6" aria-hidden="true">
             <line x1="0" y1="3" x2="22" y2="3" stroke={EDGE.idle} strokeWidth="1.5" strokeDasharray="4 4" />

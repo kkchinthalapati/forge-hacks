@@ -14,7 +14,7 @@ type ButtonSize = 'sm' | 'md';
 
 const variantClass: Record<ButtonVariant, string> = {
   primary: 'bg-brand text-on-brand hover:bg-brand-hover border border-transparent font-semibold',
-  secondary: 'bg-raised text-fg border border-line-strong hover:bg-hover hover:border-line-hover',
+  secondary: 'bg-surface text-fg border border-line-strong font-medium hover:border-fg hover:bg-raised',
   ghost: 'text-fg-muted border border-transparent hover:bg-hover hover:text-fg',
   danger: 'bg-bad/12 text-bad border border-bad/30 hover:bg-bad/20',
   success: 'bg-ok text-on-ok border border-transparent hover:bg-ok/85 font-semibold',
@@ -22,8 +22,8 @@ const variantClass: Record<ButtonVariant, string> = {
 };
 
 const sizeClass: Record<ButtonSize, string> = {
-  sm: 'h-7 px-2.5 text-[12px] gap-1.5 rounded-md',
-  md: 'h-8 px-3 text-[13px] gap-2 rounded-md',
+  sm: 'h-8 px-3 text-[13px] gap-1.5 rounded-md',
+  md: 'h-9 px-4 text-[14px] gap-2 rounded-md',
 };
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -72,7 +72,7 @@ export const IconButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> 
     aria-label={label}
     title={label}
     className={cx(
-      'inline-flex h-7 w-7 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-hover hover:text-fg disabled:opacity-40',
+      'inline-flex h-8 w-8 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-hover hover:text-fg disabled:opacity-40',
       className,
     )}
     {...rest}
@@ -110,7 +110,7 @@ export function onRovingKeyDown(e: React.KeyboardEvent<HTMLElement>): void {
 export const Dot: React.FC<{ tone: Tone; live?: boolean; className?: string }> = ({ tone, live, className }) => (
   <span
     aria-hidden="true"
-    className={cx('inline-block h-1.5 w-1.5 shrink-0 rounded-full', toneClass[tone].dot, live && 'animate-pulse-soft', className)}
+    className={cx('inline-block h-2 w-2 shrink-0 rounded-full', toneClass[tone].dot, live && 'animate-pulse-soft', className)}
   />
 );
 
@@ -123,7 +123,7 @@ export const Badge: React.FC<{ tone?: Tone; children: React.ReactNode; className
   <span
     title={title}
     className={cx(
-      'inline-flex h-5 shrink-0 items-center gap-1.5 rounded border px-1.5 text-[11px] font-medium leading-none',
+      'inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-sm border px-1.5 text-[12px] font-medium leading-none',
       toneClass[tone].badge,
       className,
     )}
@@ -140,7 +140,7 @@ export const StatusBadge: React.FC<{ meta: StatusMeta; className?: string }> = (
 );
 
 export const RoleBadge: React.FC<{ role: RoomRole | 'agent'; className?: string }> = ({ role, className }) => (
-  <Badge tone={roleTone(role)} className={cx('h-[18px] px-1 text-[10px] uppercase tracking-[0.04em]', className)}>
+  <Badge tone={roleTone(role)} className={cx('h-[18px] px-1 text-[11px]', className)}>
     {roleLabel(role)}
   </Badge>
 );
@@ -148,7 +148,7 @@ export const RoleBadge: React.FC<{ role: RoomRole | 'agent'; className?: string 
 export const SimulatorBadge: React.FC<{ className?: string; label?: string }> = ({ className, label = 'SIMULATED' }) => (
   <Badge
     tone="warn"
-    className={cx('h-[18px] px-1.5 text-[10px] font-semibold uppercase tracking-[0.05em]', className)}
+    className={cx('h-[18px] px-1.5 text-[11px] font-semibold', className)}
     title="Offline simulator provider — generates scripted demo changes, not real AI execution."
   >
     <FlaskConical className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
@@ -160,7 +160,7 @@ export const ReadinessBadge: React.FC<{ provider: ProviderInfo | undefined | nul
   const meta = providerReadinessMeta(provider);
   if (meta.isSimulator) return <SimulatorBadge className={className} />;
   return (
-    <Badge tone={meta.tone} className={cx('h-[18px] px-1.5 text-[10px]', className)} title={meta.hint}>
+    <Badge tone={meta.tone} className={cx('h-[18px] px-1.5 text-[11px]', className)} title={meta.hint}>
       <Dot tone={meta.tone} />
       {meta.label}
     </Badge>
@@ -168,10 +168,10 @@ export const ReadinessBadge: React.FC<{ provider: ProviderInfo | undefined | nul
 };
 
 export const WorktreeNotice: React.FC<{ className?: string }> = ({ className }) => (
-  <p className={cx('flex items-start gap-2 rounded-md border border-line bg-surface/70 px-3 py-2 text-[11.5px] leading-relaxed text-fg-subtle', className)}>
+  <p className={cx('flex items-start gap-2 text-[12px] leading-relaxed text-fg-subtle', className)}>
     <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-faint" aria-hidden="true" />
     <span>
-      Isolation notice: Git worktrees isolate branches and working copies, not OS processes, network access, or external filesystem paths.
+      Git worktrees isolate branches and working copies, not OS processes, network access, or external filesystem paths.
     </span>
   </p>
 );
@@ -179,7 +179,7 @@ export const WorktreeNotice: React.FC<{ className?: string }> = ({ className }) 
 export const Count: React.FC<{ value: number; tone?: Tone }> = ({ value, tone = 'neutral' }) => (
   <span
     className={cx(
-      'min-w-[18px] rounded px-1 text-center mono text-[10px] font-medium leading-[16px] tabular-nums',
+      'min-w-[18px] rounded px-1 text-center mono text-[11px] font-medium leading-[16px] tabular-nums',
       tone === 'neutral' ? 'bg-hover text-fg-muted' : toneClass[tone].badge,
     )}
   >
@@ -198,7 +198,7 @@ export const ParticipantAvatar: React.FC<{
   title?: string;
   className?: string;
 }> = ({ name, kind, color = 'var(--color-run)', status, size = 'md', title, className }) => {
-  const dim = size === 'sm' ? 'h-6 w-6 text-[10px]' : 'h-7 w-7 text-[10.5px]';
+  const dim = size === 'sm' ? 'h-6 w-6 text-[11px]' : 'h-7 w-7 text-[11px]';
   const dotTone = status ? participantStatusTone(status) : null;
   const isLive = status === 'working' || status === 'waiting';
 
@@ -272,10 +272,10 @@ export const Panel: React.FC<{
   className?: string;
   bodyClassName?: string;
 }> = ({ title, actions, children, className, bodyClassName }) => (
-  <section className={cx('flex min-h-0 flex-col rounded-lg border border-line bg-surface', className)}>
+  <section className={cx('flex min-h-0 flex-col border-t-2 border-fg', className)}>
     {(title || actions) && (
-      <header className="flex min-h-10 shrink-0 items-center justify-between gap-3 border-b border-line px-3.5 py-2">
-        <h3 className="flex min-w-0 items-center gap-2 text-[12px] font-medium text-fg-muted">{title}</h3>
+      <header className="flex min-h-11 shrink-0 items-center justify-between gap-3 border-b border-line py-1.5">
+        <h3 className="flex min-w-0 items-center gap-2 text-[14px] font-semibold text-fg">{title}</h3>
         {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
       </header>
     )}
@@ -290,8 +290,8 @@ export const PageHeader: React.FC<{ title: string; description?: React.ReactNode
 }) => (
   <div className="flex flex-wrap items-end justify-between gap-3">
     <div className="min-w-0">
-      <h2 className="headline text-[19px] leading-tight text-fg">{title}</h2>
-      {description && <p className="mt-0.5 max-w-2xl text-[12.5px] leading-relaxed text-fg-subtle">{description}</p>}
+      <h2 className="headline text-[34px] leading-[1.02] text-fg">{title}</h2>
+      {description && <p className="mt-2 max-w-[65ch] text-[15px] leading-relaxed text-fg-muted">{description}</p>}
     </div>
     {actions && <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div>}
   </div>
@@ -304,22 +304,22 @@ export const EmptyState: React.FC<{
   action?: React.ReactNode;
   className?: string;
 }> = ({ icon, title, body, action, className }) => (
-  <div className={cx('flex flex-col items-center justify-center rounded-lg border border-dashed border-line-strong px-6 py-12 text-center', className)}>
+  <div className={cx('flex flex-col items-start border-t-2 border-fg py-8 text-left', className)}>
     {icon && <div className="mb-3 text-fg-faint">{icon}</div>}
-    <p className="headline text-[16px] text-fg">{title}</p>
-    {body && <p className="mt-1 max-w-sm text-[12.5px] leading-relaxed text-fg-subtle">{body}</p>}
-    {action && <div className="mt-4">{action}</div>}
+    <p className="headline text-[28px] leading-[1.05] text-fg">{title}</p>
+    {body && <p className="mt-2 max-w-[56ch] text-[14px] leading-relaxed text-fg-muted">{body}</p>}
+    {action && <div className="mt-5">{action}</div>}
   </div>
 );
 
 export const Kbd: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <kbd className="rounded border border-line-strong bg-raised px-1 mono text-[10px] text-fg-subtle">{children}</kbd>
+  <kbd className="rounded border border-line-strong bg-raised px-1 mono text-[11px] text-fg-subtle">{children}</kbd>
 );
 
 export const PathChip: React.FC<{ path: string; tone?: 'default' | 'bad' | 'needs' }> = ({ path, tone = 'default' }) => (
   <span
     className={cx(
-      'inline-flex max-w-full items-center truncate rounded border px-1.5 py-px mono text-[11px]',
+      'inline-flex max-w-full items-center truncate rounded border px-1.5 py-px mono text-[12px]',
       tone === 'bad'
         ? 'border-bad/30 bg-bad/10 text-bad'
         : tone === 'needs'
@@ -345,16 +345,16 @@ export const Field: React.FC<{
   const id = useId();
   return (
     <div className={className}>
-      <label htmlFor={id} className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-fg-muted">
         {label}
       </label>
       {children(id)}
       {error ? (
-        <p role="alert" className="mt-1.5 text-[12px] leading-relaxed text-bad">
+        <p role="alert" className="mt-1.5 text-[13px] leading-relaxed text-bad">
           {error}
         </p>
       ) : (
-        hint && <p className="mt-1.5 text-[11.5px] leading-relaxed text-fg-faint">{hint}</p>
+        hint && <p className="mt-1.5 text-[12px] leading-relaxed text-fg-faint">{hint}</p>
       )}
     </div>
   );
@@ -372,7 +372,7 @@ export function Segmented<T extends string>({
   label: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} onKeyDown={onRovingKeyDown} className="inline-flex rounded-md border border-line-strong bg-canvas p-0.5">
+    <div role="radiogroup" aria-label={label} onKeyDown={onRovingKeyDown} className="inline-flex rounded-md border border-line-strong bg-surface p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
@@ -382,8 +382,8 @@ export function Segmented<T extends string>({
           tabIndex={value === o.value ? 0 : -1}
           onClick={() => onChange(o.value)}
           className={cx(
-            'h-6 rounded px-2.5 text-[12px] transition-colors',
-            value === o.value ? 'bg-hover text-fg' : 'text-fg-subtle hover:text-fg-muted',
+            'h-7 rounded-sm px-3 text-[13px] transition-colors',
+            value === o.value ? 'bg-fg font-medium text-canvas' : 'text-fg-muted hover:text-fg',
           )}
         >
           {o.label}
@@ -449,7 +449,7 @@ export const Modal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 px-4 pb-[6vh] pt-[calc(6vh+var(--needs-h,0px))]"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/45 px-4 pb-[6vh] pt-[calc(6vh+var(--needs-h,0px))]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -460,20 +460,20 @@ export const Modal: React.FC<{
         aria-modal="true"
         aria-labelledby={titleId}
         className={cx(
-          'relative w-full rounded-xl border border-line-strong bg-surface shadow-dialog',
-          width === 'xl' ? 'max-w-3xl' : width === 'lg' ? 'max-w-2xl' : 'max-w-md',
+          'relative w-full rounded-lg border border-line-strong bg-surface shadow-dialog',
+          width === 'xl' ? 'max-w-3xl' : width === 'lg' ? 'max-w-2xl' : 'max-w-lg',
         )}
       >
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]" aria-hidden="true">
-          <div className="temper h-1" />
+          <div className="h-1 bg-fg" />
         </div>
         <Body onSubmit={onSubmit} className="relative flex flex-col">
           <div className="flex items-start justify-between gap-4 px-5 pt-5">
             <div>
-              <h2 id={titleId} className="headline text-[17px] leading-tight text-fg">
+              <h2 id={titleId} className="headline text-[24px] leading-[1.08] text-fg">
                 {title}
               </h2>
-              {description && <p className="mt-1 text-[12.5px] leading-relaxed text-fg-subtle">{description}</p>}
+              {description && <p className="mt-1 text-[13.5px] leading-relaxed text-fg-subtle">{description}</p>}
             </div>
             <IconButton label="Close" onClick={onClose} className="-mr-1.5">
               <X className="h-4 w-4" />

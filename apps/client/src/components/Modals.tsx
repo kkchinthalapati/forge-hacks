@@ -24,7 +24,7 @@ export const ProjectFields: React.FC<{
       {(id) => (
         <input
           id={id}
-          className="field mono text-[12px]"
+          className="field mono text-[13px]"
           value={path}
           onChange={(e) => onPath(e.target.value)}
           placeholder={isWindows ? 'C:\\code\\my-repo' : '/Users/you/code/my-repo'}
@@ -94,7 +94,7 @@ export const MissionFields: React.FC<{ value: MissionDraft; onChange: (next: Mis
         />
       )}
     </Field>
-    <label className="flex cursor-pointer items-start gap-2 text-[12px] text-fg-muted">
+    <label className="flex cursor-pointer items-start gap-2 text-[13px] text-fg-muted">
       <input
         type="checkbox"
         checked={value.simulator}
@@ -216,7 +216,7 @@ export const MissionModal: React.FC<{
     >
       <MissionFields value={draft} onChange={setDraft} />
       <div>
-        <span className="mb-1.5 block text-[12px] font-medium text-fg-muted">Agents in parallel</span>
+        <span className="mb-1.5 block text-[13px] font-medium text-fg-muted">Agents in parallel</span>
         <Segmented
           label="Agents in parallel"
           value={maxConcurrent}

@@ -46,7 +46,7 @@ export const TemperStops: React.FC = () => {
 export const Wordmark: React.FC<{ size?: 'sm' | 'md'; suffix?: string }> = ({ size = 'md', suffix }) => (
   <span className="flex items-center gap-2.5 text-fg">
     <ForgeMark size={size === 'sm' ? 24 : 30} />
-    <span className={cx('headline leading-none', size === 'sm' ? 'text-[15px]' : 'text-[19px]')} style={{ fontStretch: '125%', fontWeight: 800 }}>
+    <span className={cx('headline leading-none', size === 'sm' ? 'text-[16px]' : 'text-[19px]')} style={{ fontStretch: '125%', fontWeight: 800 }}>
       FORGE
       {suffix && <span className="font-normal text-fg-subtle"> {suffix}</span>}
     </span>

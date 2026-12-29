@@ -6,7 +6,7 @@ import { Wordmark } from './ForgeMark.tsx';
 import { Button, Field } from './ui.tsx';
 
 export const FormError: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <p role="alert" className="rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[12.5px] leading-relaxed text-bad">
+  <p role="alert" className="rounded-md border border-bad/25 bg-bad/[0.07] px-3 py-2 text-[13.5px] leading-relaxed text-bad">
     {children}
   </p>
 );
@@ -60,7 +60,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ notice, initialEmail = '', o
         <form key={mode} onSubmit={submit} className="mt-10 space-y-4">
           <div>
             <h1 className="headline text-[26px] leading-tight text-fg">{mode === 'login' ? 'Log in' : 'Connect with a host token'}</h1>
-            <p className="mt-1.5 text-[12.5px] leading-relaxed text-fg-subtle">
+            <p className="mt-1.5 text-[13.5px] leading-relaxed text-fg-subtle">
               {mode === 'login' ? (
                 <>
                   First time here? Open the link printed by <span className="mono text-fg-muted">npm start</span> to create your account.
@@ -120,7 +120,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ notice, initialEmail = '', o
                       id={id}
                       type="password"
                       autoComplete="off"
-                      className="field pl-8 mono text-[12px]"
+                      className="field pl-8 mono text-[13px]"
                       value={token}
                       onChange={(e) => setToken(e.target.value)}
                       autoFocus

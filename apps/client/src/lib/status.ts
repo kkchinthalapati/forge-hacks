@@ -417,3 +417,9 @@ export function duration(ms: number): string {
 export function shortId(id: string): string {
   return id.slice(0, 7);
 }
+
+/** The planner names tasks "Do X (mission title)". On mission screens the suffix is noise. */
+export function shortTaskTitle(title: string, missionTitle: string | undefined): string {
+  const suffix = missionTitle ? ` (${missionTitle})` : '';
+  return suffix && title.endsWith(suffix) && title.length > suffix.length ? title.slice(0, -suffix.length) : title;
+}

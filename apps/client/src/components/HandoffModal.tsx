@@ -110,7 +110,7 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
       }
     >
       <div>
-        <span className="mb-1.5 block text-[12px] font-medium text-fg-muted">Transfer to</span>
+        <span className="mb-1.5 block text-[13px] font-medium text-fg-muted">Transfer to</span>
         <Segmented
           label="Recipient kind"
           value={toKind}
@@ -147,7 +147,7 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
                     onClick={() => setToName(name)}
                     aria-pressed={toName === name}
                     className={cx(
-                      'max-w-full truncate rounded-md border px-2 py-1 text-[11.5px] transition-colors hover:text-fg',
+                      'max-w-full truncate rounded-md border px-2 py-1 text-[12px] transition-colors hover:text-fg',
                       toName === name ? 'border-fg-subtle bg-hover text-fg' : 'border-line-strong bg-raised text-fg-muted',
                     )}
                   >
@@ -161,11 +161,11 @@ export const HandoffModal: React.FC<HandoffModalProps> = ({
       </Field>
 
       {(task?.branchName || session?.branchName) && (
-        <div className="rounded-md border border-line bg-canvas px-3 py-2 text-[11.5px] text-fg-subtle">
+        <div className="rounded-md border border-line bg-canvas px-3 py-2 text-[12px] text-fg-subtle">
           Branch context:{' '}
           <span className="mono text-fg-muted">{task?.branchName ?? session?.branchName}</span>
           {(task?.worktreePath || session?.cwd) && (
-            <div className="mt-0.5 truncate mono text-[10.5px] text-fg-faint">
+            <div className="mt-0.5 truncate mono text-[11px] text-fg-faint">
               {task?.worktreePath ?? session?.cwd}
             </div>
           )}

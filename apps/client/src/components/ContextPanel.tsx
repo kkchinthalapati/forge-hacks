@@ -52,7 +52,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
         {!isViewer && (
         <form onSubmit={submit} className="flex h-fit flex-col gap-4 rounded-lg border border-line bg-surface p-4">
           <div>
-            <span className="mb-1.5 block text-[12px] font-medium text-fg-muted">Type</span>
+            <span className="mb-1.5 block text-[13px] font-medium text-fg-muted">Type</span>
             <Segmented label="Context type" value={kind} options={KINDS} onChange={setKind} />
           </div>
           <Field label="Title">
@@ -70,7 +70,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
               />
             )}
           </Field>
-          <label className="flex items-center gap-2 text-[12.5px] text-fg-muted">
+          <label className="flex items-center gap-2 text-[13.5px] text-fg-muted">
             <input type="checkbox" checked={includeInBrief} onChange={(e) => setIncludeInBrief(e.target.checked)} />
             Include in agent briefs
           </label>
@@ -88,9 +88,9 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge tone="neutral">{entry.kind}</Badge>
-                      <h4 className="text-[13px] font-medium text-fg">{entry.title}</h4>
+                      <h4 className="text-[14px] font-medium text-fg">{entry.title}</h4>
                     </div>
-                    <p className="mt-1 text-[11.5px] text-fg-faint">
+                    <p className="mt-1 text-[12px] text-fg-faint">
                       {entry.authorName} · {relativeTime(entry.createdAt)} · {entry.includeInBrief ? 'in agent briefs' : 'reference only'}
                     </p>
                   </div>
@@ -108,7 +108,7 @@ export const ContextPanel: React.FC<ContextPanelProps> = ({ projectId, entries, 
                   </IconButton>
                   )}
                 </div>
-                <p className="mt-2 whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg-muted">{entry.body}</p>
+                <p className="mt-2 whitespace-pre-wrap text-[13.5px] leading-relaxed text-fg-muted">{entry.body}</p>
               </article>
             ))
           ) : (

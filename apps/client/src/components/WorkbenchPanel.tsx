@@ -200,7 +200,7 @@ function renderInlineMarkdown(text: string): React.ReactNode[] {
     const token = match[0];
     if (token.startsWith('`')) {
       parts.push(
-        <code key={key++} className="rounded bg-raised px-1 py-0.5 mono text-[11.5px] text-brand-light">
+        <code key={key++} className="rounded bg-raised px-1 py-0.5 mono text-[12px] text-brand-light">
           {token.slice(1, -1)}
         </code>,
       );
@@ -257,7 +257,7 @@ const SafeMarkdown: React.FC<{ content: string }> = ({ content }) => {
         out.push(
           <pre
             key={key++}
-            className="my-2 overflow-x-auto rounded-md border border-line bg-canvas p-3 mono text-[11.5px] leading-relaxed text-fg-muted"
+            className="my-2 overflow-x-auto rounded-md border border-line bg-canvas p-3 mono text-[12px] leading-relaxed text-fg-muted"
             data-lang={lang || undefined}
           >
             <code>{codeLines.join('\n')}</code>
@@ -274,8 +274,8 @@ const SafeMarkdown: React.FC<{ content: string }> = ({ content }) => {
           level === 1
             ? 'mt-3 mb-2 text-[17px] font-semibold text-fg border-b border-line pb-1'
             : level === 2
-              ? 'mt-3 mb-1.5 text-[14.5px] font-semibold text-fg'
-              : 'mt-2 mb-1 text-[13px] font-semibold text-fg-muted';
+              ? 'mt-3 mb-1.5 text-[16px] font-semibold text-fg'
+              : 'mt-2 mb-1 text-[14px] font-semibold text-fg-muted';
         out.push(
           <p key={key++} className={cls}>
             {renderInlineMarkdown(heading[2]!)}
@@ -326,7 +326,7 @@ const SafeMarkdown: React.FC<{ content: string }> = ({ content }) => {
     return out;
   }, [content]);
 
-  return <div className="space-y-1 text-[12.5px]">{blocks}</div>;
+  return <div className="space-y-1 text-[13.5px]">{blocks}</div>;
 };
 
 function shortDigest(digest: string | null | undefined): string {
@@ -1078,7 +1078,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 aria-pressed={panes[id]}
                 onClick={() => togglePane(id)}
                 className={cx(
-                  'inline-flex h-7 items-center gap-1 rounded border px-2 text-[11.5px] transition-colors',
+                  'inline-flex h-7 items-center gap-1 rounded border px-2 text-[12px] transition-colors',
                   panes[id]
                     ? 'border-line-strong bg-raised text-fg'
                     : 'border-transparent text-fg-subtle hover:bg-hover hover:text-fg-muted',
@@ -1090,7 +1090,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             );
           })}
           {layoutSavedAt ? (
-            <span className="ml-1 hidden text-[10.5px] text-fg-faint lg:inline" title={`Layout saved at ${new Date(layoutSavedAt).toLocaleTimeString()}`}>
+            <span className="ml-1 hidden text-[11px] text-fg-faint lg:inline" title={`Layout saved at ${new Date(layoutSavedAt).toLocaleTimeString()}`}>
               saved
             </span>
           ) : null}
@@ -1110,7 +1110,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 type="button"
                 onClick={() => setSidebarTab('files')}
                 className={cx(
-                  'rounded px-2 py-0.5 text-[11.5px] font-medium',
+                  'rounded px-2 py-0.5 text-[12px] font-medium',
                   sidebarTab === 'files' ? 'bg-raised text-fg' : 'text-fg-subtle hover:text-fg',
                 )}
               >
@@ -1120,13 +1120,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 type="button"
                 onClick={() => setSidebarTab('git')}
                 className={cx(
-                  'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11.5px] font-medium',
+                  'inline-flex items-center gap-1 rounded px-2 py-0.5 text-[12px] font-medium',
                   sidebarTab === 'git' ? 'bg-raised text-fg' : 'text-fg-subtle hover:text-fg',
                 )}
               >
                 Git
                 {gitConflicts && gitConflicts.files.length > 0 && (
-                  <span className="rounded bg-bad/20 px-1 text-[10px] text-bad">{gitConflicts.files.length}</span>
+                  <span className="rounded bg-bad/20 px-1 text-[11px] text-bad">{gitConflicts.files.length}</span>
                 )}
               </button>
             </div>
@@ -1145,9 +1145,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   <Spinner />
                 </div>
               ) : treeError ? (
-                <p className="p-3 text-[12px] text-bad">{treeError}</p>
+                <p className="p-3 text-[13px] text-bad">{treeError}</p>
               ) : visibleEntries.length === 0 ? (
-                <p className="p-3 text-[12px] text-fg-faint">No files found.</p>
+                <p className="p-3 text-[13px] text-fg-faint">No files found.</p>
               ) : (
                 visibleEntries.map((entry) => {
                   const depth = entry.path.split('/').length - 1;
@@ -1159,7 +1159,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       type="button"
                       onClick={() => (entry.kind === 'dir' ? toggleDir(entry.path) : void openFile(entry.path))}
                       className={cx(
-                        'flex w-full items-center gap-1.5 px-2 py-1 text-left text-[12px] transition-colors',
+                        'flex w-full items-center gap-1.5 px-2 py-1 text-left text-[13px] transition-colors',
                         isActive ? 'bg-hover text-fg' : 'text-fg-muted hover:bg-hover/60',
                       )}
                       style={{ paddingLeft: `${8 + depth * 12}px` }}
@@ -1185,7 +1185,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               )}
             </div>
           ) : (
-            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 text-[11.5px]">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 text-[12px]">
               {gitMessage && (
                 <div
                   className={cx(
@@ -1204,7 +1204,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               {/* Base ref selector */}
               {gitBranches && (
                 <div className="space-y-1">
-                  <label className="block text-[10.5px] font-medium uppercase tracking-wider text-fg-faint">
+                  <label className="block text-[11px] font-medium text-fg-faint">
                     Base ref
                   </label>
                   <select
@@ -1218,7 +1218,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                         });
                       }, `Base ref set to ${e.target.value}`)
                     }
-                    className="field py-1 text-[11.5px]"
+                    className="field py-1 text-[12px]"
                   >
                     {gitBranches.branches
                       .filter((b) => !b.isRemote || gitBranches.remotes.length > 0)
@@ -1229,7 +1229,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       ))}
                   </select>
                   {gitCompare && (
-                    <div className="flex items-center justify-between text-[11px] text-fg-subtle">
+                    <div className="flex items-center justify-between text-[12px] text-fg-subtle">
                       <span>
                         +{gitCompare.ahead} / -{gitCompare.behind} vs {gitCompare.baseRef}
                       </span>
@@ -1265,7 +1265,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       key={f.path}
                       type="button"
                       onClick={() => void openFile(f.path)}
-                      className="block w-full truncate text-left mono text-[11px] text-fg hover:underline"
+                      className="block w-full truncate text-left mono text-[12px] text-fg hover:underline"
                     >
                       {f.path} ({f.markersCount} markers)
                     </button>
@@ -1294,7 +1294,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               {gitStatus && (
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[10.5px] font-medium uppercase tracking-wider text-fg-faint">Changes</span>
+                    <span className="text-[11px] font-medium text-fg-faint">Changes</span>
                     {!isViewer && (
                       <button
                         type="button"
@@ -1319,13 +1319,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     <div className="space-y-0.5">
                       {gitStatus.staged.map((p) => (
                         <div key={`s:${p}`} className="flex items-center justify-between gap-1 rounded bg-ok/10 px-1.5 py-0.5">
-                          <button type="button" onClick={() => void openFile(p)} className="truncate mono text-[10.5px] text-ok">
+                          <button type="button" onClick={() => void openFile(p)} className="truncate mono text-[11px] text-ok">
                             S {p}
                           </button>
                           {!isViewer && (
                             <button
                               type="button"
-                              className="text-[10px] text-fg-faint hover:text-fg"
+                              className="text-[11px] text-fg-faint hover:text-fg"
                               onClick={() =>
                                 void runGitAction(async () => {
                                   await apiFetch('/api/workbench/git/stage', {
@@ -1342,13 +1342,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       ))}
                       {[...gitStatus.unstaged, ...gitStatus.untracked].map((p) => (
                         <div key={`u:${p}`} className="flex items-center justify-between gap-1 rounded px-1.5 py-0.5 hover:bg-hover">
-                          <button type="button" onClick={() => void openFile(p)} className="truncate mono text-[10.5px] text-warn">
+                          <button type="button" onClick={() => void openFile(p)} className="truncate mono text-[11px] text-warn">
                             M {p}
                           </button>
                           {!isViewer && (
                             <button
                               type="button"
-                              className="text-[10px] text-fg-faint hover:text-fg"
+                              className="text-[11px] text-fg-faint hover:text-fg"
                               onClick={() =>
                                 void runGitAction(async () => {
                                   await apiFetch('/api/workbench/git/stage', {
@@ -1376,7 +1376,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     placeholder="Commit message..."
                     value={commitMsg}
                     onChange={(e) => setCommitMsg(e.target.value)}
-                    className="field resize-none py-1.5 text-[11.5px]"
+                    className="field resize-none py-1.5 text-[12px]"
                   />
                   <div className="flex items-center gap-1.5">
                     <Button
@@ -1412,7 +1412,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               {/* PR Status */}
               <div className="space-y-1.5 border-t border-line pt-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10.5px] font-medium uppercase tracking-wider text-fg-faint">Pull Request</span>
+                  <span className="text-[11px] font-medium text-fg-faint">Pull Request</span>
                   {!isViewer && gitPr?.available && !gitPr.pr && (
                     <button type="button" onClick={() => setPrModalOpen(true)} className="text-run hover:underline">
                       New PR
@@ -1420,7 +1420,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   )}
                 </div>
                 {!gitPr?.available ? (
-                  <p className="text-[11px] text-fg-faint">{gitPr?.reason ?? 'GitHub CLI (gh) unavailable.'}</p>
+                  <p className="text-[12px] text-fg-faint">{gitPr?.reason ?? 'GitHub CLI (gh) unavailable.'}</p>
                 ) : gitPr.pr ? (
                   <div className="space-y-1 rounded border border-line bg-canvas p-2">
                     <a href={gitPr.pr.url} target="_blank" rel="noopener noreferrer" className="font-medium text-run hover:underline">
@@ -1431,25 +1431,25 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       {gitPr.pr.reviewDecision && <Badge tone="neutral">{gitPr.pr.reviewDecision}</Badge>}
                     </div>
                     {gitPr.pr.checks.length > 0 && (
-                      <p className="text-[10.5px] text-fg-subtle">{gitPr.pr.checks.length} CI check(s)</p>
+                      <p className="text-[11px] text-fg-subtle">{gitPr.pr.checks.length} CI check(s)</p>
                     )}
                     {gitPr.pr.comments.length > 0 && (
-                      <p className="text-[10.5px] text-fg-subtle">{gitPr.pr.comments.length} comment(s)</p>
+                      <p className="text-[11px] text-fg-subtle">{gitPr.pr.comments.length} comment(s)</p>
                     )}
                   </div>
                 ) : (
-                  <p className="text-[11px] text-fg-faint">{gitPr.reason ?? 'No PR for this branch.'}</p>
+                  <p className="text-[12px] text-fg-faint">{gitPr.reason ?? 'No PR for this branch.'}</p>
                 )}
               </div>
 
               {/* Worktrees */}
               <div className="space-y-1.5 border-t border-line pt-2">
-                <span className="block text-[10.5px] font-medium uppercase tracking-wider text-fg-faint">Worktrees</span>
+                <span className="block text-[11px] font-medium text-fg-faint">Worktrees</span>
                 {gitWorktrees.map((wt) => (
                   <div key={wt.path} className="flex items-center justify-between gap-1 rounded border border-line bg-canvas px-2 py-1">
                     <div className="min-w-0">
                       <p className="truncate font-medium text-fg-muted">{wt.name}</p>
-                      <p className="truncate mono text-[10px] text-fg-faint">
+                      <p className="truncate mono text-[11px] text-fg-faint">
                         {wt.branch ?? 'detached'} {wt.dirty ? '· dirty' : ''}
                       </p>
                     </div>
@@ -1466,13 +1466,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       placeholder="Worktree name"
                       value={newWtName}
                       onChange={(e) => setNewWtName(e.target.value)}
-                      className="field py-1 text-[11px]"
+                      className="field py-1 text-[12px]"
                     />
                     <input
                       placeholder="Branch (e.g. feat/task)"
                       value={newWtBranch}
                       onChange={(e) => setNewWtBranch(e.target.value)}
-                      className="field py-1 text-[11px]"
+                      className="field py-1 text-[12px]"
                     />
                     <Button
                       size="sm"
@@ -1519,7 +1519,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       <div
                         key={tab.path}
                         className={cx(
-                          'flex h-8 shrink-0 items-center gap-1.5 border-r border-line px-2.5 text-[12px]',
+                          'flex h-8 shrink-0 items-center gap-1.5 border-r border-line px-2.5 text-[13px]',
                           active ? 'bg-canvas text-fg' : 'text-fg-subtle hover:bg-hover/60',
                         )}
                       >
@@ -1542,7 +1542,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 </div>
                 {activeTab && (
                   <div className="flex shrink-0 items-center gap-1.5 px-2">
-                    <span className="hidden mono text-[10.5px] text-fg-faint md:inline" title={`SHA-256: ${activeTab.digest}`}>
+                    <span className="hidden mono text-[11px] text-fg-faint md:inline" title={`SHA-256: ${activeTab.digest}`}>
                       {activeTab.revision ? `${activeTab.revision} · ` : ''}
                       {shortDigest(activeTab.digest)}
                     </span>
@@ -1562,13 +1562,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
 
               {/* Editor Banners */}
               {activeTab?.readonly && (
-                <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-[11.5px] text-warn">
+                <div className="flex items-center gap-2 border-b border-warn/30 bg-warn/10 px-3 py-1.5 text-[12px] text-warn">
                   <Lock className="h-3.5 w-3.5 shrink-0" />
                   <span>{activeTab.readOnlyReason ?? 'Read-only mode'}</span>
                 </div>
               )}
               {activeTab?.conflict && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bad/40 bg-bad/10 px-3 py-2 text-[11.5px] text-bad">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bad/40 bg-bad/10 px-3 py-2 text-[12px] text-bad">
                   <div className="flex items-center gap-2">
                     <ShieldAlert className="h-4 w-4 shrink-0" />
                     <span>
@@ -1584,7 +1584,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 </div>
               )}
               {activeTab?.saveError && !activeTab.conflict && (
-                <div className="border-b border-bad/30 bg-bad/10 px-3 py-1.5 text-[11.5px] text-bad">
+                <div className="border-b border-bad/30 bg-bad/10 px-3 py-1.5 text-[12px] text-bad">
                   {activeTab.saveError}
                 </div>
               )}
@@ -1617,7 +1617,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 </div>
               ) : (
                 <div ref={editorScrollRef} className="relative min-h-0 flex-1 overflow-auto bg-canvas">
-                  <div className="relative flex min-h-full mono text-[12px] leading-[20px]">
+                  <div className="relative flex min-h-full mono text-[13px] leading-[20px]">
                     {/* Line numbers gutter */}
                     <div className="sticky left-0 z-10 select-none border-r border-line bg-surface px-2.5 py-2 text-right text-fg-faint">
                       {activeLines.map((_, idx) => {
@@ -1640,7 +1640,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     <div className="relative min-w-0 flex-1">
                       <pre
                         aria-hidden="true"
-                        className="pointer-events-none m-0 min-h-full whitespace-pre p-2 mono text-[12px] leading-[20px]"
+                        className="pointer-events-none m-0 min-h-full whitespace-pre p-2 mono text-[13px] leading-[20px]"
                       >
                         {activeLines.map((line, idx) => {
                           const ln = idx + 1;
@@ -1673,7 +1673,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                             ),
                           )
                         }
-                        className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre bg-transparent p-2 mono text-[12px] leading-[20px] text-transparent caret-fg focus:outline-none"
+                        className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre bg-transparent p-2 mono text-[13px] leading-[20px] text-transparent caret-fg focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1704,12 +1704,12 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
           {/* Preview Pane */}
           {panes.preview && (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
-              <div className="flex h-8 shrink-0 items-center justify-between border-b border-line px-3 text-[11.5px]">
+              <div className="flex h-8 shrink-0 items-center justify-between border-b border-line px-3 text-[12px]">
                 <span className="truncate font-medium text-fg-muted">
                   Preview {activeTab ? `· ${activeTab.path}` : ''}
                 </span>
                 {preview && (
-                  <span className="shrink-0 mono text-[10.5px] text-fg-faint">
+                  <span className="shrink-0 mono text-[11px] text-fg-faint">
                     {preview.revision ? `${preview.revision} · ` : ''}
                     {shortDigest(preview.digest)}
                   </span>
@@ -1723,13 +1723,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     revision: activeTab?.revision ?? null,
                   })
                 ) : !activeTabPath ? (
-                  <p className="text-[12px] text-fg-faint">Open a file to preview Markdown, JSON, CSV, images, or sandboxed HTML.</p>
+                  <p className="text-[13px] text-fg-faint">Open a file to preview Markdown, JSON, CSV, images, or sandboxed HTML.</p>
                 ) : previewLoading ? (
                   <div className="flex items-center justify-center py-8">
                     <Spinner />
                   </div>
                 ) : previewError ? (
-                  <p className="text-[12px] text-bad">{previewError}</p>
+                  <p className="text-[13px] text-bad">{previewError}</p>
                 ) : !preview ? null : preview.kind === 'markdown' ? (
                   <SafeMarkdown content={preview.content} />
                 ) : preview.kind === 'image' && preview.dataUrl ? (
@@ -1738,15 +1738,15 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   </div>
                 ) : preview.kind === 'json' ? (
                   preview.jsonError ? (
-                    <p className="text-[12px] text-bad">Invalid JSON: {preview.jsonError}</p>
+                    <p className="text-[13px] text-bad">Invalid JSON: {preview.jsonError}</p>
                   ) : (
-                    <pre className="overflow-auto rounded border border-line bg-canvas p-3 mono text-[11.5px] text-fg-muted">
+                    <pre className="overflow-auto rounded border border-line bg-canvas p-3 mono text-[12px] text-fg-muted">
                       {JSON.stringify(preview.jsonValue, null, 2)}
                     </pre>
                   )
                 ) : preview.kind === 'csv' && preview.csvHeaders ? (
                   <div className="overflow-auto rounded border border-line">
-                    <table className="w-full border-collapse text-left text-[11.5px]">
+                    <table className="w-full border-collapse text-left text-[12px]">
                       <thead className="bg-raised text-fg-muted">
                         <tr>
                           {preview.csvHeaders.map((h, i) => (
@@ -1771,7 +1771,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   </div>
                 ) : preview.kind === 'html' ? (
                   <div className="flex h-full min-h-[300px] flex-col gap-2">
-                    <p className="text-[11px] text-fg-faint">Sandboxed HTML preview (scripts &amp; same-origin disabled).</p>
+                    <p className="text-[12px] text-fg-faint">Sandboxed HTML preview (scripts &amp; same-origin disabled).</p>
                     <iframe
                       title={`Preview ${preview.path}`}
                       sandbox=""
@@ -1780,7 +1780,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     />
                   </div>
                 ) : (
-                  <pre className="overflow-auto rounded border border-line bg-canvas p-3 mono text-[11.5px] text-fg-muted">
+                  <pre className="overflow-auto rounded border border-line bg-canvas p-3 mono text-[12px] text-fg-muted">
                     {preview.content || '(Binary or empty file)'}
                   </pre>
                 )}
@@ -1819,7 +1819,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   type="button"
                   onClick={() => setBottomTab('terminal')}
                   className={cx(
-                    'rounded px-2 py-0.5 text-[11.5px] font-medium',
+                    'rounded px-2 py-0.5 text-[12px] font-medium',
                     bottomTab === 'terminal' ? 'bg-raised text-fg' : 'text-fg-subtle hover:text-fg',
                   )}
                 >
@@ -1831,7 +1831,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   type="button"
                   onClick={() => setBottomTab('review')}
                   className={cx(
-                    'rounded px-2 py-0.5 text-[11.5px] font-medium',
+                    'rounded px-2 py-0.5 text-[12px] font-medium',
                     bottomTab === 'review' ? 'bg-raised text-fg' : 'text-fg-subtle hover:text-fg',
                   )}
                 >
@@ -1843,7 +1843,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   type="button"
                   onClick={() => setBottomTab('agent')}
                   className={cx(
-                    'rounded px-2 py-0.5 text-[11.5px] font-medium',
+                    'rounded px-2 py-0.5 text-[12px] font-medium',
                     bottomTab === 'agent' ? 'bg-raised text-fg' : 'text-fg-subtle hover:text-fg',
                   )}
                 >
@@ -1866,13 +1866,13 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
 
           {bottomTab === 'terminal' && panes.terminal ? (
             isViewer ? (
-              <div className="flex flex-1 items-center justify-center p-4 text-[12px] text-fg-faint">
+              <div className="flex flex-1 items-center justify-center p-4 text-[13px] text-fg-faint">
                 Viewer role cannot open or interact with terminal sessions.
               </div>
             ) : (
               <div className="flex min-h-0 flex-1 flex-col">
                 {terminalError && (
-                  <div className="border-b border-bad/30 bg-bad/10 px-3 py-1 text-[11.5px] text-bad">{terminalError}</div>
+                  <div className="border-b border-bad/30 bg-bad/10 px-3 py-1 text-[12px] text-bad">{terminalError}</div>
                 )}
                 {terminals.length > 0 && (
                   <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-canvas px-2 py-1">
@@ -1880,7 +1880,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                       <div
                         key={t.session.id}
                         className={cx(
-                          'flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px]',
+                          'flex items-center gap-1.5 rounded border px-2 py-0.5 text-[12px]',
                           t.session.id === activeTerminalId
                             ? 'border-line-strong bg-raised text-fg'
                             : 'border-transparent text-fg-subtle hover:bg-hover',
@@ -1891,7 +1891,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                             {t.session.origin}
                           </span>
                           <span>{t.session.title}</span>
-                          <span className="mono text-[9.5px] uppercase text-fg-faint">
+                          <span className="mono text-[11px] text-fg-faint">
                             {t.session.mode === 'pty' ? 'PTY' : 'PIPE'}
                           </span>
                         </button>
@@ -1909,7 +1909,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 )}
 
                 {!activeTerminal ? (
-                  <div className="flex flex-1 items-center justify-center gap-2 p-4 text-[12px] text-fg-faint">
+                  <div className="flex flex-1 items-center justify-center gap-2 p-4 text-[13px] text-fg-faint">
                     <span>No active shell sessions.</span>
                     <Button size="sm" onClick={() => setShellConsentModal('human')}>
                       Open terminal
@@ -1917,9 +1917,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="min-h-0 flex-1 overflow-y-auto bg-canvas p-2 mono text-[11.5px] leading-relaxed">
+                    <div className="min-h-0 flex-1 overflow-y-auto bg-canvas p-2 mono text-[12px] leading-relaxed">
                       {activeTerminal.truncated && (
-                        <div className="mb-1 text-[10.5px] text-warn">[older output truncated]</div>
+                        <div className="mb-1 text-[11px] text-warn">[older output truncated]</div>
                       )}
                       {activeTerminal.chunks.map((c) => (
                         <span
@@ -1953,7 +1953,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                             ),
                           )
                         }
-                        className="field flex-1 py-1 mono text-[11.5px]"
+                        className="field flex-1 py-1 mono text-[12px]"
                       />
                       <Button
                         type="submit"
@@ -1980,7 +1980,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               {renderReviewPane ? (
                 renderReviewPane()
               ) : (
-                <div className="space-y-2 text-[12px] text-fg-muted">
+                <div className="space-y-2 text-[13px] text-fg-muted">
                   <p>
                     Branch: <span className="mono">{gitStatus?.branch ?? '—'}</span> · Ahead {gitCompare?.ahead ?? 0} / Behind{' '}
                     {gitCompare?.behind ?? 0}
@@ -1997,7 +1997,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               {renderAgentPane ? (
                 renderAgentPane()
               ) : (
-                <p className="text-[12px] text-fg-faint">
+                <p className="text-[13px] text-fg-faint">
                   No agent pane attached. Use Terminal &rarr; Agent to open an agent-tagged shell session.
                 </p>
               )}
@@ -2033,7 +2033,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
           />
           <div className="max-h-72 space-y-0.5 overflow-y-auto">
             {quickItems.length === 0 ? (
-              <p className="py-4 text-center text-[12px] text-fg-faint">No matching files.</p>
+              <p className="py-4 text-center text-[13px] text-fg-faint">No matching files.</p>
             ) : (
               quickItems.map((item, idx) => (
                 <button
@@ -2045,7 +2045,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                     void openFile(item.path);
                   }}
                   className={cx(
-                    'flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-[12px]',
+                    'flex w-full items-center justify-between rounded px-2.5 py-1.5 text-left text-[13px]',
                     idx === quickIndex ? 'bg-hover text-fg' : 'text-fg-muted hover:bg-hover/60',
                   )}
                 >
@@ -2075,7 +2075,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             </>
           }
         >
-          <p className="text-[12px] text-fg-subtle">Save your file first with Ctrl/Cmd+S if you want to keep your changes.</p>
+          <p className="text-[13px] text-fg-subtle">Save your file first with Ctrl/Cmd+S if you want to keep your changes.</p>
         </Modal>
       )}
 
@@ -2096,7 +2096,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             </>
           }
         >
-          <p className="text-[12px] text-fg-subtle">
+          <p className="text-[13px] text-fg-subtle">
             Commands run with your local OS user permissions. FORGE strips host <span className="mono">FORGE_*</span> tokens and redacts detected secrets in buffered output.
           </p>
         </Modal>
@@ -2136,7 +2136,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             </>
           }
         >
-          <p className="text-[12px] text-fg-muted">
+          <p className="text-[13px] text-fg-muted">
             Branch: <span className="mono">{gitStatus?.branch ?? '—'}</span> &rarr; remote:{' '}
             <span className="mono">{gitStatus?.remotes[0] ?? 'origin'}</span>
           </p>
@@ -2225,7 +2225,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             </>
           }
         >
-          <p className="text-[12px] mono text-fg-faint">{cleanupTarget.path}</p>
+          <p className="text-[13px] mono text-fg-faint">{cleanupTarget.path}</p>
         </Modal>
       )}
     </div>

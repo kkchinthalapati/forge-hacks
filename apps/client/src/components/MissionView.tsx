@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import type {
   AgentMessage,
   AgentSession,
   AnchoredComment,
   ConflictRecord,
   HandoffRecord,
+  HookEvent,
   Mission,
   Project,
   ProviderInfo,
@@ -20,19 +21,20 @@ import {
   ChevronRight,
   CircleDot,
   GitMerge,
-  ListChecks,
   Pencil,
   Play,
   Plus,
   Terminal,
 } from 'lucide-react';
-import { agentStateMeta, EDITABLE_TASK_STATUSES, isSimulatorProvider, providerReadinessMeta, relativeTime, taskStatusMeta } from '../lib/status.ts';
+import { conflictKindLabel, EDITABLE_TASK_STATUSES, isSimulatorProvider, providerReadinessMeta, relativeTime} from '../lib/status.ts';
 import { nextAction, pipelineCounts, type NavView } from '../lib/workflow.ts';
 import { ForgeMark } from './ForgeMark.tsx';
-import { MissionReviewTimeline } from './MissionReviewTimeline.tsx';
-import { PlanPreviewPanel } from './PlanPreviewPanel.tsx';
-import { Badge, Button, Dot, EmptyState, IconButton, Panel, Segmented, SimulatorBadge, StatusBadge, WorktreeNotice, cx } from './ui.tsx';
-import { LiveSwarmPulse } from './LiveSwarmPulse.tsx';
+import { Badge, Button, Dot, EmptyState, IconButton, Panel, Segmented, SimulatorBadge, WorktreeNotice, cx } from './ui.tsx';
+import { EvidenceButton } from './EvidenceButton.tsx';
+import { LiveBoard, NeedsPerson, RoomLanes, type NeedItem } from './LiveSwarmPulse.tsx';
+
+const MissionReviewTimeline = lazy(() => import('./MissionReviewTimeline.tsx').then((m) => ({ default: m.MissionReviewTimeline })));
+const PlanPreviewPanel = lazy(() => import('./PlanPreviewPanel.tsx').then((m) => ({ default: m.PlanPreviewPanel })));
 
 interface MissionViewProps {
   mission: Mission;
@@ -48,6 +50,9 @@ interface MissionViewProps {
   pausedTaskIds: ReadonlySet<string>;
   messages: AgentMessage[];
   handoffs: HandoffRecord[];
+  hookEvents: HookEvent[];
+  liveOutputs: Record<string, string>;
+  selfId: string | null;
   selectedTaskId: string | null;
   approving: boolean;
   isViewer: boolean;
@@ -75,6 +80,9 @@ export const MissionView: React.FC<MissionViewProps> = ({
   pausedTaskIds,
   messages,
   handoffs,
+  hookEvents,
+  liveOutputs,
+  selfId,
   selectedTaskId,
   approving,
   isViewer,
@@ -88,7 +96,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
   onRefresh,
   notify,
 }) => {
-  const [missionTab, setMissionTab] = useState<'overview' | 'timeline' | 'pulse'>('overview');
+  const [missionTab, setMissionTab] = useState<'overview' | 'timeline'>('overview');
   const action = nextAction(mission, tasks, openConflicts, tasks.filter((t) => pausedTaskIds.has(t.id)).length);
   const counts = pipelineCounts(tasks);
   const planMode = mission.status === 'planning' || mission.status === 'awaiting-approval';
@@ -97,13 +105,50 @@ export const MissionView: React.FC<MissionViewProps> = ({
   const providerName = (id: string) => providers.find((p) => p.id === id)?.name ?? id;
   const conflictTaskIds = useMemo(() => new Set(openConflicts.flatMap((c) => c.taskIds)), [openConflicts]);
 
-  return (
-    <div className="mx-auto flex max-w-[1100px] flex-col gap-5">
-      {/* Objective */}
-      <MissionBrief mission={mission} />
+  const needs: NeedItem[] = [
+    ...tasks.filter((t) => pausedTaskIds.has(t.id)).map((t) => ({ key: `p${t.id}`, tone: 'needs' as const, title: t.title, detail: 'Paused for your approval', run: onFocusNeedsYou })),
+    ...openConflicts.map((c) => ({ key: `c${c.id}`, tone: 'warn' as const, title: conflictKindLabel(c.kind), detail: c.paths.slice(0, 2).join(', ') || c.summary, run: () => onNavigate('conflicts') })),
+    ...tasks
+      .filter((t) => t.status === 'failed' || t.status === 'blocked')
+      .map((t) => ({ key: `f${t.id}`, tone: 'bad' as const, title: t.title, detail: t.status === 'failed' ? 'Failed, open it to retry or guide' : 'Blocked, open it to see why', run: () => onSelectTask(t.id) })),
+    ...tasks
+      .filter((t) => t.status === 'review')
+      .map((t) => ({
+        key: `r${t.id}`,
+        tone: t.verificationStale ? ('bad' as const) : ('ok' as const),
+        title: t.title,
+        detail: t.verificationStale ? 'Evidence is stale, verify again' : t.manualApprovalRequired ? 'Needs your sign-off, then merge' : 'Verified, ready to merge',
+        run: () => onNavigate('review', t.id),
+      })),
+  ];
 
-      {/* Next step */}
-      <NextStep
+  return (
+    <div className="@container mx-auto flex max-w-[1280px] flex-col gap-6">
+      {/* Objective */}
+      <MissionBrief
+        compact={!planMode}
+        mission={mission}
+        actions={
+          !planMode &&
+          tasks.length > 0 && (
+            <>
+              <Segmented
+                label="Mission view"
+                value={missionTab}
+                onChange={setMissionTab}
+                options={[
+                  { value: 'overview', label: 'Live board' },
+                  { value: 'timeline', label: 'Review timeline' },
+                ]}
+              />
+              <EvidenceButton missionId={mission.id} onError={(m) => notify?.('err', m)} />
+            </>
+          )
+        }
+      />
+
+      {/* Next step. The banner above already covers paused agents. */}
+      {action.kind !== 'needs' && <NextStep
         action={action}
         approving={approving}
         canAddTask={canAddTask}
@@ -113,11 +158,11 @@ export const MissionView: React.FC<MissionViewProps> = ({
         onNavigate={onNavigate}
         onSelectTask={onSelectTask}
         onFocusNeedsYou={onFocusNeedsYou}
-      />
+      />}
 
       {/* Safe Plan Preview when planning / awaiting approval */}
       {planMode && tasks.length > 0 && (
-        <PlanPreviewPanel
+        <Suspense fallback={null}><PlanPreviewPanel
           mission={mission}
           project={project}
           tasks={tasks}
@@ -126,44 +171,11 @@ export const MissionView: React.FC<MissionViewProps> = ({
           onSelectTask={onSelectTask}
           onEditTask={onEditTask}
           onNavigate={onNavigate}
-        />
+        /></Suspense>
       )}
 
-      {/* Mode toggle once mission is running/completed */}
-      {!planMode && tasks.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Segmented
-            label="Mission view"
-            value={missionTab}
-            onChange={setMissionTab}
-            options={[
-              { value: 'overview', label: 'Pipeline & tasks' },
-              { value: 'timeline', label: 'Review timeline' },
-              { value: 'pulse', label: 'Swarm pulse' },
-            ]}
-          />
-        </div>
-      )}
-
-      {!planMode && missionTab === 'pulse' ? (
-        <LiveSwarmPulse
-          mission={mission}
-          project={project}
-          tasks={tasks}
-          sessions={sessions}
-          participants={participants}
-          verifications={verifications}
-          comments={comments}
-          openConflicts={openConflicts}
-          pausedTaskIds={pausedTaskIds}
-          messages={messages}
-          handoffs={handoffs}
-          selectedTaskId={selectedTaskId}
-          isViewer={isViewer}
-          onSelectTask={onSelectTask}
-        />
-      ) : missionTab === 'timeline' ? (
-        <MissionReviewTimeline
+      {!planMode && missionTab === 'timeline' ? (
+        <Suspense fallback={<p role="status" className="text-[14px] text-fg-subtle">Loading timeline…</p>}><MissionReviewTimeline
           mission={mission}
           tasks={tasks}
           providers={providers}
@@ -176,19 +188,48 @@ export const MissionView: React.FC<MissionViewProps> = ({
           onNavigate={onNavigate}
           onRefresh={onRefresh}
           notify={notify ?? (() => {})}
-        />
+        /></Suspense>
+      ) : !planMode && tasks.length > 0 ? (
+        <>
+          <Pipeline counts={counts} onNavigate={onNavigate} />
+          <div>
+            <LiveBoard
+              tasks={tasks}
+              providers={providers}
+              sessions={sessions}
+              verifications={verifications}
+              openConflicts={openConflicts}
+              pausedTaskIds={pausedTaskIds}
+              messages={messages}
+              hookEvents={hookEvents}
+              liveOutputs={liveOutputs}
+              selectedTaskId={selectedTaskId}
+              isViewer={isViewer}
+              onSelectTask={onSelectTask}
+              onHandoffTask={onHandoffTask}
+            />
+            {canAddTask && (
+              <button type="button" onClick={onAddTask} className="flex items-center gap-2 py-3 text-[14px] text-fg-subtle hover:text-fg">
+                <Plus className="h-4 w-4" />
+                Add a task to this mission
+              </button>
+            )}
+          </div>
+          <div className="grid items-start gap-x-10 gap-y-7 @3xl:grid-cols-[minmax(0,1fr)_300px]">
+            <ActivityFeed messages={messages} handoffs={handoffs} byId={byId} onSelectTask={onSelectTask} />
+            <div className="flex flex-col gap-7 max-@3xl:order-first">
+              <NeedsPerson items={needs} running={counts.running + counts.verifying} />
+              <RoomLanes participants={participants} handoffs={handoffs} tasks={tasks} selfId={selfId} />
+            </div>
+          </div>
+          <WorktreeNotice />
+        </>
       ) : (
         <>
-          {/* Pipeline */}
-          {!planMode && tasks.length > 0 && <Pipeline counts={counts} onNavigate={onNavigate} />}
-
-          {/* Tasks */}
           <Panel
             title={
               <>
-                <ListChecks className="h-3.5 w-3.5 text-fg-faint" />
-                {planMode ? 'Proposed plan' : 'Tasks'}
-                <span className="text-fg-faint">{tasks.length}</span>
+                Proposed plan <span className="font-normal text-fg-subtle">{tasks.length}</span>
               </>
             }
           >
@@ -207,14 +248,12 @@ export const MissionView: React.FC<MissionViewProps> = ({
             ) : (
               <ol className="divide-y divide-line">
                 {tasks.map((t, i) => {
-                  const meta = taskStatusMeta(t.status);
                   const editable = planMode && EDITABLE_TASK_STATUSES.has(t.status);
                   const selected = selectedTaskId === t.id;
                   const deps = t.dependsOn.map((d) => byId.get(d)).filter((d): d is Task => Boolean(d));
                   const conflicted = conflictTaskIds.has(t.id);
                   const isSim = isSimulatorProvider(t.providerId, providers);
                   const provMeta = providerReadinessMeta(providers.find((p) => p.id === t.providerId));
-                  const unmergedParentCount = deps.filter((d) => d.status !== 'done').length;
                   return (
                     <li
                       key={t.id}
@@ -228,25 +267,20 @@ export const MissionView: React.FC<MissionViewProps> = ({
                         type="button"
                         onClick={() => onSelectTask(t.id)}
                         aria-pressed={selected}
-                        className="flex min-w-0 flex-1 items-start gap-3 px-4 py-3 text-left"
+                        className="flex min-w-0 flex-1 items-start gap-3 py-3.5 text-left"
                       >
-                        <span className="mt-px w-4 shrink-0 text-right mono text-[11px] tabular-nums text-fg-faint">{i + 1}</span>
+                        <span className="mt-px headline w-5 shrink-0 text-[20px] leading-none tabular-nums text-fg-faint">{i + 1}</span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-[13px] font-medium text-fg">{t.title}</span>
+                            <span className="text-[16px] font-semibold text-fg">{t.title}</span>
                             {isSim && <SimulatorBadge />}
                             {!isSim && provMeta.readiness === 'needs-auth' && (
-                              <Badge tone="needs" className="h-4 px-1 text-[10px]">Needs auth</Badge>
+                              <Badge tone="needs" className="h-4 px-1 text-[11px]">Needs auth</Badge>
                             )}
-                            {t.verificationStale && <Badge tone="bad" className="h-4 px-1 text-[10px]">Stale</Badge>}
-                            {t.manualApprovalRequired && <Badge tone="needs" className="h-4 px-1 text-[10px]">Sign-off</Badge>}
-                            {!planMode && unmergedParentCount > 0 && t.status !== 'done' && (
-                              <Badge tone="warn" className="h-4 px-1 text-[10px]">
-                                Waits for {unmergedParentCount} merge{unmergedParentCount === 1 ? '' : 's'}
-                              </Badge>
-                            )}
-                            {t.priority !== 'normal' && t.priority !== 'low' && (
-                              <Badge tone={t.priority === 'urgent' ? 'bad' : 'warn'} className="h-4 px-1 text-[10px]">
+                            {t.verificationStale && <Badge tone="bad" className="h-4 px-1 text-[11px]">Stale</Badge>}
+                            {t.manualApprovalRequired && <Badge tone="needs" className="h-4 px-1 text-[11px]">Sign-off</Badge>}
+                                                        {t.priority !== 'normal' && t.priority !== 'low' && (
+                              <Badge tone={t.priority === 'urgent' ? 'bad' : 'warn'} className="h-4 px-1 text-[11px]">
                                 {t.priority}
                               </Badge>
                             )}
@@ -257,10 +291,10 @@ export const MissionView: React.FC<MissionViewProps> = ({
                             )}
                           </div>
                           {planMode && t.description && t.description !== t.title && (
-                            <p className="mt-0.5 line-clamp-1 text-[12px] text-fg-subtle">{t.description}</p>
+                            <p className="mt-0.5 line-clamp-1 text-[13px] text-fg-subtle">{t.description}</p>
                           )}
-                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-fg-subtle">
-                            <span className="mono text-[11px] text-fg-muted">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-fg-subtle">
+                            <span className="mono text-[12px] text-fg-muted">
                               {t.ownedPaths.length ? t.ownedPaths.join('  ') : <span className="text-warn">no file scope</span>}
                             </span>
                             {deps.length > 0 && (
@@ -269,17 +303,10 @@ export const MissionView: React.FC<MissionViewProps> = ({
                                 {deps.map((d) => d.title).join(', ')}
                               </span>
                             )}
-                            {!planMode && t.attempts > 1 && (
-                              <span className="text-warn">attempt {t.attempts}/{t.maxAttempts}</span>
-                            )}
-                            {t.status === 'done' && t.mergedCommit && (
-                              <span className="mono text-[11px] text-ok">{t.mergedCommit.slice(0, 7)}</span>
-                            )}
-                          </div>
+                                                                                  </div>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1.5">
-                          {!planMode && <StatusBadge meta={pausedTaskIds.has(t.id) ? agentStateMeta('waiting-approval') : meta} />}
-                          <span className="text-[11px] text-fg-subtle">{providerName(t.providerId)}</span>
+                          <span className="text-[12px] text-fg-subtle">{providerName(t.providerId)}</span>
                         </div>
                       </button>
                       <div className="flex items-start gap-0.5 py-2.5 pr-3">
@@ -307,7 +334,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
               <button
                 type="button"
                 onClick={onAddTask}
-                className="flex w-full items-center gap-2 border-t border-line px-4 py-2.5 text-left text-[12.5px] text-fg-subtle transition-colors hover:bg-raised/60 hover:text-fg"
+                className="flex w-full items-center gap-2 border-t border-line py-3 text-left text-[13.5px] text-fg-subtle transition-colors hover:bg-raised/60 hover:text-fg"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Add a task to this mission
@@ -326,45 +353,43 @@ export const MissionView: React.FC<MissionViewProps> = ({
 
 /* ---------------------------------------------------------------- */
 
-const MissionBrief: React.FC<{ mission: Mission }> = ({ mission }) => {
+const MissionBrief: React.FC<{ mission: Mission; compact: boolean; actions?: React.ReactNode }> = ({ mission, compact, actions }) => {
   const [open, setOpen] = useState(false);
   const criteria = mission.acceptanceCriteria;
   return (
-    <div className="border-b border-line pb-4">
-      <div className="mb-1.5 text-[12px] font-medium text-brand-light">Mission brief</div>
-      <p className="max-w-3xl text-[16px] leading-relaxed text-fg">{mission.objective}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-subtle">
+    <header>
+      <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+        <h2 className={cx('headline text-balance leading-[1] text-fg', compact ? 'max-w-[40ch] text-[clamp(30px,3.4cqw,40px)]' : 'max-w-[22ch] text-[clamp(32px,5.2cqw,56px)]')}>{mission.title}</h2>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      {mission.objective.trim() !== mission.title.trim() && <p className="mt-2.5 max-w-[68ch] text-[16px] leading-relaxed text-fg-muted">{mission.objective}</p>}
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px] text-fg-subtle">
         {criteria.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setOpen((o) => !o)}
-            aria-expanded={open}
-            className="flex items-center gap-1 hover:text-fg"
-          >
-            <ChevronRight className={cx('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
+          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex items-center gap-1 font-medium text-fg underline decoration-line-strong underline-offset-4 hover:decoration-fg">
             {criteria.length} acceptance {criteria.length === 1 ? 'criterion' : 'criteria'}
+            <ChevronRight className={cx('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
           </button>
         )}
         <span>Up to {mission.maxConcurrent} agents in parallel</span>
         {mission.approvedAt && <span>Approved {relativeTime(mission.approvedAt)}</span>}
       </div>
       {open && (
-        <ul className="mt-2.5 space-y-1.5 border-l border-line-strong pl-4">
+        <ul className="mt-3 max-w-[68ch] divide-y divide-line border-y border-line">
           {criteria.map((c) => (
-            <li key={c.id} className="flex items-start gap-2 text-[12.5px] text-fg-muted">
+            <li key={c.id} className="flex items-start gap-2.5 py-2 text-[14px] text-fg-muted">
               {c.status === 'passed' ? (
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ok" />
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-ok" />
               ) : c.status === 'failed' ? (
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-bad" />
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-bad" />
               ) : (
-                <CircleDot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fg-faint" />
+                <CircleDot className="mt-0.5 h-4 w-4 shrink-0 text-fg-faint" />
               )}
               {c.text}
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </header>
   );
 };
 
@@ -379,24 +404,21 @@ const NextStep: React.FC<{
   onSelectTask: (id: string) => void;
   onFocusNeedsYou: () => void;
 }> = ({ action, approving, canAddTask, isViewer, onApprove, onAddTask, onNavigate, onSelectTask, onFocusNeedsYou }) => {
-  const accent =
-    action.kind === 'needs'
-      ? 'border-needs/45 bg-[color-mix(in_oklab,var(--color-needs)_9%,var(--color-surface))]'
-      : action.kind === 'approve' || action.kind === 'conflicts'
-        ? 'border-warn/40 bg-[color-mix(in_oklab,var(--color-warn)_9%,var(--color-surface))]'
-        : action.kind === 'merge' || action.kind === 'done'
-          ? 'border-ok/40 bg-[color-mix(in_oklab,var(--color-ok)_9%,var(--color-surface))]'
-          : action.kind === 'attention'
-            ? 'border-bad/40 bg-[color-mix(in_oklab,var(--color-bad)_9%,var(--color-surface))]'
-            : action.kind === 'watch'
-              ? 'border-run/40 bg-[color-mix(in_oklab,var(--color-run)_9%,var(--color-surface))]'
-              : 'border-line bg-surface';
-
-  let cta: React.ReactNode = null;
+  const tint: Record<typeof action.kind, string> = {
+    needs: 'bg-needs/12',
+    approve: 'bg-brand/10',
+    conflicts: 'bg-warn/12',
+    merge: 'bg-ok/10',
+    done: 'bg-ok/10',
+    attention: 'bg-bad/10',
+    watch: 'bg-raised',
+    empty: 'bg-raised',
+  };
+    let cta: React.ReactNode = null;
   switch (action.kind) {
     case 'needs':
       cta = !isViewer && (
-        <Button variant="needs" onClick={onFocusNeedsYou}>
+        <Button variant="secondary" onClick={onFocusNeedsYou}>
           Go to request
         </Button>
       );
@@ -457,15 +479,14 @@ const NextStep: React.FC<{
   }
 
   return (
-    <div className={cx('flex flex-wrap items-center justify-between gap-4 rounded-lg border px-5 py-4', accent)}>
+    <section aria-label="Next step" className={cx('flex flex-wrap items-center justify-between gap-x-8 gap-y-4 rounded-lg px-5 sm:px-6', action.kind === 'watch' ? 'py-3' : 'py-5', tint[action.kind])}>
       {action.kind === 'done' && <ForgeMark size={56} className="animate-strike" />}
-      <div className="min-w-0 flex-1 basis-64">
-        <div className="text-[12px] font-medium text-fg-subtle">{action.kind === 'done' ? 'Verified and merged' : 'Next step'}</div>
-        <h3 className="headline mt-0.5 text-[20px] leading-tight text-fg">{action.title}</h3>
-        <p className="mt-1 max-w-2xl text-[12.5px] leading-relaxed text-fg-muted">{action.body}</p>
+      <div className="min-w-0 flex-1 basis-72">
+        <h3 className={cx('headline leading-[1.05]', action.kind === 'watch' ? 'text-[20px]' : 'text-[26px]')}>{action.title}</h3>
+        <p className={"mt-1 max-w-[80ch] text-[14px] leading-relaxed text-fg-muted"}>{action.body}</p>
       </div>
-      {cta && <div className="flex shrink-0 items-center gap-2">{cta}</div>}
-    </div>
+      {cta && <div className="flex flex-wrap items-center gap-2">{cta}</div>}
+    </section>
   );
 };
 
@@ -486,28 +507,28 @@ const Pipeline: React.FC<{ counts: ReturnType<typeof pipelineCounts>; onNavigate
   const pct = counts.total ? Math.round((done / counts.total) * 100) : 0;
 
   return (
-    <div className="rounded-lg border border-line bg-surface">
-      <div className="grid grid-cols-2 divide-line sm:grid-cols-3 lg:flex lg:divide-x">
+    <div>
+      <div className="grid grid-cols-2 gap-x-6 @lg:grid-cols-3 @3xl:flex">
         {stages.map((s) => (
           <button
             key={s.key}
             type="button"
             onClick={() => s.view && onNavigate(s.view)}
-            className="flex flex-1 flex-col gap-1 px-4 py-3 text-left transition-colors hover:bg-raised/60"
+            className="group flex flex-1 flex-col gap-1.5 border-t border-line-strong py-3 text-left transition-colors hover:border-fg"
           >
-            <span className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
+            <span className={cx('headline text-[44px] leading-[0.85] tabular-nums', s.value ? 'text-fg' : 'text-fg-faint')}>{s.value}</span>
+            <span className="flex items-center gap-1.5 text-[13px] text-fg-muted group-hover:text-fg">
               <Dot tone={s.value ? s.tone : 'faint'} live={s.live} />
               {s.label}
             </span>
-            <span className={cx('headline text-[26px] leading-none tabular-nums', s.value ? 'text-fg' : 'text-fg-faint')}>{s.value}</span>
           </button>
         ))}
       </div>
-      <div className="flex items-center gap-3 border-t border-line px-4 py-2">
-        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-hover" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Merged">
-          <div className="temper h-full rounded-full transition-[clip-path] duration-500" style={{ clipPath: `inset(0 ${100 - pct}% 0 0 round 99px)` }} />
+      <div className="flex items-center gap-3 pt-2">
+        <div className="h-1.5 flex-1 overflow-hidden bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Merged">
+          <div className="h-full origin-left bg-brand transition-transform duration-500" style={{ transform: `scaleX(${pct / 100})` }} />
         </div>
-        <span className="mono text-[11px] tabular-nums text-fg-subtle">
+        <span className="mono text-[12px] tabular-nums text-fg-subtle">
           {done}/{counts.total} merged
         </span>
       </div>
@@ -550,17 +571,17 @@ const ActivityFeed: React.FC<{
     ];
     return combined.sort((a, b) => b.createdAt - a.createdAt);
   }, [messages, handoffs]);
-  const visible = showAll ? ordered : ordered.slice(0, 10);
+  const visible = showAll ? ordered : ordered.slice(0, 8);
   return (
     <Panel
       title={
         <>
-          Room &amp; Activity <span className="text-fg-faint">{ordered.length || ''}</span>
+          Room activity <span className="font-normal text-fg-subtle">{ordered.length || ''}</span>
         </>
       }
     >
       {ordered.length === 0 ? (
-        <p className="px-4 py-6 text-center text-[12.5px] text-fg-faint">
+        <p className="py-4 text-[14px] text-fg-subtle">
           Messages, handoffs, and verifier reports will appear here as the mission runs.
         </p>
       ) : (
@@ -571,15 +592,12 @@ const ActivityFeed: React.FC<{
                 const h = entry.data;
                 const task = h.taskId ? byId.get(h.taskId) : undefined;
                 return (
-                  <li key={entry.id} className="flex gap-3 bg-run/[0.03] px-4 py-2.5">
+                  <li key={entry.id} className="flex gap-3 py-3">
                     <ArrowRightLeft className="mt-0.5 h-3.5 w-3.5 shrink-0 text-run" />
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
-                        <Badge tone="run" className="h-[18px] text-[10px]">
-                          Baton handoff
-                        </Badge>
+                      <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
                         <span className="font-medium text-fg">{h.fromName}</span>
-                        <span className="text-fg-faint">→</span>
+                        <span className="text-fg-subtle">handed off to</span>
                         <span className="font-medium text-fg">{h.toName}</span>
                         {task && (
                           <button
@@ -590,10 +608,10 @@ const ActivityFeed: React.FC<{
                             {task.title}
                           </button>
                         )}
-                        <span className="ml-auto shrink-0 text-[11px] text-fg-faint">{relativeTime(h.createdAt)}</span>
+                        <span className="ml-auto shrink-0 text-[12px] text-fg-faint">{relativeTime(h.createdAt)}</span>
                       </div>
-                      <p className="mt-1 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-fg-muted">{h.summary}</p>
-                      {h.branchName && <p className="mt-0.5 mono text-[11px] text-fg-faint">branch {h.branchName}</p>}
+                      <p className="mt-1 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-fg-muted">{h.summary}</p>
+                      {h.branchName && <p className="mt-0.5 mono text-[12px] text-fg-faint">branch {h.branchName}</p>}
                     </div>
                   </li>
                 );
@@ -601,10 +619,10 @@ const ActivityFeed: React.FC<{
               const m = entry.data;
               const task = m.taskId ? byId.get(m.taskId) : undefined;
               return (
-                <li key={entry.id} className="flex gap-3 px-4 py-2.5">
+                <li key={entry.id} className="flex gap-3 py-3">
                   <Dot tone={messageTone(m)} className="mt-[7px]" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
+                    <div className="flex flex-wrap items-baseline gap-x-2 text-[13px]">
                       <span className="font-medium text-fg">{m.fromName}</span>
                       <span className="text-fg-faint">{m.kind}</span>
                       {task && (
@@ -616,19 +634,19 @@ const ActivityFeed: React.FC<{
                           {task.title}
                         </button>
                       )}
-                      <span className="ml-auto shrink-0 text-[11px] text-fg-faint">{relativeTime(m.createdAt)}</span>
+                      <span className="ml-auto shrink-0 text-[12px] text-fg-faint">{relativeTime(m.createdAt)}</span>
                     </div>
-                    <p className="mt-0.5 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-fg-muted">{m.body}</p>
+                    <p className="mt-0.5 whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-fg-muted">{m.body}</p>
                   </div>
                 </li>
               );
             })}
           </ul>
-          {ordered.length > 10 && (
+          {ordered.length > 8 && (
             <button
               type="button"
               onClick={() => setShowAll((s) => !s)}
-              className="w-full border-t border-line px-4 py-2 text-[12px] text-fg-subtle hover:bg-raised/60 hover:text-fg"
+              className="w-full border-t border-line py-2.5 text-left text-[13px] text-fg-subtle hover:bg-raised/60 hover:text-fg"
             >
               {showAll ? 'Show less' : `Show all ${ordered.length}`}
             </button>

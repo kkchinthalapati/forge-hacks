@@ -160,7 +160,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
               ) : (
                 !compact &&
                 waiting.length > 0 && (
-                  <span className="ml-auto text-[12px] text-fg-muted">
+                  <span className="ml-auto text-[13px] text-fg-muted">
                     Press <Kbd>N</Kbd> then <Kbd>Enter</Kbd> to approve
                   </span>
                 )
@@ -184,15 +184,15 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
                     <div className={cx('flex gap-3', compact ? 'flex-col' : 'items-center justify-between')}>
                       <div className="min-w-0 flex-1 space-y-1.5">
                         {a.command ? (
-                          <code className="flex items-start gap-2 mono text-[14px] font-medium leading-snug text-fg">
+                          <code className="flex items-start gap-2 mono text-[15px] font-medium leading-snug text-fg">
                             <Terminal className="mt-0.5 h-4 w-4 shrink-0 text-needs" aria-hidden="true" />
                             <span className="max-h-24 min-w-0 overflow-y-auto whitespace-pre-wrap break-all">{a.command}</span>
                           </code>
                         ) : (
-                          <p className="text-[14px] font-medium leading-snug text-fg">{a.title}</p>
+                          <p className="text-[15px] font-medium leading-snug text-fg">{a.title}</p>
                         )}
                         {a.targetPath && <PathChip path={a.targetPath} tone="needs" />}
-                        <p className="text-[12px] leading-relaxed text-fg-muted">
+                        <p className="text-[13px] leading-relaxed text-fg-muted">
                           {!isPlan && (
                             <>
                               {a.taskId && onSelectTask && title ? (
@@ -219,7 +219,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
                       {outcome ? (
                         <p
                           className={cx(
-                            'flex h-10 shrink-0 items-center gap-2 text-[13px] font-medium',
+                            'flex h-10 shrink-0 items-center gap-2 text-[14px] font-medium',
                             outcome.decision === 'approved' ? 'text-ok' : 'text-bad',
                           )}
                         >
@@ -252,7 +252,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
                             <Button
                               variant="needs"
                               data-needs-approve
-                              className={cx('text-[14px] font-semibold', compact ? 'min-h-[44px] flex-1' : 'min-h-[40px] px-6')}
+                              className={cx('text-[15px] font-semibold', compact ? 'min-h-[44px] flex-1' : 'min-h-[40px] px-6')}
                               icon={<Check className="h-4 w-4" />}
                               busy={busy[a.id] === 'approved'}
                               disabled={Boolean(busy[a.id])}

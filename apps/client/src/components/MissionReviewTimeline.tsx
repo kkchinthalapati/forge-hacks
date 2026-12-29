@@ -201,12 +201,12 @@ export const MissionReviewTimeline: React.FC<MissionReviewTimelineProps> = ({
       {!focusTaskId && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
           <div className="min-w-0">
-            <h3 className="text-[13.5px] font-semibold text-fg">Mission review timeline</h3>
-            <p className="mt-0.5 text-[12px] text-fg-subtle">
+            <h3 className="text-[14px] font-semibold text-fg">Mission review timeline</h3>
+            <p className="mt-0.5 text-[13px] text-fg-subtle">
               Objective → Approved scope → Agent activity → Changes → Verification snapshot → Human decision for{' '}
               <span className="text-fg-muted">{mission.title}</span>.
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
               <Badge tone={decisionCount > 0 ? 'needs' : 'ok'}>
                 {decisionCount} need{decisionCount === 1 ? 's' : ''} decision
               </Badge>
@@ -228,7 +228,7 @@ export const MissionReviewTimeline: React.FC<MissionReviewTimelineProps> = ({
                 aria-pressed={filter === key}
                 onClick={() => setFilter(key)}
                 className={cx(
-                  'rounded px-2 py-1 text-[11.5px] transition-colors',
+                  'rounded px-2 py-1 text-[12px] transition-colors',
                   filter === key ? 'bg-hover font-medium text-fg' : 'text-fg-subtle hover:text-fg-muted',
                 )}
               >
@@ -242,7 +242,7 @@ export const MissionReviewTimeline: React.FC<MissionReviewTimelineProps> = ({
       {!focusTaskId && <WorktreeNotice />}
 
       {filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-line-strong px-6 py-10 text-center text-[12.5px] text-fg-subtle">
+        <div className="rounded-lg border border-dashed border-line-strong px-6 py-10 text-center text-[13.5px] text-fg-subtle">
           No tasks match this timeline filter.
         </div>
       ) : (
@@ -471,12 +471,12 @@ const TimelineTaskCard: React.FC<{
               <button
                 type="button"
                 onClick={() => onSelectTask(task.id)}
-                className="text-left text-[14px] font-semibold text-fg hover:underline"
+                className="text-left text-[15px] font-semibold text-fg hover:underline"
               >
                 {task.title}
               </button>
             ) : (
-              <h4 className="text-[14px] font-semibold text-fg">{task.title}</h4>
+              <h4 className="text-[15px] font-semibold text-fg">{task.title}</h4>
             )}
             <StatusBadge meta={meta} />
             {isSim && <SimulatorBadge />}
@@ -490,7 +490,7 @@ const TimelineTaskCard: React.FC<{
             )}
           </div>
           {task.branchName && (
-            <p className="mt-1 flex items-center gap-1.5 mono text-[11px] text-fg-subtle">
+            <p className="mt-1 flex items-center gap-1.5 mono text-[12px] text-fg-subtle">
               <GitBranch className="h-3 w-3 text-fg-faint" />
               {task.branchName}
               {task.mergedCommit && (
@@ -533,7 +533,7 @@ const TimelineTaskCard: React.FC<{
 
       {/* Unmistakable blockers / next action strip */}
       {blockers.length > 0 && (
-        <div className="space-y-1 border-b border-line bg-canvas/50 px-4 py-2 text-[12px]" role="region" aria-label="Task blockers and next actions">
+        <div className="space-y-1 border-b border-line bg-canvas/50 px-4 py-2 text-[13px]" role="region" aria-label="Task blockers and next actions">
           {blockers.map((b, i) => (
             <p key={i} className="flex items-center gap-2 text-fg-muted">
               <AlertTriangle
@@ -553,7 +553,7 @@ const TimelineTaskCard: React.FC<{
       <div className="divide-y divide-line">
         {/* 1. Objective */}
         <StageRow step="1" title="Objective">
-          <p className="text-[12.5px] leading-relaxed text-fg-muted">
+          <p className="text-[13.5px] leading-relaxed text-fg-muted">
             {task.description && task.description.trim() ? task.description : 'No extra instructions provided beyond the task title.'}
           </p>
         </StageRow>
@@ -571,18 +571,18 @@ const TimelineTaskCard: React.FC<{
               ))}
             </div>
           ) : (
-            <p className="text-[12px] text-warn">No ownedPaths configured.</p>
+            <p className="text-[13px] text-warn">No ownedPaths configured.</p>
           )}
           {planDeltas.length > 0 && (
-            <div className="mt-2.5 rounded-md border border-warn/25 bg-warn/[0.06] px-3 py-2 text-[11.5px]">
+            <div className="mt-2.5 rounded-md border border-warn/25 bg-warn/[0.06] px-3 py-2 text-[12px]">
               <p className="font-medium text-warn">Changed from approved plan baseline:</p>
               <ul className="mt-1 space-y-1 text-fg-muted">
                 {planDeltas.map((d) => (
                   <li key={d.field}>
                     <span className="font-medium text-fg">{d.field}:</span>{' '}
-                    <span className="mono text-[11px] text-fg-subtle line-through">{d.before}</span>{' '}
+                    <span className="mono text-[12px] text-fg-subtle line-through">{d.before}</span>{' '}
                     <span className="text-fg-faint">→</span>{' '}
-                    <span className="mono text-[11px] text-fg">{d.after}</span>
+                    <span className="mono text-[12px] text-fg">{d.after}</span>
                   </li>
                 ))}
               </ul>
@@ -596,17 +596,17 @@ const TimelineTaskCard: React.FC<{
           title="Agent activity"
           meta={isSim ? <SimulatorBadge /> : <ReadinessBadge provider={provider} />}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-fg-muted">
               <span className="font-medium text-fg">{provider?.name ?? task.providerId}</span>
               {latestSession ? (
                 <>
-                  <StatusBadge meta={agentStateMeta(latestSession.state)} className="h-[18px] text-[10px]" />
-                  <span className="mono text-[11px] text-fg-subtle">
+                  <StatusBadge meta={agentStateMeta(latestSession.state)} className="h-[18px] text-[11px]" />
+                  <span className="mono text-[12px] text-fg-subtle">
                     {duration((latestSession.endedAt ?? Date.now()) - latestSession.startedAt)}
                   </span>
                   {latestSession.exitCode !== null && (
-                    <span className={cx('mono text-[11px]', latestSession.exitCode === 0 ? 'text-ok' : 'text-bad')}>
+                    <span className={cx('mono text-[12px]', latestSession.exitCode === 0 ? 'text-ok' : 'text-bad')}>
                       exit {latestSession.exitCode}
                     </span>
                   )}
@@ -615,7 +615,7 @@ const TimelineTaskCard: React.FC<{
                 <span className="text-fg-subtle">No session started yet.</span>
               )}
               {task.attempts > 0 && (
-                <span className="mono text-[11px] text-fg-subtle">
+                <span className="mono text-[12px] text-fg-subtle">
                   attempt {task.attempts}/{task.maxAttempts}
                 </span>
               )}
@@ -634,7 +634,7 @@ const TimelineTaskCard: React.FC<{
             )}
           </div>
           {isSim && (
-            <p className="mt-1.5 text-[11.5px] text-warn">
+            <p className="mt-1.5 text-[12px] text-warn">
               This task uses the offline simulator provider. Changes are scripted demo outputs, not real AI work.
             </p>
           )}
@@ -643,8 +643,8 @@ const TimelineTaskCard: React.FC<{
         {/* 4. Changes */}
         <StageRow step="4" title="Changes">
           {latestReport ? (
-            <div className="space-y-1.5 text-[12px]">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mono text-[11.5px]">
+            <div className="space-y-1.5 text-[13px]">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mono text-[12px]">
                 <span className="text-fg">
                   {latestReport.changedFiles.length} file{latestReport.changedFiles.length === 1 ? '' : 's'}
                 </span>
@@ -667,7 +667,7 @@ const TimelineTaskCard: React.FC<{
               )}
             </div>
           ) : (
-            <p className="text-[12px] text-fg-subtle">No verified diff snapshot recorded yet.</p>
+            <p className="text-[13px] text-fg-subtle">No verified diff snapshot recorded yet.</p>
           )}
         </StageRow>
 
@@ -683,12 +683,12 @@ const TimelineTaskCard: React.FC<{
               {isStale && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-md border border-bad/35 bg-bad/[0.08] px-3 py-2 text-[12px] text-fg-muted"
+                  className="flex items-start gap-2 rounded-md border border-bad/35 bg-bad/[0.08] px-3 py-2 text-[13px] text-fg-muted"
                 >
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-bad" />
                   <div>
                     <p className="font-medium text-bad">Verification evidence is stale</p>
-                    <p className="mt-0.5 text-[11.5px]">
+                    <p className="mt-0.5 text-[12px]">
                       {latestReport.staleReason ?? 'Files, base branch, or task scope changed after verification ran. Re-run verification before merging.'}
                     </p>
                   </div>
@@ -696,14 +696,14 @@ const TimelineTaskCard: React.FC<{
               )}
 
               {latestReport.mutatedDuringVerification && (
-                <div className="flex items-start gap-2 rounded-md border border-warn/35 bg-warn/[0.08] px-3 py-2 text-[12px] text-fg-muted">
+                <div className="flex items-start gap-2 rounded-md border border-warn/35 bg-warn/[0.08] px-3 py-2 text-[13px] text-fg-muted">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
                   <span>Verification commands mutated the worktree during execution. Re-run cleanly before trusting this result.</span>
                 </div>
               )}
 
               {/* Check category counts (never color-only) */}
-              <div className="flex flex-wrap gap-1.5 text-[11px]">
+              <div className="flex flex-wrap gap-1.5 text-[12px]">
                 <Badge tone="ok">{counts.passed} passed</Badge>
                 <Badge tone={counts.failed ? 'bad' : 'faint'}>{counts.failed} failed</Badge>
                 <Badge tone={counts.incomplete ? 'needs' : 'faint'}>{counts.incomplete} incomplete</Badge>
@@ -712,17 +712,17 @@ const TimelineTaskCard: React.FC<{
               </div>
 
               {/* Snapshot binding */}
-              <dl className="grid grid-cols-1 gap-x-4 gap-y-1 rounded-md border border-line bg-canvas/50 px-3 py-2 mono text-[11px] sm:grid-cols-3">
+              <dl className="grid grid-cols-1 gap-x-4 gap-y-1 rounded-md border border-line bg-canvas/50 px-3 py-2 mono text-[12px] sm:grid-cols-3">
                 <div title={latestReport.baseCommit ?? undefined}>
-                  <dt className="text-[10px] uppercase tracking-[0.05em] text-fg-faint">baseCommit</dt>
+                  <dt className="text-[11px] text-fg-faint">baseCommit</dt>
                   <dd className="text-fg-muted">{truncateHash(latestReport.baseCommit, 12)}</dd>
                 </div>
                 <div title={latestReport.headCommit ?? undefined}>
-                  <dt className="text-[10px] uppercase tracking-[0.05em] text-fg-faint">headCommit</dt>
+                  <dt className="text-[11px] text-fg-faint">headCommit</dt>
                   <dd className="text-fg-muted">{truncateHash(latestReport.headCommit, 12)}</dd>
                 </div>
                 <div title={latestReport.contentDigest ?? undefined}>
-                  <dt className="text-[10px] uppercase tracking-[0.05em] text-fg-faint">contentDigest</dt>
+                  <dt className="text-[11px] text-fg-faint">contentDigest</dt>
                   <dd className="text-fg-muted">{truncateHash(latestReport.contentDigest, 12)}</dd>
                 </div>
               </dl>
@@ -733,21 +733,21 @@ const TimelineTaskCard: React.FC<{
                   const cm = checkStatusMeta(c.status);
                   const waived = latestReport.waivedChecks?.find((w) => w.checkId === c.id);
                   return (
-                    <li key={c.id} className="bg-canvas/30 px-3 py-2 text-[12px]">
+                    <li key={c.id} className="bg-canvas/30 px-3 py-2 text-[13px]">
                       <div className="flex flex-wrap items-center gap-2">
                         <CheckIcon status={c.status} />
                         <span className="font-medium text-fg">{c.name}</span>
-                        <Badge tone={cm.tone} className="h-[18px] text-[10px]">
+                        <Badge tone={cm.tone} className="h-[18px] text-[11px]">
                           {cm.label}
                         </Badge>
                         {waived && (
-                          <Badge tone="ok" className="h-[18px] text-[10px]" title={`Waived by ${waived.waivedBy}: ${waived.reason}`}>
+                          <Badge tone="ok" className="h-[18px] text-[11px]" title={`Waived by ${waived.waivedBy}: ${waived.reason}`}>
                             Waived
                           </Badge>
                         )}
-                        <span className="ml-auto text-[11px] text-fg-faint">{c.category}</span>
+                        <span className="ml-auto text-[12px] text-fg-faint">{c.category}</span>
                       </div>
-                      {c.summary && <p className="mt-1 pl-5 text-[11.5px] text-fg-subtle">{c.summary}</p>}
+                      {c.summary && <p className="mt-1 pl-5 text-[12px] text-fg-subtle">{c.summary}</p>}
                     </li>
                   );
                 })}
@@ -756,7 +756,7 @@ const TimelineTaskCard: React.FC<{
               {/* Attempt history */}
               {reports.length > 1 && (
                 <details className="group rounded-md border border-line bg-canvas/30">
-                  <summary className="flex items-center gap-2 px-3 py-2 text-[11.5px] text-fg-subtle hover:text-fg">
+                  <summary className="flex items-center gap-2 px-3 py-2 text-[12px] text-fg-subtle hover:text-fg">
                     <History className="h-3.5 w-3.5" />
                     Attempt history ({reports.length} verification runs)
                     <ChevronRight className="ml-auto h-3 w-3 transition-transform group-open:rotate-90" />
@@ -768,13 +768,13 @@ const TimelineTaskCard: React.FC<{
                         signedOff: Boolean(rep.manualSignedOffAt),
                       });
                       return (
-                        <li key={rep.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[11.5px]">
+                        <li key={rep.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[12px]">
                           <span className="mono text-fg-muted">attempt {rep.attempt}</span>
-                          <Badge tone={rm.tone} className="h-[18px] text-[10px]">
+                          <Badge tone={rm.tone} className="h-[18px] text-[11px]">
                             {rm.label}
                           </Badge>
-                          <span className="mono text-[11px] text-fg-faint">{truncateHash(rep.contentDigest, 8)}</span>
-                          <span className="ml-auto text-[11px] text-fg-faint">{relativeTime(rep.completedAt)}</span>
+                          <span className="mono text-[12px] text-fg-faint">{truncateHash(rep.contentDigest, 8)}</span>
+                          <span className="ml-auto text-[12px] text-fg-faint">{relativeTime(rep.completedAt)}</span>
                         </li>
                       );
                     })}
@@ -783,7 +783,7 @@ const TimelineTaskCard: React.FC<{
               )}
             </div>
           ) : (
-            <p className="text-[12px] text-fg-subtle">
+            <p className="text-[13px] text-fg-subtle">
               {task.status === 'running' ? 'Checks run after the agent finishes.' : 'No verification report exists yet.'}
             </p>
           )}
@@ -793,13 +793,13 @@ const TimelineTaskCard: React.FC<{
         <StageRow step="6" title="Human decision">
           <div className="space-y-3">
             {isSignedOff && latestReport && (
-              <div className="flex items-start gap-2 rounded-md border border-ok/25 bg-ok/[0.06] px-3 py-2 text-[12px] text-fg-muted">
+              <div className="flex items-start gap-2 rounded-md border border-ok/25 bg-ok/[0.06] px-3 py-2 text-[13px] text-fg-muted">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ok" />
                 <div>
                   <p className="font-medium text-ok">
                     Manual sign-off recorded by {latestReport.manualSignedOffBy ?? 'reviewer'}
                   </p>
-                  <p className="mt-0.5 text-[11.5px]">
+                  <p className="mt-0.5 text-[12px]">
                     Bound to digest <span className="mono">{truncateHash(latestReport.contentDigest, 12)}</span>
                     {latestReport.manualSignedOffAt ? ` · ${relativeTime(latestReport.manualSignedOffAt)}` : ''}
                     {latestReport.manualSignOffNote ? ` — "${latestReport.manualSignOffNote}"` : ''}
@@ -812,17 +812,17 @@ const TimelineTaskCard: React.FC<{
             {requiresSignOff && latestReport && !isViewer && (
               <form onSubmit={submitSignOff} className="space-y-2.5 rounded-md border border-needs/35 bg-needs/[0.06] p-3">
                 <div>
-                  <p className="text-[12.5px] font-medium text-fg">Explicit manual sign-off required</p>
-                  <p className="mt-0.5 text-[11.5px] text-fg-subtle">
+                  <p className="text-[13.5px] font-medium text-fg">Explicit manual sign-off required</p>
+                  <p className="mt-0.5 text-[12px] text-fg-subtle">
                     Incomplete or unverified checks cannot silently pass. Confirm manual review for exact snapshot{' '}
                     <span className="mono text-fg-muted">{truncateHash(latestReport.contentDigest, 12)}</span>.
                   </p>
                 </div>
                 {waivableChecks.length > 0 && (
                   <div className="space-y-1">
-                    <span className="text-[11px] font-medium text-fg-muted">Waive specific incomplete / warning checks:</span>
+                    <span className="text-[12px] font-medium text-fg-muted">Waive specific incomplete / warning checks:</span>
                     {waivableChecks.map((c) => (
-                      <label key={c.id} className="flex cursor-pointer items-center gap-2 text-[12px] text-fg-muted">
+                      <label key={c.id} className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">
                         <input
                           type="checkbox"
                           className="accent-needs"
@@ -830,7 +830,7 @@ const TimelineTaskCard: React.FC<{
                           onChange={() => toggleWaiver(c.id)}
                         />
                         <span className="truncate">{c.name}</span>
-                        <Badge tone={checkStatusMeta(c.status).tone} className="h-[16px] text-[9.5px]">
+                        <Badge tone={checkStatusMeta(c.status).tone} className="h-[16px] text-[11px]">
                           {checkStatusMeta(c.status).label}
                         </Badge>
                       </label>
@@ -843,7 +843,7 @@ const TimelineTaskCard: React.FC<{
                   onChange={(e) => setSignOffNote(e.target.value)}
                   placeholder="Document what you manually verified (e.g. tested endpoint locally, reviewed docs)…"
                   aria-label="Manual sign-off note"
-                  className="field min-h-[54px] text-[12px]"
+                  className="field min-h-[54px] text-[13px]"
                   required
                 />
                 <Button type="submit" size="sm" variant="needs" busy={signingOff} disabled={!signOffNote.trim() || !latestReport.contentDigest}>
@@ -854,18 +854,18 @@ const TimelineTaskCard: React.FC<{
 
             {/* Merge gate */}
             {task.status === 'done' ? (
-              <div className="flex items-center gap-2 text-[12.5px] text-ok">
+              <div className="flex items-center gap-2 text-[13.5px] text-ok">
                 <GitMerge className="h-4 w-4" />
-                Merged into branch {task.mergedCommit && <span className="mono text-[11.5px] text-fg-subtle">{truncateHash(task.mergedCommit, 10)}</span>}
+                Merged into branch {task.mergedCommit && <span className="mono text-[12px] text-fg-subtle">{truncateHash(task.mergedCommit, 10)}</span>}
               </div>
             ) : canMerge ? (
               confirmMerge ? (
                 <form onSubmit={submitMerge} className="space-y-2 rounded-md border border-line-strong bg-canvas p-3">
-                  <label className="block text-[11.5px] font-medium text-fg-muted">
+                  <label className="block text-[12px] font-medium text-fg-muted">
                     Merge commit message (bound to digest <span className="mono">{truncateHash(latestReport?.contentDigest, 10)}</span>)
                   </label>
                   <input
-                    className="field mono text-[12px]"
+                    className="field mono text-[13px]"
                     value={commitMsg}
                     onChange={(e) => setCommitMsg(e.target.value)}
                     required
@@ -884,11 +884,11 @@ const TimelineTaskCard: React.FC<{
                   <Button size="sm" variant="success" icon={<GitMerge className="h-3.5 w-3.5" />} onClick={() => setConfirmMerge(true)}>
                     Merge snapshot {truncateHash(latestReport?.contentDigest, 8)}
                   </Button>
-                  <span className="text-[11.5px] text-fg-subtle">Host re-checks exact digest &amp; base commit before merging.</span>
+                  <span className="text-[12px] text-fg-subtle">Host re-checks exact digest &amp; base commit before merging.</span>
                 </div>
               )
             ) : (
-              <div className="flex items-center gap-2 rounded-md border border-line bg-canvas/40 px-3 py-2 text-[12px] text-fg-subtle">
+              <div className="flex items-center gap-2 rounded-md border border-line bg-canvas/40 px-3 py-2 text-[13px] text-fg-subtle">
                 <Lock className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {isViewer
@@ -908,7 +908,7 @@ const TimelineTaskCard: React.FC<{
 
             {/* Preview feedback provenance */}
             {previewFeedbackComments.length > 0 && (
-              <div className="space-y-1.5 rounded-md border border-line bg-canvas/40 px-3 py-2 text-[11.5px]">
+              <div className="space-y-1.5 rounded-md border border-line bg-canvas/40 px-3 py-2 text-[12px]">
                 <p className="flex items-center gap-1.5 font-medium text-fg-muted">
                   <Globe className="h-3.5 w-3.5 text-brand-light" aria-hidden="true" />
                   Preview feedback provenance ({previewFeedbackComments.length})
@@ -925,7 +925,7 @@ const TimelineTaskCard: React.FC<{
 
             {/* Anchored comments & handoffs summary */}
             {(comments.length > 0 || handoffs.length > 0) && (
-              <div className="flex flex-wrap gap-3 pt-1 text-[11.5px] text-fg-subtle">
+              <div className="flex flex-wrap gap-3 pt-1 text-[12px] text-fg-subtle">
                 {comments.length > 0 && (
                   <span className="inline-flex items-center gap-1.5">
                     <MessageSquare className="h-3.5 w-3.5 text-fg-faint" />
@@ -956,8 +956,8 @@ const StageRow: React.FC<{
 }> = ({ step, title, meta, children }) => (
   <div className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[160px_minmax(0,1fr)] sm:gap-4">
     <div className="flex items-start justify-between gap-2 sm:flex-col sm:justify-start sm:gap-1">
-      <div className="flex items-center gap-2 text-[12px] font-medium text-fg-muted">
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-line-strong bg-canvas mono text-[10px] text-fg-subtle">
+      <div className="flex items-center gap-2 text-[13px] font-medium text-fg-muted">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border border-line-strong bg-canvas mono text-[11px] text-fg-subtle">
           {step}
         </span>
         {title}

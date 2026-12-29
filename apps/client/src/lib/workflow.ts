@@ -5,6 +5,7 @@ export type NavView =
   | 'graph'
   | 'conflicts'
   | 'review'
+  | 'replay'
   | 'fleet'
   | 'hooks'
   | 'context'

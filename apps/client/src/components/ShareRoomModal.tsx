@@ -189,7 +189,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
             tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
             className={cx(
-              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+              'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[13px] font-medium transition-colors',
               tab === t.id ? 'bg-hover text-fg' : 'text-fg-subtle hover:bg-raised hover:text-fg-muted',
             )}
           >
@@ -205,8 +205,8 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
           {room && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-4 py-3">
               <div>
-                <div className="text-[11px] text-fg-faint">Room code</div>
-                <div className="mt-0.5 mono text-[22px] font-semibold tracking-[0.14em] text-fg">{room.roomCode}</div>
+                <div className="text-[12px] text-fg-faint">Room code</div>
+                <div className="mt-0.5 mono text-[22px] font-semibold text-fg">{room.roomCode}</div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={room.publicOrigin || room.lanEnabled ? 'ok' : 'warn'}>
@@ -231,16 +231,16 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
           )}
 
           {room && !room.lanEnabled && !room.publicOrigin && (
-            <p className="rounded-lg border border-warn/25 bg-warn/[0.06] px-4 py-2.5 text-[12.5px] leading-relaxed text-fg-muted">
+            <p className="rounded-lg border border-warn/25 bg-warn/[0.06] px-4 py-2.5 text-[13.5px] leading-relaxed text-fg-muted">
               Phones and other laptops can&apos;t reach this host yet. Restart it with{' '}
-              <span className="mono text-[12px] text-fg">npm start -- --lan</span> to let them in.
+              <span className="mono text-[13px] text-fg">npm start -- --lan</span> to let them in.
             </p>
           )}
 
           {isHost ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-canvas px-4 py-3">
               <div className="flex items-center gap-3">
-                <span className="text-[12px] font-medium text-fg-muted">Invite role</span>
+                <span className="text-[13px] font-medium text-fg-muted">Invite role</span>
                 <Segmented
                   label="Invite role"
                   value={role}
@@ -256,7 +256,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
               </Button>
             </div>
           ) : (
-            <p className="text-[12px] text-fg-subtle">Only the room host can create or revoke invite links.</p>
+            <p className="text-[13px] text-fg-subtle">Only the room host can create or revoke invite links.</p>
           )}
 
           {/* Transport Mode Guidance: Local / LAN / Cloud Relay */}
@@ -306,11 +306,11 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                     className="h-52 w-52 rounded-lg bg-white p-2"
                   />
                 ) : (
-                  <div className="flex h-52 w-52 items-center justify-center rounded-lg border border-line bg-surface text-[11px] text-fg-faint">
+                  <div className="flex h-52 w-52 items-center justify-center rounded-lg border border-line bg-surface text-[12px] text-fg-faint">
                     QR unavailable
                   </div>
                 )}
-                <span className="text-[12px] text-fg-subtle">
+                <span className="text-[13px] text-fg-subtle">
                   {qrUrl ? 'Scan to join from a phone' : 'Copy the invite link to share it'}
                 </span>
               </div>
@@ -318,9 +318,9 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
               <div className="flex min-w-0 flex-col justify-center gap-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <RoleBadge role={invite.role} />
-                  <span className="text-[11.5px] text-fg-faint">Expires {timeUntil(invite.expiresAt)}</span>
+                  <span className="text-[12px] text-fg-faint">Expires {timeUntil(invite.expiresAt)}</span>
                   {includeE2eeKey && (
-                    <Badge tone="ok" className="h-[18px] mono text-[10px]">
+                    <Badge tone="ok" className="h-[18px] mono text-[11px]">
                       <Lock className="h-2.5 w-2.5" />
                       #k={e2eeKey.slice(0, 6)}…
                     </Badge>
@@ -330,11 +330,11 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                 {/* E2EE Client-Side Fragment Toggle */}
                 <div className="flex items-start justify-between gap-3 rounded-md border border-line bg-surface px-3 py-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[12px] font-medium text-fg">
+                    <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
                       <Lock className="h-3.5 w-3.5 text-ok" aria-hidden="true" />
                       Copy E2EE Invite Link
                     </div>
-                    <p className="mt-0.5 text-[11px] leading-relaxed text-fg-faint">
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-fg-faint">
                       Appends a 256-bit <span className="mono text-fg-subtle">#k=&lt;key&gt;</span> fragment generated via Web Crypto. URL fragments stay client-side and are never sent to the server.
                     </p>
                   </div>
@@ -398,7 +398,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                           <button
                             type="button"
                             onClick={() => setShowAllLan((v) => !v)}
-                            className="self-start text-[11px] font-medium text-fg-faint underline decoration-line-strong underline-offset-2 hover:text-fg-muted"
+                            className="self-start text-[12px] font-medium text-fg-faint underline decoration-line-strong underline-offset-2 hover:text-fg-muted"
                           >
                             {showAllLan ? 'Hide extra network addresses' : `Show ${extraUrls.length} more LAN address${extraUrls.length === 1 ? '' : 'es'}`}
                           </button>
@@ -420,14 +420,14 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
 
           {isHost && activeInvites.length > 0 && (
             <div className="space-y-1.5">
-              <div className="text-[11px] font-medium text-fg-faint">Active invites</div>
+              <div className="text-[12px] font-medium text-fg-faint">Active invites</div>
               <ul className="divide-y divide-line rounded-lg border border-line bg-canvas">
                 {activeInvites.map((inv) => (
-                  <li key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2 text-[12px]">
+                  <li key={inv.id} className="flex items-center justify-between gap-3 px-3 py-2 text-[13px]">
                     <div className="flex items-center gap-2">
                       <RoleBadge role={inv.role} />
                       <span className="mono text-fg-muted">{inv.roomCode}</span>
-                      <span className="text-[11px] text-fg-faint">used {inv.usedCount}×</span>
+                      <span className="text-[12px] text-fg-faint">used {inv.usedCount}×</span>
                     </div>
                     <Button
                       size="sm"
@@ -451,7 +451,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
       {tab === 'participants' && (
         <div className="space-y-2">
           {participants.length === 0 ? (
-            <p className="py-6 text-center text-[12.5px] text-fg-faint">No active participants reported yet.</p>
+            <p className="py-6 text-center text-[13.5px] text-fg-faint">No active participants reported yet.</p>
           ) : (
             <ul className="divide-y divide-line rounded-lg border border-line bg-canvas">
               {participants.map((p) => (
@@ -459,10 +459,10 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
                   <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-[12.5px] font-medium text-fg">{p.displayName}</span>
+                      <span className="truncate text-[13.5px] font-medium text-fg">{p.displayName}</span>
                       <RoleBadge role={p.kind === 'agent' ? 'agent' : p.role} />
                     </div>
-                    <p className="truncate text-[11px] text-fg-faint">
+                    <p className="truncate text-[12px] text-fg-faint">
                       {p.status}
                       {p.activeView ? ` · viewing ${p.activeView}` : ''}
                     </p>
@@ -489,7 +489,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
       {/* Tab 3: Connect Claude Code */}
       {tab === 'claude' && (
         <div className="space-y-3">
-          <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas px-3.5 py-3 text-[12px] text-fg-muted">
+          <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas px-3.5 py-3 text-[13px] text-fg-muted">
             <Shield className="mt-0.5 h-4 w-4 shrink-0 text-run" />
             <p className="leading-relaxed">
               Add this snippet to <span className="mono text-fg">.claude/settings.json</span> so every tool call
@@ -498,16 +498,16 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
           </div>
 
           {claudeLoading ? (
-            <div className="rounded-lg border border-line bg-canvas px-4 py-8 text-center text-[12px] text-fg-faint">
+            <div className="rounded-lg border border-line bg-canvas px-4 py-8 text-center text-[13px] text-fg-faint">
               Generating hook configuration…
             </div>
           ) : claudeError ? (
-            <div className="rounded-lg border border-bad/30 bg-bad/10 px-3.5 py-3 text-[12px] text-bad">
+            <div className="rounded-lg border border-bad/30 bg-bad/10 px-3.5 py-3 text-[13px] text-bad">
               {claudeError}
             </div>
           ) : (
             <div className="relative">
-              <pre className="max-h-[300px] overflow-auto rounded-lg border border-line-strong bg-canvas p-3.5 mono text-[11.5px] leading-relaxed text-fg-muted">
+              <pre className="max-h-[300px] overflow-auto rounded-lg border border-line-strong bg-canvas p-3.5 mono text-[12px] leading-relaxed text-fg-muted">
                 {claudeSnippet}
               </pre>
               <Button
@@ -539,20 +539,20 @@ const TransportCard: React.FC<{ active: boolean; icon: React.ReactNode; title: s
       active ? 'border-ok/35 bg-ok/[0.06]' : 'border-line bg-canvas/70',
     )}
   >
-    <div className="flex items-center gap-1.5 text-[11.5px] font-medium">
+    <div className="flex items-center gap-1.5 text-[12px] font-medium">
       <span className={active ? 'text-ok' : 'text-fg-faint'}>{icon}</span>
       <span className={active ? 'text-fg' : 'text-fg-subtle'}>{title}</span>
-      {active && <span className="ml-auto mono text-[9.5px] uppercase tracking-[0.04em] text-ok">Active</span>}
+      {active && <span className="ml-auto mono text-[11px] text-ok">Active</span>}
     </div>
-    <p className="mt-1 text-[11px] leading-snug text-fg-faint">{detail}</p>
+    <p className="mt-1 text-[12px] leading-snug text-fg-faint">{detail}</p>
   </div>
 );
 
 const CopyUrlRow: React.FC<{ label: string; url: string; copied: boolean; onCopy: () => void }> = ({ label, url, copied, onCopy }) => (
   <div>
-    <div className="mb-1 text-[11px] text-fg-faint">{label}</div>
+    <div className="mb-1 text-[12px] text-fg-faint">{label}</div>
     <div className="flex items-center gap-1.5">
-      <code className="min-w-0 flex-1 truncate rounded-md border border-line-strong bg-surface px-2.5 py-1.5 mono text-[11px] text-fg-muted">
+      <code className="min-w-0 flex-1 truncate rounded-md border border-line-strong bg-surface px-2.5 py-1.5 mono text-[12px] text-fg-muted">
         {url}
       </code>
       <Button

@@ -6,45 +6,44 @@
 
 /*
  * FORGE design tokens. See docs/BRAND.md.
- * These are the "Temper" theme; lib/themeStore.ts overrides them at runtime, and
+ * These are the "Broadsheet" theme; lib/themeStore.ts overrides them at runtime, and
  * a test keeps the two in step. Status colours always carry meaning: never use
  * them as decoration, and never use brand to signal a state.
  */
 @theme static {
-  --color-canvas: #0f191e;
-  --color-surface: #152229;
-  --color-raised: #1b2b33;
-  --color-hover: #243741;
-  --color-line: #253944;
-  --color-line-strong: #3a5361;
-  --color-fg: #eef3f2;
-  --color-fg-muted: #c3d0d2;
-  --color-fg-subtle: #9db0b5;
-  --color-fg-faint: #8ba0a6;
-  --color-brand: #f3dfa2;
-  --color-ok: #5cc48b;
-  --color-run: #6fb2f2;
-  --color-warn: #e0ab4a;
-  --color-needs: #f2894a;
-  --color-bad: #f27b78;
-  --color-brand-hover: #f5e5b3;
-  --color-brand-light: #f3dfa2;
-  --color-on-brand: #0b1114;
-  --color-on-ok: #0b1114;
-  --color-on-needs: #0b1114;
-  --color-line-hover: #677b85;
-  --color-code-add: #b4e0c9;
-  --color-code-del: #f0c3c1;
-  --temper: linear-gradient(90deg, #f3dfa2, #cf9355, #a0587f, #4c74ad, #8ccbd6);
-  --temper-1: #f3dfa2;
-  --temper-2: #cf9355;
-  --temper-3: #a0587f;
-  --temper-4: #4c74ad;
-  --temper-5: #8ccbd6;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  --color-canvas: #f6f7f5;
+  --color-surface: #ffffff;
+  --color-raised: #eff1ee;
+  --color-hover: #e3e6e2;
+  --color-line: #d8dcd8;
+  --color-line-strong: #a7aeaa;
+  --color-fg: #14171a;
+  --color-fg-muted: #383e43;
+  --color-fg-subtle: #50575d;
+  --color-fg-faint: #626a70;
+  --color-brand: #1f35d6;
+  --color-ok: #17693f;
+  --color-run: #00647c;
+  --color-warn: #7a5200;
+  --color-needs: #ad3d08;
+  --color-bad: #b3202c;
+  --color-brand-hover: #4759dd;
+  --color-brand-light: #1f35d6;
+  --color-on-brand: #ffffff;
+  --color-on-ok: #ffffff;
+  --color-on-needs: #ffffff;
+  --color-line-hover: #828886;
+  --color-code-add: #153829;
+  --color-code-del: #541b21;
+  --temper: linear-gradient(90deg, #f5c21b, #ff6a1f, #1f35d6, #14171a);
+  --temper-1: #f5c21b;
+  --temper-2: #ff6a1f;
+  --temper-3: #1f35d6;
+  --temper-4: #14171a;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
 
   --font-sans-default: "Archivo Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono-default: "Martian Mono Variable", "SFMono-Regular", "Cascadia Code", ui-monospace, Menlo, monospace;
@@ -53,8 +52,8 @@
   --font-mono: var(--font-mono-default);
   --font-display: var(--font-display-default);
 
-  --shadow-pop: 0 12px 32px -8px rgb(0 0 0 / 0.45);
-  --shadow-dialog: 0 24px 64px -12px rgb(0 0 0 / 0.6);
+  --shadow-pop: 0 10px 28px -10px rgb(0 0 0 / 0.3);
+  --shadow-dialog: 0 24px 64px -16px rgb(0 0 0 / 0.45);
 
   --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
   --animate-needs-ring: needs-ring 2s ease-in-out infinite;
@@ -84,7 +83,7 @@
   #root {
     height: 100%;
     font-family: var(--font-sans);
-    font-size: 13px;
+    font-size: 14px;
     background-color: var(--color-canvas);
     color: var(--color-fg);
     -webkit-font-smoothing: antialiased;
@@ -115,7 +114,7 @@
   }
 
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   input,
@@ -155,12 +154,12 @@
   font-variant-ligatures: none;
 }
 
-/* Headings: Archivo set wide, like letters cut into a steel stamp. */
+/* Headings: Archivo set narrow and heavy, like a newspaper headline. */
 @utility headline {
   font-family: var(--font-display);
-  font-stretch: 116%;
-  font-weight: 680;
-  letter-spacing: -0.015em;
+  font-stretch: 84%;
+  font-weight: 700;
+  letter-spacing: -0.012em;
 }
 
 /* The temper band: progress, dialogs and the mark. Decoration only, never status. */
@@ -172,9 +171,9 @@
   width: 100%;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-line-strong);
-  background-color: var(--color-canvas);
-  padding: 7px 10px;
-  font-size: 13px;
+  background-color: var(--color-surface);
+  padding: 8px 11px;
+  font-size: 14px;
   color: var(--color-fg);
   transition: border-color 120ms;
   &::placeholder {
@@ -268,7 +267,7 @@
 }
 
 /* Personalization (onboarding): density + motion preferences */
-html[data-density="compact"] { font-size: 12px; }
+html[data-density="compact"] { font-size: 13px; }
 html[data-density="compact"] .field { padding: 5px 8px; }
 html[data-reduce-motion="true"] *,
 html[data-reduce-motion="true"] *::before,

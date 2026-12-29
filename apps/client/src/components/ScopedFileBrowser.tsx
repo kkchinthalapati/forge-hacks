@@ -125,11 +125,11 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
         <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-            <h3 className="truncate text-[12px] font-medium text-fg-muted">
+            <h3 className="truncate text-[13px] font-medium text-fg-muted">
               {taskId ? 'Worktree files' : 'Repository files'}
             </h3>
             {!loading && !error && (
-              <span className="mono text-[11px] tabular-nums text-fg-faint">{files.length}</span>
+              <span className="mono text-[12px] tabular-nums text-fg-faint">{files.length}</span>
             )}
           </div>
           <IconButton label="Refresh file list" className="h-6 w-6" onClick={() => setReloadTick((n) => n + 1)}>
@@ -146,7 +146,7 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter files by path…"
               aria-label="Filter files by path"
-              className="field h-7 pl-8 pr-7 mono text-[11.5px]"
+              className="field h-7 pl-8 pr-7 mono text-[12px]"
             />
             {query && (
               <button
@@ -161,7 +161,7 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
           </div>
 
           {hasOwnedConfig && (
-            <div className="flex items-center gap-1 text-[11px]" role="group" aria-label="Scope filter">
+            <div className="flex items-center gap-1 text-[12px]" role="group" aria-label="Scope filter">
               {([
                 ['all', `All (${files.length})`],
                 ['owned', `In scope (${ownedCount})`],
@@ -188,11 +188,11 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
 
         <div className="min-h-0 flex-1 overflow-y-auto p-1">
           {loading ? (
-            <p className="flex items-center gap-2 p-3 text-[12px] text-fg-subtle">
+            <p className="flex items-center gap-2 p-3 text-[13px] text-fg-subtle">
               <Spinner /> Scanning files…
             </p>
           ) : error ? (
-            <div className="space-y-2 p-3 text-[12px] text-fg-subtle">
+            <div className="space-y-2 p-3 text-[13px] text-fg-subtle">
               <p className="flex items-start gap-2 text-bad">
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{error}</span>
@@ -202,7 +202,7 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
               </Button>
             </div>
           ) : filtered.length === 0 ? (
-            <p className="p-3 text-[12px] text-fg-subtle">
+            <p className="p-3 text-[13px] text-fg-subtle">
               {query || scopeFilter !== 'all' ? 'No files match this filter.' : 'No browsable files found.'}
             </p>
           ) : (
@@ -227,13 +227,13 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
                         )}
                         aria-hidden="true"
                       />
-                      <span className="min-w-0 flex-1 truncate mono text-[11.5px]" title={entry.path}>
+                      <span className="min-w-0 flex-1 truncate mono text-[12px]" title={entry.path}>
                         {entry.path}
                       </span>
                       {hasOwnedConfig && (
                         <span
                           className={cx(
-                            'shrink-0 text-[10px] font-medium uppercase tracking-[0.03em]',
+                            'shrink-0 text-[11px] font-medium',
                             entry.inOwnedScope ? 'text-ok' : 'text-fg-faint',
                           )}
                         >
@@ -241,7 +241,7 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
                         </span>
                       )}
                       {entry.modified && (
-                        <Badge tone="warn" className="h-4 px-1 text-[9.5px]">
+                        <Badge tone="warn" className="h-4 px-1 text-[11px]">
                           mod
                         </Badge>
                       )}
@@ -253,7 +253,7 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
           )}
         </div>
 
-        <footer className="border-t border-line px-3 py-1.5 text-[11px] text-fg-faint">
+        <footer className="border-t border-line px-3 py-1.5 text-[12px] text-fg-faint">
           Read-only view. Ignored dirs (.git, node_modules, dist, build) excluded.
         </footer>
       </section>
@@ -262,15 +262,15 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
       <section className="flex min-h-[280px] min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-canvas">
         <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate mono text-[12px] text-fg">{selectedPath ?? 'No file selected'}</span>
+            <span className="truncate mono text-[13px] text-fg">{selectedPath ?? 'No file selected'}</span>
             {preview && hasOwnedConfig && (
-              <Badge tone={preview.inOwnedScope ? 'ok' : 'neutral'} className="h-4 px-1.5 text-[10px]">
+              <Badge tone={preview.inOwnedScope ? 'ok' : 'neutral'} className="h-4 px-1.5 text-[11px]">
                 {preview.inOwnedScope ? 'In owned scope' : 'Outside owned scope'}
               </Badge>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {preview && <span className="mono text-[11px] text-fg-faint">{formatBytes(preview.size)}</span>}
+            {preview && <span className="mono text-[12px] text-fg-faint">{formatBytes(preview.size)}</span>}
             {preview?.truncated && <Badge tone="warn">Truncated</Badge>}
             {preview?.binary && <Badge tone="neutral">Binary</Badge>}
             {previewLoading && <Spinner className="text-fg-faint" />}
@@ -291,34 +291,34 @@ export const ScopedFileBrowser: React.FC<ScopedFileBrowserProps> = ({
               />
             </div>
           ) : !taskId ? (
-            <p className="p-6 text-center text-[12.5px] text-fg-subtle">
+            <p className="p-6 text-center text-[13.5px] text-fg-subtle">
               Select a task with a worktree to read file contents safely.
             </p>
           ) : previewLoading ? (
-            <p className="flex items-center gap-2 p-6 text-[12.5px] text-fg-subtle">
+            <p className="flex items-center gap-2 p-6 text-[13.5px] text-fg-subtle">
               <Spinner /> Loading preview…
             </p>
           ) : previewError ? (
             <div className="p-6">
-              <p className="flex items-start gap-2 rounded-md border border-bad/25 bg-bad/[0.07] p-3 text-[12.5px] text-fg-muted">
+              <p className="flex items-start gap-2 rounded-md border border-bad/25 bg-bad/[0.07] p-3 text-[13.5px] text-fg-muted">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-bad" />
                 <span>{previewError}</span>
               </p>
             </div>
           ) : preview?.binary ? (
             <div className="p-6">
-              <p className="rounded-md border border-line bg-surface p-4 text-[12.5px] text-fg-subtle">
+              <p className="rounded-md border border-line bg-surface p-4 text-[13.5px] text-fg-subtle">
                 Binary file ({formatBytes(preview.size)}). Text preview is disabled to prevent corrupting the view.
               </p>
             </div>
           ) : preview ? (
             <div>
               {preview.truncated && (
-                <div className="border-b border-warn/25 bg-warn/[0.08] px-3.5 py-2 text-[12px] text-warn">
+                <div className="border-b border-warn/25 bg-warn/[0.08] px-3.5 py-2 text-[13px] text-warn">
                   Preview truncated for large file ({formatBytes(preview.size)}). Only the leading section is shown.
                 </div>
               )}
-              <table className="w-full border-collapse mono text-[12px] leading-[20px]">
+              <table className="w-full border-collapse mono text-[13px] leading-[20px]">
                 <tbody>
                   {previewLines.map((line, i) => (
                     <tr key={i} className="hover:bg-hover/30">

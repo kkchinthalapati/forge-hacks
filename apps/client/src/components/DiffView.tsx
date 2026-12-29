@@ -301,7 +301,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
           </div>
 
           {typeof fileCount === 'number' && fileCount > 1 && typeof fileIndex === 'number' && (
-            <div className="flex items-center gap-1.5 text-[11.5px] text-fg-subtle">
+            <div className="flex items-center gap-1.5 text-[12px] text-fg-subtle">
               <span className="mono tabular-nums">
                 {fileIndex + 1} / {fileCount}
               </span>
@@ -333,23 +333,23 @@ export const DiffView: React.FC<DiffViewProps> = ({
       )}
 
       {truncated && !showToolbar && (
-        <div className="sticky left-0 border-b border-warn/25 bg-warn/[0.08] px-3 py-1.5 text-[11.5px] text-warn">
+        <div className="sticky left-0 border-b border-warn/25 bg-warn/[0.08] px-3 py-1.5 text-[12px] text-warn">
           Diff output was truncated by the host for size safety. Some changes may not be displayed below.
         </div>
       )}
 
       {isBinaryPatch ? (
-        <div className="p-6 text-center text-[12.5px] text-fg-subtle">
+        <div className="p-6 text-center text-[13.5px] text-fg-subtle">
           Binary file changed — textual diff is not available for this asset.
         </div>
       ) : viewMode === 'unified' ? (
-        <table ref={tableRef} className="w-full border-collapse mono text-[12px] leading-[20px]">
+        <table ref={tableRef} className="w-full border-collapse mono text-[13px] leading-[20px]">
           <tbody>
             {rows.map((r, i) => {
               if (r.kind === 'hunk') {
                 return (
                   <tr key={i} className="bg-run/[0.06]">
-                    <td colSpan={3} className="select-none px-3 py-0.5 text-[11px] text-run/90">
+                    <td colSpan={3} className="select-none px-3 py-0.5 text-[12px] text-run/90">
                       {r.text}
                     </td>
                   </tr>
@@ -358,7 +358,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
               if (r.kind === 'meta') {
                 return (
                   <tr key={i}>
-                    <td colSpan={3} className="px-3 text-[11px] italic text-fg-faint">
+                    <td colSpan={3} className="px-3 text-[12px] italic text-fg-faint">
                       {r.text}
                     </td>
                   </tr>
@@ -422,7 +422,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
           </tbody>
         </table>
       ) : (
-        <table ref={tableRef} className="w-full table-fixed border-collapse mono text-[12px] leading-[20px]">
+        <table ref={tableRef} className="w-full table-fixed border-collapse mono text-[13px] leading-[20px]">
           <colgroup>
             <col className="w-[46px]" />
             <col className="w-[calc(50%-46px)]" />
@@ -434,7 +434,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
               if (pair.kind === 'hunk') {
                 return (
                   <tr key={i} className="bg-run/[0.06]">
-                    <td colSpan={4} className="select-none px-3 py-0.5 text-[11px] text-run/90">
+                    <td colSpan={4} className="select-none px-3 py-0.5 text-[12px] text-run/90">
                       {pair.text}
                     </td>
                   </tr>
@@ -443,7 +443,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
               if (pair.kind === 'meta') {
                 return (
                   <tr key={i}>
-                    <td colSpan={4} className="px-3 text-[11px] italic text-fg-faint">
+                    <td colSpan={4} className="px-3 text-[12px] italic text-fg-faint">
                       {pair.text}
                     </td>
                   </tr>
@@ -521,7 +521,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
       )}
 
       {isLarge && !showAllRows && (
-        <div className="sticky left-0 flex items-center justify-between gap-3 border-t border-line bg-surface px-3.5 py-2 text-[12px] text-fg-subtle">
+        <div className="sticky left-0 flex items-center justify-between gap-3 border-t border-line bg-surface px-3.5 py-2 text-[13px] text-fg-subtle">
           <span>
             Showing first {LARGE_DIFF_ROW_LIMIT} of {allRows.length} diff lines to keep scrolling responsive.
           </span>

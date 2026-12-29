@@ -233,17 +233,17 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
           <Wordmark suffix="Room" />
 
           <h1 className="headline mt-7 text-[24px] leading-tight text-fg">Join a live session</h1>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-fg-subtle">
+          <p className="mt-1 text-[13.5px] leading-relaxed text-fg-subtle">
             Watch the agents work and approve their requests from here.
           </p>
 
           {joinError && (
-            <p className="mt-4 rounded-md border border-bad/30 bg-bad/10 px-3 py-2 text-[12px] text-bad">{joinError}</p>
+            <p className="mt-4 rounded-md border border-bad/30 bg-bad/10 px-3 py-2 text-[13px] text-bad">{joinError}</p>
           )}
 
           <div className="mt-5 space-y-3.5">
             <div>
-              <label htmlFor="join-name" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+              <label htmlFor="join-name" className="mb-1.5 block text-[13px] font-medium text-fg-muted">
                 Your name
               </label>
               <input
@@ -258,12 +258,12 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             </div>
 
             <div>
-              <label htmlFor="join-code" className="mb-1.5 block text-[12px] font-medium text-fg-muted">
+              <label htmlFor="join-code" className="mb-1.5 block text-[13px] font-medium text-fg-muted">
                 Room code
               </label>
               <input
                 id="join-code"
-                className="field h-11 mono text-[16px] uppercase tracking-[0.12em]"
+                className="field h-11 mono text-[16px]"
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                 autoComplete="off"
@@ -273,11 +273,11 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             </div>
 
             {joinToken ? (
-              <p className="rounded-md border border-ok/25 bg-ok/10 px-3 py-1.5 text-[11.5px] text-ok">
+              <p className="rounded-md border border-ok/25 bg-ok/10 px-3 py-1.5 text-[12px] text-ok">
                 Your invite is ready. Add your name to join.
               </p>
             ) : (
-              <p className="rounded-md border border-line bg-raised px-3 py-1.5 text-[11.5px] text-fg-subtle">
+              <p className="rounded-md border border-line bg-raised px-3 py-1.5 text-[12px] text-fg-subtle">
                 The code alone isn't enough. Scan the QR code or open the invite link from the host's Share room window.
               </p>
             )}
@@ -285,7 +285,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             <Button
               type="submit"
               variant="primary"
-              className="mt-1 h-11 w-full text-[14px]"
+              className="mt-1 h-11 w-full text-[15px]"
               busy={joining}
               disabled={!displayName.trim() || !joinToken.trim()}
             >
@@ -307,10 +307,10 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
           <ForgeMark size={28} />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="truncate mono text-[12px] font-semibold text-fg sm:text-[12.5px]">{room?.roomCode ?? 'FORGE'}</span>
+              <span className="truncate mono text-[13px] font-semibold text-fg sm:text-[13.5px]">{room?.roomCode ?? 'FORGE'}</span>
               <RoleBadge role={session.role} />
             </div>
-            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-fg-faint">
+            <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-faint">
               <Dot tone={conn === 'live' ? 'ok' : conn === 'connecting' ? 'warn' : 'bad'} live={conn === 'connecting'} />
               <span className="shrink-0">{conn === 'live' ? 'Live' : conn === 'connecting' ? 'Connecting…' : 'Offline'}</span>
               <span className="truncate">· {session.displayName}</span>
@@ -345,7 +345,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
 
         {/* Connected Avatars */}
         <section className="rounded-lg border border-line bg-surface p-3.5">
-          <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-medium text-fg-faint">
+          <div className="mb-2.5 flex items-center gap-1.5 text-[12px] font-medium text-fg-faint">
             <Users className="h-3.5 w-3.5" />
             In this room ({participants.length})
           </div>
@@ -353,7 +353,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             {participants.map((p) => (
               <div key={p.id} className="inline-flex items-center gap-2 rounded-full border border-line bg-canvas py-1 pl-1 pr-2.5">
                 <ParticipantAvatar name={p.displayName} kind={p.kind} color={p.color} status={p.status} size="sm" />
-                <span className="max-w-[120px] truncate text-[12px] text-fg-muted">{p.displayName}</span>
+                <span className="max-w-[120px] truncate text-[13px] text-fg-muted">{p.displayName}</span>
               </div>
             ))}
           </div>
@@ -361,12 +361,12 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
 
         {/* Live Hooks & Room Feed */}
         <section className="rounded-lg border border-line bg-surface">
-          <header className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[12px] font-medium text-fg-muted">
+          <header className="flex items-center gap-2 border-b border-line px-4 py-2.5 text-[13px] font-medium text-fg-muted">
             <Shield className="h-3.5 w-3.5 text-fg-faint" />
             Live feed
           </header>
           {feed.length === 0 ? (
-            <p className="px-4 py-8 text-center text-[12.5px] text-fg-faint">Waiting for live hooks or room messages…</p>
+            <p className="px-4 py-8 text-center text-[13.5px] text-fg-faint">Waiting for live hooks or room messages…</p>
           ) : (
             <ul className="divide-y divide-line">
               {feed.map((entry) => {
@@ -374,15 +374,15 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
                   const dec = hookDecisionMeta(entry.data.decision);
                   return (
                     <li key={entry.id} className="space-y-1 px-4 py-3">
-                      <div className="flex items-center gap-2 text-[11.5px]">
+                      <div className="flex items-center gap-2 text-[12px]">
                         <Dot tone={hookEventTone(entry.data.eventType)} />
                         <span className="font-medium text-fg">{entry.data.eventType}</span>
-                        <Badge tone={dec.tone} className="h-[18px] mono text-[10px] uppercase">
+                        <Badge tone={dec.tone} className="h-[18px] mono text-[11px]">
                           {dec.label}
                         </Badge>
                         <span className="ml-auto text-fg-faint">{relativeTime(entry.ts)}</span>
                       </div>
-                      <p className="text-[12.5px] leading-relaxed text-fg-muted">{entry.data.summary}</p>
+                      <p className="text-[13.5px] leading-relaxed text-fg-muted">{entry.data.summary}</p>
                     </li>
                   );
                 }
@@ -391,25 +391,25 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
                     <li key={entry.id} className="flex items-start gap-2.5 bg-run/[0.03] px-4 py-3">
                       <ArrowRightLeft className="mt-0.5 h-3.5 w-3.5 shrink-0 text-run" />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[11.5px]">
+                        <div className="flex items-center gap-1.5 text-[12px]">
                           <span className="font-medium text-fg">{entry.data.fromName}</span>
                           <span className="text-fg-faint">→</span>
                           <span className="font-medium text-fg">{entry.data.toName}</span>
                           <span className="ml-auto text-fg-faint">{relativeTime(entry.ts)}</span>
                         </div>
-                        <p className="mt-0.5 text-[12.5px] text-fg-muted">{entry.data.summary}</p>
+                        <p className="mt-0.5 text-[13.5px] text-fg-muted">{entry.data.summary}</p>
                       </div>
                     </li>
                   );
                 }
                 return (
                   <li key={entry.id} className="px-4 py-3">
-                    <div className="flex items-center gap-2 text-[11.5px]">
+                    <div className="flex items-center gap-2 text-[12px]">
                       <span className="font-medium text-fg">{entry.data.fromName}</span>
                       <span className="text-fg-faint">{entry.data.kind}</span>
                       <span className="ml-auto text-fg-faint">{relativeTime(entry.ts)}</span>
                     </div>
-                    <p className="mt-0.5 text-[12.5px] text-fg-muted">{entry.data.body}</p>
+                    <p className="mt-0.5 text-[13.5px] text-fg-muted">{entry.data.body}</p>
                   </li>
                 );
               })}
@@ -452,7 +452,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
         <div
           role={toast.kind === 'err' ? 'alert' : 'status'}
           className={cx(
-            'fixed left-4 right-4 z-50 mx-auto max-w-md rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[13px] shadow-pop',
+            'fixed left-4 right-4 z-50 mx-auto max-w-md rounded-lg border border-line-strong bg-raised px-3.5 py-2.5 text-[14px] shadow-pop',
             isViewer ? 'bottom-4' : 'bottom-[calc(5rem+env(safe-area-inset-bottom))]',
             toast.kind === 'ok' ? 'text-fg' : 'text-bad',
           )}

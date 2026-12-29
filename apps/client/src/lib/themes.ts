@@ -3,9 +3,35 @@ import type { Theme } from './theme.ts';
 /** Built-in themes. The first is the brand default and must match the tokens in index.css. */
 export const BUILT_IN_THEMES: readonly [Theme, ...Theme[]] = [
   {
+    id: 'broadsheet',
+    name: 'Broadsheet',
+    description: 'Clean paper, black ink and one ultramarine. The FORGE default.',
+    colors: {
+      canvas: '#f6f7f5',
+      surface: '#ffffff',
+      raised: '#eff1ee',
+      hover: '#e3e6e2',
+      line: '#d8dcd8',
+      lineStrong: '#a7aeaa',
+      fg: '#14171a',
+      fgMuted: '#383e43',
+      fgSubtle: '#50575d',
+      fgFaint: '#626a70',
+      brand: '#1f35d6',
+      ok: '#17693f',
+      run: '#00647c',
+      warn: '#7a5200',
+      needs: '#ad3d08',
+      bad: '#b3202c',
+    },
+    temper: ['#f5c21b', '#ff6a1f', '#1f35d6', '#14171a'],
+    radius: 4,
+    fonts: {},
+  },
+  {
     id: 'temper',
     name: 'Temper',
-    description: 'Blued steel and pale straw. The FORGE default.',
+    description: 'The dark option: blued steel and pale straw.',
     colors: {
       canvas: '#0f191e',
       surface: '#152229',

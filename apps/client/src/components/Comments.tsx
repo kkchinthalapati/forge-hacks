@@ -13,12 +13,12 @@ export const CommentCard: React.FC<{
 }> = ({ comment: c, anchor, onToggleResolved }) => (
   <div
     className={cx(
-      'flex items-start justify-between gap-2 rounded-md border px-3 py-2 text-[12px]',
+      'flex items-start justify-between gap-2 rounded-md border px-3 py-2 text-[13px]',
       c.resolved ? 'border-line bg-surface' : 'border-line-strong bg-raised',
     )}
   >
     <div className="min-w-0 flex-1">
-      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+      <div className="flex flex-wrap items-center gap-2 text-[12px]">
         <span className="font-medium text-fg">{c.authorName}</span>
         {anchor && <span className="mono text-fg-subtle">{anchor}</span>}
         <span className="text-fg-subtle">{relativeTime(c.createdAt)}</span>
@@ -78,11 +78,11 @@ export const CommentComposer: React.FC<{
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         placeholder={`${label}…`}
-        className="field min-h-[52px] resize-y text-[12px]"
+        className="field min-h-[52px] resize-y text-[13px]"
         autoFocus
       />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-fg-muted">
+        <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-fg-muted">
           <input type="checkbox" checked={sendToAgent} onChange={(e) => setSendToAgent(e.target.checked)} />
           Send to agent
         </label>

@@ -66,7 +66,7 @@ export const Onboarding: React.FC<OnboardingProps> = (props) => {
                 key={s.id}
                 aria-current={current ? 'step' : undefined}
                 className={cx(
-                  'border-t-2 pt-2 text-[11.5px]',
+                  'border-t-2 pt-2 text-[12px]',
                   current ? 'border-brand-light text-fg' : done ? 'border-ok text-fg-subtle' : 'border-line-strong text-fg-subtle',
                 )}
               >
@@ -143,7 +143,7 @@ const StepForm: React.FC<{
       }}
     >
       <h1 className="headline text-[26px] leading-tight text-fg">{title}</h1>
-      <p className="mt-1.5 text-[13px] leading-relaxed text-fg-subtle">{body}</p>
+      <p className="mt-1.5 text-[14px] leading-relaxed text-fg-subtle">{body}</p>
       <div className="mt-6 space-y-4">{children}</div>
       {error && (
         <div className="mt-4">
@@ -252,31 +252,31 @@ const STACK = ['typescript','javascript','python','rust','go','java','c++','c#',
 
 const Section: React.FC<{ title: string; hint?: string; children: React.ReactNode }> = ({ title, hint, children }) => (
   <fieldset className="rounded-lg border border-line bg-surface p-3.5">
-    <legend className="px-1 text-[12.5px] font-semibold text-fg">{title}</legend>
-    {hint && <p className="-mt-0.5 mb-2.5 text-[12px] leading-relaxed text-fg-subtle">{hint}</p>}
+    <legend className="px-1 text-[13.5px] font-semibold text-fg">{title}</legend>
+    {hint && <p className="-mt-0.5 mb-2.5 text-[13px] leading-relaxed text-fg-subtle">{hint}</p>}
     {children}
   </fieldset>
 );
 const Chips: React.FC<{ options: Array<{id:string;label:string}>; selected: string[]; onToggle:(id:string)=>void }> = ({options,selected,onToggle}) => (
   <div className="flex flex-wrap gap-1.5">{options.map((o)=>(
     <button key={o.id} type="button" aria-pressed={selected.includes(o.id)} onClick={()=>onToggle(o.id)}
-      className={cx('rounded-full border px-2.5 py-1 text-[12px]', selected.includes(o.id)?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
+      className={cx('rounded-full border px-2.5 py-1 text-[13px]', selected.includes(o.id)?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
   ))}</div>
 );
 const Choice: React.FC<{ label:string; value:string; options:Array<{id:string;label:string}>; onChange:(v:string)=>void }> = ({label,value,options,onChange}) => (
   <div className="flex flex-wrap items-center gap-2 py-1">
-    <span className="w-36 shrink-0 text-[12.5px] text-fg-muted">{label}</span>
+    <span className="w-36 shrink-0 text-[13.5px] text-fg-muted">{label}</span>
     <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={label}>{options.map((o)=>(
       <button key={o.id} type="button" role="radio" aria-checked={value===o.id} onClick={()=>onChange(o.id)}
-        className={cx('rounded-md border px-2.5 py-1 text-[12px]', value===o.id?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
+        className={cx('rounded-md border px-2.5 py-1 text-[13px]', value===o.id?'border-fg-subtle bg-raised text-fg':'border-line-strong text-fg-subtle hover:bg-raised')}>{o.label}</button>
     ))}</div>
   </div>
 );
 const Toggle: React.FC<{ label:string; body:string; checked:boolean; onChange:(v:boolean)=>void }> = ({label,body,checked,onChange}) => (
   <label className="flex cursor-pointer items-start gap-2.5 py-1.5">
     <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e)=>onChange(e.target.checked)} />
-    <span><span className="block text-[12.5px] font-medium text-fg">{label}</span>
-    <span className="block text-[12px] text-fg-subtle">{body}</span></span>
+    <span><span className="block text-[13.5px] font-medium text-fg">{label}</span>
+    <span className="block text-[13px] text-fg-subtle">{body}</span></span>
   </label>
 );
 
@@ -309,8 +309,8 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
           {ROLES.map((r) => (
             <label key={r.id} className={cx('flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5', draft.role === r.id ? 'border-fg-subtle bg-raised' : 'border-line-strong hover:bg-raised')}>
               <input type="radio" name="role" className="mt-0.5" checked={draft.role === r.id} onChange={() => set('role', r.id)} />
-              <span><span className="block text-[13px] font-medium text-fg">{r.label}</span>
-              <span className="mt-0.5 block text-[12px] text-fg-subtle">{r.body}</span></span>
+              <span><span className="block text-[14px] font-medium text-fg">{r.label}</span>
+              <span className="mt-0.5 block text-[13px] text-fg-subtle">{r.body}</span></span>
             </label>
           ))}
         </div>
@@ -318,9 +318,9 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
           <Choice label="Experience" value={draft.experience ?? ''} onChange={(v) => set('experience', v as OnboardingPreferences['experience'])}
             options={[{id:'new',label:'New to agents'},{id:'intermediate',label:'Intermediate'},{id:'advanced',label:'Advanced'}]} />
         </div>
-        <p className="mb-1.5 mt-2 text-[12px] font-medium text-fg-muted">Goals</p>
+        <p className="mb-1.5 mt-2 text-[13px] font-medium text-fg-muted">Goals</p>
         <Chips options={GOALS} selected={draft.goals} onToggle={(id) => toggleIn('goals', id)} />
-        <p className="mb-1.5 mt-3 text-[12px] font-medium text-fg-muted">Your stack</p>
+        <p className="mb-1.5 mt-3 text-[13px] font-medium text-fg-muted">Your stack</p>
         <Chips options={STACK.map((s) => ({ id: s, label: s }))} selected={draft.stack} onToggle={(id) => toggleIn('stack', id)} />
       </Section>
 
@@ -334,10 +334,10 @@ const PreferencesStep: React.FC<{ status: OnboardingStatus; providers: ProviderI
         <Choice label="Notifications" value={draft.notifications} onChange={(v) => set('notifications', v as OnboardingPreferences['notifications'])}
           options={[{id:'all',label:'Everything'},{id:'needs-you',label:'Needs-you only'},{id:'off',label:'Off'}]} />
         {providers.length > 0 && <>
-          <p className="mb-1.5 mt-2 text-[12px] font-medium text-fg-muted">Agents you plan to use</p>
+          <p className="mb-1.5 mt-2 text-[13px] font-medium text-fg-muted">Agents you plan to use</p>
           <div className="divide-y divide-line rounded-lg border border-line-strong">
             {providers.map((p) => (
-              <label key={p.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-raised">
+              <label key={p.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[13.5px] hover:bg-raised">
                 <input type="checkbox" checked={draft.providers.includes(p.id)} onChange={() => toggleIn('providers', p.id)} />
                 <span className="flex-1 text-fg">{p.name}</span>
                 <Badge tone={p.installed ? 'ok' : 'faint'}>{p.installed ? 'Installed' : 'Not installed'}</Badge>
@@ -384,10 +384,10 @@ const ProjectStep: React.FC<{ projects: Project[]; onProject: (p: Project) => vo
     >
       {projects.length > 0 && (
         <fieldset>
-          <legend className="mb-1.5 text-[12px] font-medium text-fg-muted">Already open on this host</legend>
+          <legend className="mb-1.5 text-[13px] font-medium text-fg-muted">Already open on this host</legend>
           <div className="divide-y divide-line rounded-lg border border-line-strong bg-surface">
             {projects.map((p) => (
-              <label key={p.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[12.5px] hover:bg-raised">
+              <label key={p.id} className="flex cursor-pointer items-center gap-2.5 px-3 py-2 text-[13.5px] hover:bg-raised">
                 <input
                   type="radio"
                   name="existing-project"
@@ -400,7 +400,7 @@ const ProjectStep: React.FC<{ projects: Project[]; onProject: (p: Project) => vo
                 />
                 <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-fg-faint" />
                 <span className="text-fg">{p.name}</span>
-                <span className="min-w-0 flex-1 truncate mono text-[11px] text-fg-faint">{p.rootPath}</span>
+                <span className="min-w-0 flex-1 truncate mono text-[12px] text-fg-faint">{p.rootPath}</span>
               </label>
             ))}
           </div>
