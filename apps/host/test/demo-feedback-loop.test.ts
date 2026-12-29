@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -66,11 +67,12 @@ async function setup(enableSimulator: boolean) {
     orch.previews.stopAll();
     await server.close();
     roomManager.close();
-    orch.close();
+    await orch.closeAndWait(5000);
     db.close();
     if (previousWait === undefined) delete process.env.FORGE_SIMULATOR_APPROVAL_WAIT_MS;
     else process.env.FORGE_SIMULATOR_APPROVAL_WAIT_MS = previousWait;
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    // Async on purpose: Windows frees a stopped child's folder only once this event loop reaps it.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
   const project = await orch.addProject({ rootPath: repo, name: 'demo' });
   return { db, orch, project };

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkbenchFileReadResponse, WorkbenchFileWriteResponse } from '@forge/protocol';
 import { caretPosition, moveCaret, rebaseDraft } from '../lib/liveDraft.ts';
 import {
@@ -180,7 +180,6 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
   const syncInFlightRef = useRef(false);
   const blockedByConflictRef = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  const caretRef = useRef<{ start: number; end: number } | null>(null);
   const refreshRef = useRef<Promise<void> | null>(null);
   const lastCursorSentRef = useRef(0);
   const cursorTimerRef = useRef<number | null>(null);
@@ -269,26 +268,26 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     return snapshot.buffers.find((b) => b.id === selectedBufferId) ?? snapshot.buffers[0] ?? null;
   }, [snapshot, selectedBufferId]);
 
-  /** Replaces the editor text without losing the caret. */
+  /**
+   * Replaces the editor text without losing the caret. The textarea is uncontrolled and written
+   * directly: waiting for a render would let a keystroke land on the text being replaced.
+   */
   const showDraft = useCallback((next: string) => {
     const before = draftContentRef.current;
-    if (next === before) return;
-    const el = editorRef.current;
-    if (el && document.activeElement === el) {
-      caretRef.current = {
-        start: moveCaret(before, next, el.selectionStart),
-        end: moveCaret(before, next, el.selectionEnd),
-      };
-    }
     draftContentRef.current = next;
     setDraftContent(next);
+    const el = editorRef.current;
+    if (!el || el.value === next) return;
+    const start = moveCaret(before, next, el.selectionStart);
+    const end = moveCaret(before, next, el.selectionEnd);
+    el.value = next;
+    if (document.activeElement === el) el.setSelectionRange(start, end);
   }, []);
 
-  useLayoutEffect(() => {
-    const caret = caretRef.current;
-    caretRef.current = null;
-    if (caret) editorRef.current?.setSelectionRange(caret.start, caret.end);
-  }, [draftContent]);
+  const mountEditor = useCallback((el: HTMLTextAreaElement | null) => {
+    editorRef.current = el;
+    if (el) el.value = draftContentRef.current;
+  }, []);
 
   /** Brings teammates' newer text into the editor, keeping anything not yet synced. */
   const reconcile = useCallback(() => {
@@ -297,9 +296,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     if (!shared || syncInFlightRef.current || blockedByConflictRef.current) return;
     if (!base || base.id !== shared.id) {
       draftBaseRef.current = shared;
-      caretRef.current = null;
-      draftContentRef.current = shared.content;
-      setDraftContent(shared.content);
+      showDraft(shared.content);
       return;
     }
     if (shared.version <= base.version) return;
@@ -311,11 +308,12 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
   }, [showDraft]);
 
   useEffect(() => {
-    if (!activeBuffer) {
+    // A file the host has not shared arrives with its text withheld. That blank must never become
+    // the base of an edit, or the first keystroke after sharing would replace the whole file.
+    if (!activeBuffer || activeBuffer.consentRequired) {
       sharedRef.current = null;
       draftBaseRef.current = null;
-      draftContentRef.current = '';
-      setDraftContent('');
+      showDraft('');
       setConflicts([]);
       return;
     }
@@ -325,7 +323,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     }
     sharedRef.current = { id: activeBuffer.id, content: activeBuffer.content, version: activeBuffer.version };
     reconcile();
-  }, [activeBuffer?.id, activeBuffer?.version, activeBuffer?.content, reconcile]);
+  }, [activeBuffer?.id, activeBuffer?.version, activeBuffer?.content, activeBuffer?.consentRequired, reconcile, showDraft]);
 
   /** Collapses a burst of live events into one snapshot fetch that every caller can await. */
   const refreshSoon = useCallback((): Promise<void> => {
@@ -428,7 +426,8 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
     try {
       const onDisk = await readProjectFile(filePath);
       const expected = diskDigestRef.current.get(id) ?? null;
-      const content = sharedRef.current?.content ?? activeBuffer.content;
+      const shared = sharedRef.current?.content ?? activeBuffer.content;
+      const content = onDisk?.content.includes('\r\n') ? shared.replaceAll('\n', '\r\n') : shared;
       if (onDisk && onDisk.digest !== expected && onDisk.content !== content) {
         const replace = window.confirm(
           `${filePath} in your project is different from the version this shared file started from. Replace it with the shared text?`,
@@ -464,7 +463,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
           projectId,
           taskId,
           filePath: newBufferPath.trim(),
-          content: existing?.content ?? '',
+          content: existing?.content.replaceAll('\r\n', '\n') ?? '',
           shareConsent: false,
           clientEventId: `buf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         }),
@@ -1347,9 +1346,9 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
                     </div>
                     <div className="relative min-w-0 flex-1">
                       <textarea
-                        ref={editorRef}
+                        key={activeBuffer.id}
+                        ref={mountEditor}
                         aria-label={`Code editor for ${activeBuffer.filePath}`}
-                        value={draftContent}
                         readOnly={!canEdit}
                         rows={Math.max(15, lineCount)}
                         wrap="off"

@@ -51,6 +51,7 @@ import { discoverProviders, findProvider } from '../runtime/providers.ts';
 import type { ProviderCredentialStore } from '../runtime/providerCredentials.ts';
 import type { ProviderRegistry } from '../automation/providerRegistry.ts';
 import type { RoutingBudgetService } from '../automation/routingBudgetService.ts';
+import { redactText } from '../runtime/redact.ts';
 import { SessionManager } from '../runtime/sessionManager.ts';
 import { computeConfigDigest, VerificationEngine } from '../verification/verificationEngine.ts';
 import { detectConflicts, reconcileConflicts } from './conflictDetector.ts';
@@ -1099,7 +1100,7 @@ export class OrchestrationService extends EventEmitter<{
     if (!task) return;
     if (task.status === 'running') {
       if (code === 0) {
-        await this.triggerVerification(task.id, 'agent-exit');
+        await this.triggerVerification(task.id, 'agent-exit').catch(() => {});
       } else {
         task.status = 'failed';
         task.error = `Agent session exited with code ${code ?? 'unknown'}.`;
@@ -1173,6 +1174,20 @@ export class OrchestrationService extends EventEmitter<{
   }
 
   // ---- Independent Verification ----
+  /** A check that could not run is a failure a person can see and retry, never a task stuck on "verifying". */
+  private failUnverifiableTask(taskId: string, err: unknown): void {
+    if (this.closed) return;
+    const task = this.db.getTask(taskId);
+    if (!task || task.status !== 'verifying') return;
+    task.status = 'failed';
+    task.error = `Verification could not run: ${redactText(err instanceof Error ? err.message : String(err))}`;
+    task.updatedAt = Date.now();
+    this.db.upsertTask(task);
+    if (task.sessionId) this.sessions.setState(task.sessionId, 'failed');
+    this.db.audit(task.projectId, 'forge-verifier', 'verify.error', task.title, task.error);
+    this.notify(task.projectId, 'verification-failed-to-run');
+  }
+
   async triggerVerification(taskId: string, actor = 'forge-verifier'): Promise<VerificationReport> {
     if (this.verifyingTasks.has(taskId)) {
       throw new ForgeError(409, 'Verification is already running for this task');
@@ -1293,6 +1308,9 @@ export class OrchestrationService extends EventEmitter<{
       this.notify(project.id, 'verification-completed');
       void this.tick(project.id);
       return report;
+    } catch (err) {
+      this.failUnverifiableTask(taskId, err);
+      throw err;
     } finally {
       this.verifyingTasks.delete(taskId);
     }
@@ -2042,7 +2060,8 @@ export class OrchestrationService extends EventEmitter<{
       task.summary = summary.slice(0, 2000);
       task.updatedAt = Date.now();
       this.db.upsertTask(task);
-      void this.triggerVerification(task.id, session?.name ?? 'agent');
+      // The task itself records why a verification could not run.
+      void this.triggerVerification(task.id, session?.name ?? 'agent').catch(() => {});
     }
     return { task };
   }

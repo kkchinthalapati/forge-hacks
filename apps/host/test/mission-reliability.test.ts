@@ -409,9 +409,38 @@ describe('Mission reliability & verification hardening', () => {
     expect(existsSync(path.join(doneB.worktreePath!, 'src', 'consumer.js'))).toBe(true);
   });
 
+  it('fails a task visibly when its verification cannot run, so it can be retried', async () => {
+    const h = await setupHost(true);
+    const { mission } = await h.orch.createMission({
+      projectId: h.project.id,
+      title: 'Unverifiable',
+      objective: 'Lose the worktree',
+      acceptanceCriteria: [],
+      autoPropose: false,
+    });
+    const task = await h.orch.addManualTask(mission.id, { title: 'Vanishing worktree', ownedPaths: ['src/**'] });
+    h.db.upsertTask({ ...task, status: 'running', worktreeName: 'gone', worktreePath: path.join(h.repoDir, 'gone') });
+
+    await expect(h.orch.triggerVerification(task.id)).rejects.toThrow();
+    expect(h.db.getTask(task.id)).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('Verification could not run'),
+    });
+    // The lock is released too: a second attempt reaches the same error rather than "already running".
+    await expect(h.orch.triggerVerification(task.id)).rejects.not.toThrow(/already running/);
+  });
+
   it('addManualTask() does not hardcode an unavailable claude provider when providerId is omitted', async () => {
     const restorePath = isolatePath();
     cleanups.push(restorePath);
+    // A developer's own API keys would otherwise make a provider ready.
+    for (const key of Object.keys(process.env).filter((k) => k.endsWith('_API_KEY'))) {
+      const value = process.env[key];
+      delete process.env[key];
+      cleanups.push(() => {
+        process.env[key] = value;
+      });
+    }
 
     const h = await setupHost(true);
     await h.orch.refreshProviders(false);
