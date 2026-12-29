@@ -17,6 +17,7 @@ const NODE_H = 96;
 const COL_GAP = 72;
 const ROW_GAP = 20;
 const PAD = 24;
+const LABEL_H = 20;
 
 const EDGE = { idle: 'var(--color-line-hover)', done: 'var(--color-ok)', focus: 'var(--color-brand-light)' };
 
@@ -56,7 +57,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
       const colH = list.length * NODE_H + (list.length - 1) * ROW_GAP;
       const offset = (totalH - colH) / 2;
       list.forEach((t, row) => {
-        pos.set(t.id, { x: PAD + col * (NODE_W + COL_GAP), y: PAD + offset + row * (NODE_H + ROW_GAP) });
+        pos.set(t.id, { x: PAD + col * (NODE_W + COL_GAP), y: PAD + LABEL_H + offset + row * (NODE_H + ROW_GAP) });
       });
     }
 
@@ -74,7 +75,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
       pos,
       edges,
       width: PAD * 2 + (maxCol + 1) * NODE_W + maxCol * COL_GAP,
-      height: PAD * 2 + totalH,
+      height: PAD * 2 + LABEL_H + totalH,
       columns: maxCol + 1,
     };
   }, [tasks]);
@@ -115,7 +116,7 @@ export const TaskGraph: React.FC<TaskGraphProps> = ({ tasks, conflicts, provider
           {Array.from({ length: layout.columns }, (_, i) => (
             <span
               key={i}
-              className="absolute top-2 text-[13px] font-semibold text-fg"
+              className="absolute top-3 text-[13px] font-semibold text-fg"
               style={{ left: PAD + i * (NODE_W + COL_GAP) }}
             >
               {i === 0 ? 'Starts immediately' : `Wave ${i + 1}`}

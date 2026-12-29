@@ -177,7 +177,7 @@ export const LiveBoard: React.FC<BoardProps> = ({
                 paused ? 'bg-needs/10' : selected ? 'bg-hover' : 'hover:bg-raised',
               )}
             >
-              <div className="flex min-w-0 gap-3 max-@3xl:col-span-2">
+              <div className="flex min-w-0 gap-3 @max-3xl:col-span-2">
                 <ParticipantAvatar
                   name={provider?.name ?? t.providerId}
                   kind="agent"
@@ -206,7 +206,7 @@ export const LiveBoard: React.FC<BoardProps> = ({
                 </div>
               </div>
 
-              <div className="min-w-0 space-y-1.5 max-@3xl:pl-10">
+              <div className="min-w-0 space-y-1.5 @max-3xl:pl-10">
                 <p className={cx('flex items-center gap-2 text-[13px] font-semibold', toneClass[meta.tone].text)} title={meta.hint}>
                   <Dot tone={meta.tone} live={meta.live || paused} />
                   {meta.label}
@@ -218,7 +218,7 @@ export const LiveBoard: React.FC<BoardProps> = ({
 
               <p className="whitespace-nowrap text-right mono text-[13px] tabular-nums text-fg">{elapsed}</p>
 
-              <div className="min-w-0 max-@3xl:col-span-2 max-@3xl:pl-10">
+              <div className="min-w-0 @max-3xl:col-span-2 @max-3xl:pl-10">
                 <p className={cx('line-clamp-2 break-words text-[13px] leading-relaxed', t.status === 'failed' ? 'text-bad' : 'text-fg-muted', output && 'mono text-[12px]')}>{activity}</p>
                 {activityAt ? <p className="mt-0.5 text-[12px] text-fg-faint">{relativeTime(activityAt, Math.max(now, Date.now()))}</p> : null}
               </div>
@@ -226,7 +226,7 @@ export const LiveBoard: React.FC<BoardProps> = ({
               {!isViewer && (
                 <IconButton
                   label={`Hand off ${t.title}`}
-                  className="z-10 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 max-@3xl:hidden"
+                  className="z-10 opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 @max-3xl:hidden"
                   onClick={() => onHandoffTask(t)}
                 >
                   <ArrowRightLeft className="h-4 w-4" />

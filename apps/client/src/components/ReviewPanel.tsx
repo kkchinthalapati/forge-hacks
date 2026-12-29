@@ -580,7 +580,7 @@ const TaskReview: React.FC<{
                 <span>
                   <strong className="text-fg">Manual sign-off required.</strong>{' '}
                   {report.incompleteReasons?.length
-                    ? report.incompleteReasons.join(' ')
+                    ? report.incompleteReasons.map((r) => r.replace(/\.?\s*$/, '.')).join(' ')
                     : 'Incomplete or unconfigured checks must be explicitly reviewed before merge.'}
                 </span>
               </p>
@@ -890,7 +890,7 @@ const TaskReview: React.FC<{
               />
             ) : (
               <p className="px-4 py-10 text-center text-[13.5px] text-fg-subtle">
-                {selectedFile ? (diffLoading ? 'Loading diff…' : 'No textual changes to show.') : 'Pick a file on the left to read its diff.'}
+                {selectedFile ? (diffLoading ? 'Loading diff…' : diff ? 'No textual changes to show.' : '') : 'Pick a file on the left to read its diff.'}
               </p>
             )}
           </div>

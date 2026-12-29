@@ -611,12 +611,12 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto sm:p-2">
       <PageHeader
-        title="Agents, Routing, MCP & Automations"
-        description="Capability-based provider registry, honest usage & mission budgets, trust-gated MCP servers, searchable sessions, and guarded triggers."
+        title="Agents and automation"
+        description="Which agents are installed, how work is routed between them, what they cost, and what runs on its own."
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge tone={readyProviderCount > 0 ? 'ok' : 'warn'}>
               <Dot tone={readyProviderCount > 0 ? 'ok' : 'warn'} />
               {readyProviderCount} ready real provider{readyProviderCount === 1 ? '' : 's'}

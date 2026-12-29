@@ -109,12 +109,23 @@ export function nextAction(mission: Mission, tasks: Task[], openConflicts: Confl
     };
   }
 
-  const ready = tasks.find((t) => t.status === 'review');
+  const inReview = tasks.filter((t) => t.status === 'review');
+  const clean = inReview.filter((t) => !t.manualApprovalRequired && !t.verificationStale);
+  const ready = clean[0] ?? inReview[0];
   if (ready) {
+    const waiting = inReview.length - clean.length;
+    if (!clean.length) {
+      return {
+        kind: 'merge',
+        title: `${plural(waiting, 'task')} need${waiting === 1 ? 's' : ''} your review`,
+        body: 'Some checks could not be completed automatically, or the files changed since. Read the evidence, then sign off or run the checks again.',
+        taskId: ready.id,
+      };
+    }
     return {
       kind: 'merge',
-      title: `${plural(c.ready, 'task')} verified and ready to merge`,
-      body: 'Independent checks passed. Read the diff and verification evidence, then merge. Nothing merges without you.',
+      title: `${plural(clean.length, 'task')} verified and ready to merge`,
+      body: `Independent checks passed. Read the diff and evidence, then merge.${waiting ? ` ${plural(waiting, 'more task')} need${waiting === 1 ? 's' : ''} your sign-off or a fresh check.` : ''}`,
       taskId: ready.id,
     };
   }

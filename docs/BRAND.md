@@ -10,20 +10,30 @@ independent check judges the result, and a person strikes the merge.
   verification check at the merge point. Its colours are fixed, so it looks the same
   in every theme. Static copies are in `apps/client/public/`.
 - **Temper band**: the colours steel passes through as it is heated, from straw to
-  blue. Used for dialogs, merge progress and the sign-in art. It is decoration and
-  never signals a state.
+  blue. Each theme carries its own set. It colours the parallel lanes in the sign-in
+  art and the theme previews. It is decoration and never signals a state.
 - **Wordmark**: FORGE in Archivo, 125% width, weight 800.
 
 ## Type
 
 | Role | Face | Class |
 |---|---|---|
-| Headings, big numbers | Archivo, 116% width | `headline` |
+| Headings, big numbers | Archivo, 84% width, weight 700 | `headline` |
 | Interface | Archivo | default |
 | Code, paths, output | Martian Mono, 80% width | `mono` |
 
 Both fonts are open source (OFL) and ship with the app, so nothing loads from a CDN.
 Labels are written in sentence case, not capitals.
+
+## Layout
+
+The default look is a light editorial page: paper, ink and one blue.
+
+- Separate sections with a 2px ink rule (`border-t-2 border-fg`) and space. Avoid a box
+  around every section, and never put a card inside a card.
+- Mark the selected item by inverting it (`bg-fg text-canvas`), not with a tint.
+- Let one large condensed headline or numeral lead each screen. Everything else stays small.
+- No gradients, glows or decorative icons. Colour on a screen should mean something.
 
 ## Colour
 
@@ -41,7 +51,8 @@ in other themes.
 ## Themes
 
 Open **Appearance** from the palette icon at the bottom of the sidebar, or press
-Ctrl/⌘ K and type "theme". Built in: Temper (default), Vellum, Blueprint, Verdigris,
+Ctrl/⌘ K and type "theme". Built in: Broadsheet (default, light),
+Temper (dark), Vellum, Blueprint, Verdigris,
 Rose Gold, Carbon and Arc (high contrast). The choice is saved per browser.
 
 ### Make your own
@@ -74,4 +85,4 @@ least 4.5:1 contrast, and the import message says which.
 ### Add a built-in theme
 
 Add it to `apps/client/src/lib/themes.ts`. The tests fail if any text is hard to read.
-If you change Temper, update the matching defaults in `index.css`; a test checks that too.
+If you change Broadsheet, update the matching defaults in `index.css`; a test checks that too.

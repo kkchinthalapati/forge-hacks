@@ -16,16 +16,10 @@ export const BrandScene: React.FC<{ children: React.ReactNode }> = ({ children }
     <main className="flex min-w-0 flex-1 overflow-y-auto p-6 sm:p-10">{children}</main>
     <aside className="hidden w-[50%] max-w-[860px] shrink-0 flex-col border-l border-line bg-surface lg:flex" aria-hidden="true">
       <svg className="min-h-0 w-full flex-1" viewBox="0 0 800 560" preserveAspectRatio="xMinYMax slice" fill="none">
-        {[...LANES].reverse().map((l) => {
-          const d = `M${l.from} ${l.y}H${TRUNK + BEND}L${TRUNK} ${l.y + BEND}V${l.y + BEND + 60}`;
-          return (
-            <g key={l.y} strokeLinejoin="miter">
-              <path d={d} stroke="var(--color-surface)" strokeWidth={WIDTH + 16} />
-              <path d={d} stroke={l.color} strokeWidth={WIDTH} />
-            </g>
-          );
-        })}
-        <path d={`M${TRUNK} ${LANES[2]!.y + BEND + 24}V600`} stroke="var(--color-fg)" strokeWidth={WIDTH} />
+        {LANES.map((l) => (
+          <path key={l.y} d={`M${l.from} ${l.y}H${TRUNK + BEND}L${TRUNK} ${l.y + BEND}`} stroke={l.color} strokeWidth={WIDTH} />
+        ))}
+        <path d={`M${TRUNK} ${LANES[0]!.y + BEND - 34}V600`} stroke="var(--color-fg)" strokeWidth={WIDTH} />
       </svg>
       <div className="border-t-2 border-fg px-10 py-9">
         <p className="headline max-w-[16ch] text-balance text-[clamp(40px,4.4vw,64px)] leading-[0.96] text-fg">Parallel agents, verified before they merge.</p>

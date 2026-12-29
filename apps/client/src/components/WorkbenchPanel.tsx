@@ -1030,7 +1030,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       {/* Top Workbench Toolbar */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Badge tone={worktreePath ? 'run' : 'neutral'} title={worktreePath ?? 'Project root'}>
+          <Badge className="max-sm:hidden" tone={worktreePath ? 'run' : 'neutral'} title={worktreePath ?? 'Project root'}>
             <FolderGit2 className="h-3 w-3" />
             {worktreePath ? worktreePath.split(/[\\/]/).pop() : 'workspace'}
           </Badge>
@@ -1048,7 +1048,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             title="Quick Open (Ctrl/Cmd+P)"
           >
             Quick Open
-            <Kbd>Ctrl+P</Kbd>
+            <span className="hidden sm:inline">
+              <Kbd>Ctrl+P</Kbd>
+            </span>
           </Button>
           {isViewer && (
             <Badge tone="warn">
@@ -1098,11 +1100,11 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       </div>
 
       {/* Main Horizontal Area: Sidebar + Editor/Preview */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         {/* Sidebar: Files & Git */}
         <aside
-          className="flex shrink-0 flex-col border-r border-line bg-surface"
-          style={{ width: `${sidebarWidth}px` }}
+          className="flex max-h-[38%] w-full shrink-0 flex-col border-b border-line bg-surface md:max-h-none md:w-[var(--sidebar-w)] md:border-b-0 md:border-r"
+          style={{ '--sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
         >
           <div className="flex h-8 shrink-0 items-center justify-between border-b border-line px-1.5">
             <div className="flex items-center gap-1">

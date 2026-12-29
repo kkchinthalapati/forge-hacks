@@ -217,7 +217,7 @@ export const MissionView: React.FC<MissionViewProps> = ({
           </div>
           <div className="grid items-start gap-x-10 gap-y-7 @3xl:grid-cols-[minmax(0,1fr)_300px]">
             <ActivityFeed messages={messages} handoffs={handoffs} byId={byId} onSelectTask={onSelectTask} />
-            <div className="flex flex-col gap-7 max-@3xl:order-first">
+            <div className="flex flex-col gap-7 @max-3xl:order-first">
               <NeedsPerson items={needs} running={counts.running + counts.verifying} />
               <RoomLanes participants={participants} handoffs={handoffs} tasks={tasks} selfId={selfId} />
             </div>

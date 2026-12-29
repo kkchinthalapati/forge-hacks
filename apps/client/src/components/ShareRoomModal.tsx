@@ -233,7 +233,7 @@ export const ShareRoomModal: React.FC<ShareRoomModalProps> = ({
           {room && !room.lanEnabled && !room.publicOrigin && (
             <p className="rounded-lg border border-warn/25 bg-warn/[0.06] px-4 py-2.5 text-[13.5px] leading-relaxed text-fg-muted">
               Phones and other laptops can&apos;t reach this host yet. Restart it with{' '}
-              <span className="mono text-[13px] text-fg">npm start -- --lan</span> to let them in.
+              <span className="mono whitespace-nowrap text-[13px] text-fg">npm start -- --lan</span> to let them in.
             </p>
           )}
 
