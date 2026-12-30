@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowRight, Check, Copy, Download, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { copyText } from '../lib/clipboard.ts';
 import { ForgeMark, Wordmark } from './ForgeMark.tsx';
@@ -120,6 +120,16 @@ const RELEASES_PAGE = `https://github.com/kkchinthalapati/forge-hacks/releases/t
 const RELEASE_SUMS = `${RELEASE_BASE}/SHA256SUMS.txt`;
 const REPO_PAGE = 'https://github.com/kkchinthalapati/forge-hacks';
 
+const HERO_WORDS: Array<{ text: string; highlight?: boolean }> = [
+  { text: 'Many' },
+  { text: 'agents.' },
+  { text: 'One' },
+  { text: 'careful' },
+  { text: 'merge.', highlight: true },
+];
+
+const TICKER = ['Plan', 'Run in worktrees', 'Verify independently', 'Merge with evidence', 'Replay the mission', 'Share a live room', 'Evidence report'];
+
 function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
@@ -129,6 +139,82 @@ function getManifestEntries(manifest: ReleaseManifest | null): ManifestArtifact[
   if (Array.isArray(manifest.artifacts)) return manifest.artifacts;
   if (Array.isArray(manifest.assets)) return manifest.assets;
   return [];
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/** Adds the `lp-motion` class and reveals each [data-reveal] block once it scrolls into view. */
+function useScrollReveal(rootRef: React.RefObject<HTMLDivElement | null>) {
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || prefersReducedMotion() || !('IntersectionObserver' in window)) return;
+    root.classList.add('lp-motion');
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          entry.target.classList.add('is-in');
+          observer.unobserve(entry.target);
+        }
+      },
+      { rootMargin: '0px 0px -8% 0px', threshold: 0.12 },
+    );
+    root.querySelectorAll<HTMLElement>('[data-reveal]').forEach((element) => observer.observe(element));
+    return () => {
+      observer.disconnect();
+      root.classList.remove('lp-motion');
+    };
+  }, [rootRef]);
+}
+
+/** Pointer-driven 3D tilt for screenshots. Mouse only; touch and reduced motion stay flat. */
+function Tilt({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      className="lp-tilt"
+      onPointerMove={(event) => {
+        if (event.pointerType !== 'mouse') return;
+        const box = event.currentTarget.getBoundingClientRect();
+        const x = (event.clientX - box.left) / box.width - 0.5;
+        const y = (event.clientY - box.top) / box.height - 0.5;
+        event.currentTarget.style.setProperty('--rx', `${(-y * 5).toFixed(2)}deg`);
+        event.currentTarget.style.setProperty('--ry', `${(x * 7).toFixed(2)}deg`);
+      }}
+      onPointerLeave={(event) => {
+        event.currentTarget.style.setProperty('--rx', '0deg');
+        event.currentTarget.style.setProperty('--ry', '0deg');
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** The four stages. They cycle on their own, and hovering one holds it. */
+function Stages() {
+  const [active, setActive] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (paused || prefersReducedMotion()) return;
+    const id = window.setInterval(() => setActive((current) => (current + 1) % STAGES.length), 4200);
+    return () => window.clearInterval(id);
+  }, [paused]);
+
+  return (
+    <ol className="lp-stages" onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+      {STAGES.map(([title, text], i) => (
+        <li key={title} className={i === active ? 'is-active' : undefined} onMouseEnter={() => setActive(i)}>
+          <span aria-hidden="true">{i + 1}</span>
+          <h3>{title}</h3>
+          <p>{text}</p>
+          {i === active && !paused && <i className="lp-stage-bar" aria-hidden="true" />}
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 function Walkthrough() {
@@ -145,7 +231,7 @@ function Walkthrough() {
           </button>
         ))}
       </div>
-      <div className="lp-demo-body" aria-live="polite">
+      <div className="lp-demo-body" key={step} aria-live="polite">
         <h3>{current.heading}</h3>
         <p>{current.caption}</p>
         <ul>
@@ -222,9 +308,12 @@ const CopyBlock: React.FC<{ code: string }> = ({ code }) => {
 };
 
 export function LandingPage() {
+  const rootRef = useRef<HTMLDivElement>(null);
   const [selectedPlatform, setSelectedPlatform] = useState<PlatformKey>(() => detectPlatform());
   const [localReady, setLocalReady] = useState<'checking' | 'available' | 'unavailable'>('checking');
   const [manifest, setManifest] = useState<ReleaseManifest | null>(null);
+
+  useScrollReveal(rootRef);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -261,7 +350,7 @@ export function LandingPage() {
   const activeDownloadUrl = activeIsLocal ? LOCAL_INSTALLER : `${RELEASE_BASE}/${activePlatform.filename}`;
 
   return (
-    <div className="lp">
+    <div className="lp" ref={rootRef}>
       <a href="#main-content" className="lp-skip">
         Skip to main content
       </a>
@@ -283,7 +372,16 @@ export function LandingPage() {
 
       <main id="main-content">
         <section className="lp-hero lp-wrap">
-          <h1>Many agents. One careful merge.</h1>
+          <h1>
+            {HERO_WORDS.map((word, i) => (
+              <React.Fragment key={word.text}>
+                <span className="lp-word" style={{ '--i': i } as React.CSSProperties}>
+                  {word.highlight ? <em className="lp-hl">{word.text}</em> : word.text}
+                </span>
+                {i < HERO_WORDS.length - 1 ? ' ' : null}
+              </React.Fragment>
+            ))}
+          </h1>
           <div className="lp-hero-side">
             <p>
               FORGE runs coding agents side by side on your machine, each in its own Git worktree. It checks their work independently, and nothing reaches your branch until a person says so.
@@ -299,25 +397,27 @@ export function LandingPage() {
           </div>
         </section>
 
-        <figure className="lp-shot lp-wrap">
-          <img src="/screens/mission-control.webp" width="1440" height="900" alt="Mission Control: a board listing each agent, its task, the files it owns, its state, elapsed time and latest activity." />
+        <div className="lp-ticker" aria-hidden="true">
+          <div className="lp-ticker-track">
+            {[...TICKER, ...TICKER].map((word, i) => (
+              <span key={i}>{word}</span>
+            ))}
+          </div>
+        </div>
+
+        <figure className="lp-shot lp-wrap" data-reveal>
+          <Tilt>
+            <img src="/screens/mission-control.webp" width="1440" height="900" alt="Mission Control: a board listing each agent, its task, the files it owns, its state, elapsed time and latest activity." />
+          </Tilt>
           <figcaption>Mission Control during a real run. The agents shown are the built-in simulator, which FORGE always labels.</figcaption>
         </figure>
 
-        <section className="lp-section lp-wrap" id="workflow">
+        <section className="lp-section lp-wrap" id="workflow" data-reveal>
           <h2>From goal to merge, with evidence at each step</h2>
-          <ol className="lp-stages">
-            {STAGES.map(([title, text], i) => (
-              <li key={title}>
-                <span aria-hidden="true">{i + 1}</span>
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </li>
-            ))}
-          </ol>
+          <Stages />
         </section>
 
-        <section className="lp-section lp-wrap lp-split">
+        <section className="lp-section lp-wrap lp-split" data-reveal>
           <div>
             <h2>The checks don&apos;t take the agent&apos;s word for it</h2>
             <p>
@@ -325,31 +425,37 @@ export function LandingPage() {
             </p>
           </div>
           <figure>
-            <img src="/screens/review.webp" width="1192" height="900" loading="lazy" alt="Review and merge: verification checks on the left, the diff on the right, and a merge button above." />
+            <Tilt>
+              <img src="/screens/review.webp" width="1192" height="900" loading="lazy" alt="Review and merge: verification checks on the left, the diff on the right, and a merge button above." />
+            </Tilt>
           </figure>
         </section>
 
-        <section className="lp-section lp-wrap lp-split">
+        <section className="lp-section lp-wrap lp-split" data-reveal>
           <div>
             <h2>Afterwards, replay the whole mission</h2>
             <p>Step through every run, approval, check and merge on one timeline. Then open the evidence report, a single file that shows what was checked, what it found and who approved it.</p>
           </div>
           <figure>
-            <img src="/screens/replay.webp" width="1192" height="820" loading="lazy" alt="Mission replay: a lane for each task with its runs, checks and human decisions, and a scrubber below." />
+            <Tilt>
+              <img src="/screens/replay.webp" width="1192" height="820" loading="lazy" alt="Mission replay: a lane for each task with its runs, checks and human decisions, and a scrubber below." />
+            </Tilt>
           </figure>
         </section>
 
-        <section className="lp-section lp-wrap lp-split">
+        <section className="lp-section lp-wrap lp-split" data-reveal>
           <div>
             <h2>Edit the same file together, live</h2>
             <p>Send a link and a teammate joins from their browser, with no account. You see each other&apos;s cursors, separate edits merge as you type, and when two people change the same line FORGE asks instead of guessing.</p>
           </div>
           <figure>
-            <img src="/screens/shared-editor.webp" width="1192" height="640" loading="lazy" alt="Shared editor: two people editing one file, with the other person's named cursor on line five." />
+            <Tilt>
+              <img src="/screens/shared-editor.webp" width="1192" height="640" loading="lazy" alt="Shared editor: two people editing one file, with the other person's named cursor on line five." />
+            </Tilt>
           </figure>
         </section>
 
-        <section className="lp-section lp-wrap">
+        <section className="lp-section lp-wrap" data-reveal>
           <h2>Built for a team, not a tab per agent</h2>
           <dl className="lp-features">
             {FEATURES.map(([title, text]) => (
@@ -361,7 +467,7 @@ export function LandingPage() {
           </dl>
         </section>
 
-        <section className="lp-section lp-wrap lp-split" id="demo">
+        <section className="lp-section lp-wrap lp-split" id="demo" data-reveal>
           <div>
             <h2>What FORGE catches before you merge</h2>
             <p>Three moments from a typical mission: two tasks claiming one file, a check that needs a person, and evidence that went stale.</p>
@@ -370,7 +476,7 @@ export function LandingPage() {
         </section>
 
         <section className="lp-run" id="run">
-          <div className="lp-wrap">
+          <div className="lp-wrap" data-reveal>
             <h2>Run it yourself</h2>
             <p>No cloud account and no API key. The practice run uses the simulator, so it behaves the same way every time.</p>
             <ol>
@@ -385,7 +491,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section className="lp-section lp-wrap lp-split" id="install">
+        <section className="lp-section lp-wrap lp-split" id="install" data-reveal>
           <div>
             <h2>Desktop app</h2>
             <p>
