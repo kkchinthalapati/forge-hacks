@@ -46,7 +46,7 @@ import type {
 import { buildAgentBrief, buildOneLinePrompt, sessionBriefFileName } from '../agents/brief.ts';
 import { ForgeDb, generateToken } from '../db/database.ts';
 import { listScopedFiles, readScopedFile } from '../fs/pathGuard.ts';
-import { GitService, pathMatchesScope, StaleVerificationError, type WorktreeSnapshot } from '../git/gitService.ts';
+import { BaseConflictError, GitService, pathMatchesScope, StaleVerificationError, type WorktreeSnapshot } from '../git/gitService.ts';
 import { discoverProviders, findProvider } from '../runtime/providers.ts';
 import type { ProviderCredentialStore } from '../runtime/providerCredentials.ts';
 import type { ProviderRegistry } from '../automation/providerRegistry.ts';
@@ -157,6 +157,8 @@ export class OrchestrationService extends EventEmitter<{
   private activeTickPromise: Promise<void> | null = null;
   private verifyingTasks = new Set<string>();
   private recoveryContextsByTask = new Map<string, string>();
+  /** Tasks whose branch conflicts with the base, so a retried agent is told what to resolve. */
+  private baseConflictsByTask = new Map<string, string>();
   private previewFeedbackByTask = new Map<string, Array<{
     note: string;
     route?: string | null;
@@ -1028,6 +1030,7 @@ export class OrchestrationService extends EventEmitter<{
       }));
     const recoveryContextMarkdown = this.recoveryContextsByTask.get(task.id) ?? null;
     if (recoveryContextMarkdown) this.recoveryContextsByTask.delete(task.id);
+    const baseConflict = this.baseConflictsByTask.get(task.id);
 
     const sessionId = randomUUID();
     const briefRelPath = `.forge/agents/${sessionBriefFileName(sessionId)}`;
@@ -1042,7 +1045,8 @@ export class OrchestrationService extends EventEmitter<{
       messages: this.db.listMessages(project.id).filter((m) => !m.taskId || m.taskId === task.id),
       lastVerification,
       prerequisiteCommits,
-      recoveryContextMarkdown,
+      recoveryContextMarkdown: [recoveryContextMarkdown, baseConflict && `## Merge conflict to resolve\n${baseConflict}`]
+        .filter(Boolean).join('\n\n') || null,
       previewFeedback: this.previewFeedbackByTask.get(task.id) ?? [],
       sessionId,
       hookUrl,
@@ -1192,6 +1196,24 @@ export class OrchestrationService extends EventEmitter<{
     this.notify(task.projectId, 'verification-failed-to-run');
   }
 
+  private reportBaseConflict(task: Task, err: BaseConflictError): void {
+    if (this.closed) return;
+    this.baseConflictsByTask.set(task.id, err.message);
+    this.db.addMessage({
+      id: randomUUID(),
+      projectId: task.projectId,
+      missionId: task.missionId,
+      taskId: task.id,
+      fromKind: 'forge',
+      fromId: 'verifier',
+      fromName: 'Independent Verifier',
+      toTarget: 'human',
+      kind: 'verification',
+      body: `"${task.title}": ${err.message}`,
+      createdAt: Date.now(),
+    });
+  }
+
   async triggerVerification(taskId: string, actor = 'forge-verifier'): Promise<VerificationReport> {
     if (this.verifyingTasks.has(taskId)) {
       throw new ForgeError(409, 'Verification is already running for this task');
@@ -1222,13 +1244,22 @@ export class OrchestrationService extends EventEmitter<{
           this.emit('verificationProgress', task.id, checkName, status);
         },
       });
+      // Merging publishes exactly the tree checked here, so a base moved by a sibling
+      // task has to be in the branch first. A conflict stops here for a person.
+      const integrateBase = async () => {
+        const commit = await this.git.integrateBase(worktreePath, task.branchName ?? '', project.defaultBranch);
+        this.baseConflictsByTask.delete(task.id);
+        return commit;
+      };
+      let integrated = await integrateBase();
       let report = await runChecks();
       // Another task merging mid-check is normal in parallel work and not this task's
       // fault: check again on the new base. Changed files are still an invalidation.
-      for (let rerun = 0; rerun < MAX_BASE_MOVE_RERUNS && report.mutatedDuringVerification && !this.closed; rerun += 1) {
+      for (let rerun = 0; rerun < MAX_BASE_MOVE_RERUNS && (report.mutatedDuringVerification || report.baseCommit !== integrated) && !this.closed; rerun += 1) {
         const now = await this.git.computeWorktreeSnapshot(worktreePath, project.defaultBranch);
         if (now.contentDigest !== report.contentDigest) break;
         this.db.audit(project.id, 'forge-verifier', 'verify.rerun', task.title, `${project.defaultBranch} moved during verification`);
+        integrated = await integrateBase();
         report = await runChecks();
       }
 
@@ -1338,6 +1369,7 @@ export class OrchestrationService extends EventEmitter<{
       void this.tick(project.id);
       return report;
     } catch (err) {
+      if (err instanceof BaseConflictError) this.reportBaseConflict(task, err);
       this.failUnverifiableTask(taskId, err);
       throw err;
     } finally {

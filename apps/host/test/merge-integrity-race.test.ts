@@ -56,6 +56,9 @@ async function fixture(manual = false, diverged = false) {
     writeFileSync(path.join(repo, 'base.txt'), 'unverified base change');
     main('add', 'base.txt');
     main('commit', '-m', 'diverge before verification');
+    // Verification normally brings the base in first. Skip that step to prove the
+    // gate still refuses a branch that somehow reaches it without the base.
+    vi.spyOn(git, 'integrateBase').mockResolvedValue(main('rev-parse', 'main'));
   }
   const edit = (name = 'app.txt', body = 'unexpected\n') => writeFileSync(path.join(wt.worktreePath, name), body);
   edit('app.txt', 'verified\n');

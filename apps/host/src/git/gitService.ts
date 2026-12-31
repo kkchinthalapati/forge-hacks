@@ -3,7 +3,7 @@ import { appendFile, lstat, mkdir, readFile, realpath, stat } from 'node:fs/prom
 import path from 'node:path';
 import type { GitDiffResult, GitFileChange, GitReview } from '@forge/protocol';
 import { normalizeRelPath, resolveInside } from '../fs/pathGuard.ts';
-import { parseNameStatus, parseNumstat, parseStatus } from './parse.ts';
+import { parseNameStatus, parseNumstat, parseStatus, type ParsedStatusFile } from './parse.ts';
 import { GitError, READ_ONLY_ARGS, SAFE_DIFF_ARGS, runGit } from './run.ts';
 
 export interface WorktreeSnapshot {
@@ -31,8 +31,23 @@ export class StaleVerificationError extends GitError {
   }
 }
 
+/** The task branch and its base changed the same lines. Only a person may decide which side wins. */
+export class BaseConflictError extends GitError {
+  readonly files: string[];
+  constructor(base: string, files: string[]) {
+    super(409, `Merging '${base}' into this task conflicts in ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` and ${files.length - 5} more` : ''}. ` +
+      `Nothing was changed. Run "git merge ${base}" in the task worktree, resolve the conflict, then verify again.`);
+    this.files = files;
+  }
+}
+
 export const WORKTREE_DIR = '.forge/worktrees';
 const MAX_PATCH_BYTES = 250_000;
+
+/** FORGE's own untracked files (briefs, worktrees). They are never part of a task's result. */
+function isForgeMetadata(file: ParsedStatusFile): boolean {
+  return file.untracked && file.path.startsWith('.forge/');
+}
 
 function safeWorktreeName(name: string): string {
   const clean = name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
@@ -216,6 +231,11 @@ export class GitService {
       const st = await runGit(worktreePath, [...READ_ONLY_ARGS, 'status', '--porcelain=v2', '-z', '--untracked-files=all', '--', '.']);
       const parsed = parseStatus(st.stdout);
       if (!parsed.files.length) return { committed: false, hash: null };
+      // Staging an unmerged file marks it resolved, conflict markers included.
+      const unresolved = parsed.files.filter((f) => f.conflicted).map((f) => f.path);
+      if (unresolved.length) {
+        throw new GitError(409, `Unresolved merge conflict in ${unresolved.slice(0, 5).join(', ')}. Resolve it in the task worktree, then verify again.`);
+      }
       const filesToStage = parsed.files
         .map((f) => normalizeRelPath(f.path))
         .filter((p) => p && !p.startsWith('.forge/'));
@@ -230,6 +250,41 @@ export class GitService {
       ]);
       const head = await runGit(worktreePath, ['rev-parse', '--short', 'HEAD']);
       return { committed: true, hash: head.stdout.trim() };
+    });
+  }
+
+  /**
+   * Brings the current base into a task branch, so the checks run on exactly the
+   * tree a merge will publish. A conflict is undone and reported, never resolved.
+   * Returns the base commit the branch now contains.
+   */
+  async integrateBase(worktreePath: string, branchName: string, baseBranch: string): Promise<string> {
+    const branch = safeBranchName(branchName);
+    const base = safeBranchName(baseBranch);
+    return this.queue(worktreePath, async () => {
+      const baseCommit = (await runGit(worktreePath, ['rev-parse', '--verify', `refs/heads/${base}^{commit}`])).stdout.trim();
+      const contained = await runGit(worktreePath, ['merge-base', '--is-ancestor', baseCommit, 'HEAD'], { allowFailure: true });
+      if (contained.code === 0) return baseCommit;
+      if (contained.code !== 1) throw new GitError(409, contained.stderr.trim() || `Cannot compare this task with '${base}'.`);
+      const current = await runGit(worktreePath, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowFailure: true });
+      if (current.stdout.trim() !== branch) {
+        throw new GitError(409, `The task worktree is not on its branch '${branch}'. Switch back to it, then verify again.`);
+      }
+      // A person may be halfway through resolving a merge here: never abort their work.
+      await this.checkMergeState(worktreePath);
+      const merge = await runGit(worktreePath, [
+        '-c', 'user.name=FORGE',
+        '-c', 'user.email=forge@local',
+        '-c', 'rerere.enabled=false',
+        '-c', 'merge.autoStash=false',
+        'merge', '--ff', '--no-edit', '-m', `merge(forge): bring ${base} into ${branch}`, baseCommit,
+      ], { allowFailure: true });
+      if (merge.code === 0) return baseCommit;
+      const unmerged = await runGit(worktreePath, ['diff', ...SAFE_DIFF_ARGS, '--name-only', '--diff-filter=U', '-z'], { allowFailure: true });
+      const files = unmerged.stdout.split('\0').filter(Boolean);
+      await runGit(worktreePath, ['merge', '--abort'], { allowFailure: true });
+      if (files.length) throw new BaseConflictError(base, files);
+      throw new GitError(409, merge.stderr.trim() || `Could not merge '${base}' into this task.`);
     });
   }
 
@@ -430,6 +485,16 @@ export class GitService {
     }
   }
 
+  /** Two-tree checkout that never forces. An editor refreshing its Git view holds the index lock for a moment. */
+  private async updateCheckout(rootPath: string, args: string[]): Promise<void> {
+    for (let attempt = 1; ; attempt += 1) {
+      const res = await runGit(rootPath, ['--no-replace-objects', 'read-tree', ...args], { allowFailure: true });
+      if (res.code === 0) return;
+      if (attempt >= 20 || !/index\.lock/.test(res.stderr)) throw new GitError(409, res.stderr.trim() || 'git read-tree failed');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
   private async checkCheckout(cwd: string, branch: string, oid: string): Promise<void> {
     const status = await runGit(cwd, [
       '--no-replace-objects', 'status', '--branch', '--porcelain=v2', '-z', '--untracked-files=all',
@@ -438,7 +503,7 @@ export class GitService {
     if (parsed.branch !== branch || !status.stdout.split('\0').includes(`# branch.oid ${oid}`)) {
       throw new StaleVerificationError(`Branch '${branch}' changed during finalisation.`);
     }
-    if (parsed.files.length) {
+    if (parsed.files.some((f) => !f.path.startsWith('.forge/'))) {
       throw new StaleVerificationError(`Worktree content changed during finalisation on '${branch}'.`);
     }
   }
@@ -478,7 +543,10 @@ export class GitService {
     ]);
     const commitHash = candidate.stdout.trim();
     const checkout = ['-m', '-u', baseCommit, commitHash];
-    await git(['read-tree', '--dry-run', ...checkout]);
+    // read-tree trusts cached file times. Refresh them so a file that was only
+    // touched does not count as an edit.
+    await runGit(rootPath, ['update-index', '-q', '--refresh'], { allowFailure: true });
+    await this.updateCheckout(rootPath, ['--dry-run', ...checkout]);
     const [current, tree] = await Promise.all([
       this.computeWorktreeSnapshot(worktreePath, base),
       git(['rev-parse', '--verify', `${headCommit}^{tree}`]),
@@ -515,7 +583,7 @@ export class GitService {
           (await git(['symbolic-ref', 'HEAD'])).stdout.trim() !== `refs/heads/${base}`) {
         throw new Error('Branch or published merge identity changed.');
       }
-      await git(['read-tree', ...checkout]);
+      await this.updateCheckout(rootPath, checkout);
       await Promise.all([
         this.checkCheckout(rootPath, base, commitHash),
         this.checkCheckout(worktreePath, branch, headCommit),
@@ -543,7 +611,6 @@ export class GitService {
     const safeBranch = safeBranchName(branchName);
     const safeBase = safeBranchName(baseBranch);
     return this.queue(rootPath, async () => {
-      if (verified) return this.mergeVerified(rootPath, safeBranch, safeBase, commitMessage, verified);
       const dirty = await this.workspaceDirtyFiles(rootPath);
       if (dirty.length > 0) {
         return {
@@ -573,6 +640,7 @@ export class GitService {
           error: `Main workspace is on '${cur.stdout.trim()}', expected '${safeBase}'.`,
         };
       }
+      if (verified) return this.mergeVerified(rootPath, safeBranch, safeBase, commitMessage, verified);
       const merge = await runGit(
         rootPath,
         [
@@ -693,7 +761,7 @@ export class GitService {
       headTree,
       treeHash,
       contentDigest,
-      cleanWorkingTree: status.files.length === 0,
+      cleanWorkingTree: status.files.every(isForgeMetadata),
       changedFiles,
     };
   }
