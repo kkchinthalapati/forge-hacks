@@ -14,7 +14,7 @@ import type {
   WorkbenchQuickOpenResponse,
   WorkbenchRole,
 } from '../../../../packages/protocol/src/workbench.ts';
-import { isInside, normalizeRelPath, parseRelative, PathError, resolveInside } from '../fs/pathGuard.ts';
+import { isInside, isInternalSegment, normalizeRelPath, parseRelative, PathError, resolvePublicPath } from '../fs/pathGuard.ts';
 import { pathMatchesScope } from '../git/gitService.ts';
 import { parseStatus } from '../git/parse.ts';
 import { READ_ONLY_ARGS, runGit } from '../git/run.ts';
@@ -32,7 +32,6 @@ export const WORKBENCH_IGNORED_DIRS: ReadonlySet<string> = new Set([
   '.turbo',
 ]);
 
-const INTERNAL_BLOCKED_SEGMENTS = new Set(['.git', '.forge', 'node_modules']);
 const DEFAULT_MAX_ENTRIES = 2000;
 const DEFAULT_MAX_TEXT_BYTES = 512_000;
 const DEFAULT_MAX_IMAGE_BYTES = 5_000_000;
@@ -244,7 +243,7 @@ export class WorkbenchEditorService {
     if (segments.length === 0) {
       throw new PathError('File path must not be empty');
     }
-    if (segments.some((s) => INTERNAL_BLOCKED_SEGMENTS.has(s))) {
+    if (segments.some(isInternalSegment)) {
       throw new PathError('Access to internal directory is not allowed');
     }
     return segments;
@@ -390,7 +389,7 @@ export class WorkbenchEditorService {
     opts: EditorAccessOptions = {},
   ): Promise<WorkbenchFileReadResponse> {
     const segments = this.assertNotInternal(relPath);
-    const abs = await resolveInside(rootPath, relPath);
+    const abs = await resolvePublicPath(rootPath, relPath);
     const st = await lstat(abs);
     if (st.isSymbolicLink() || !st.isFile()) {
       throw new PathError('Requested path is not a regular file');
@@ -480,7 +479,7 @@ export class WorkbenchEditorService {
       throw new PathError(`File content exceeds maximum write size (${maxWriteBytes} bytes)`);
     }
 
-    const abs = await resolveInside(rootPath, rel);
+    const abs = await resolvePublicPath(rootPath, rel);
     let existingStat: Awaited<ReturnType<typeof lstat>> | null = null;
     try {
       existingStat = await lstat(abs);
@@ -534,7 +533,7 @@ export class WorkbenchEditorService {
     }
 
     // Re-validate after any mkdir
-    const checkedAbs = await resolveInside(rootPath, rel);
+    const checkedAbs = await resolvePublicPath(rootPath, rel);
     const tmpName = `.forge-tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
     const tmpAbs = path.join(path.dirname(checkedAbs), tmpName);
     try {

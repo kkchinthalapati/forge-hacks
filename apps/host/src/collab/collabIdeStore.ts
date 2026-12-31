@@ -41,7 +41,7 @@ import type {
   UpdateCollabMemberRequest,
   UpdateCollabPresenceRequest,
 } from '../../../../packages/protocol/src/collabIde.ts';
-import { normalizeRelPath, parseRelative } from '../fs/pathGuard.ts';
+import { isInternalSegment, normalizeRelPath, parseRelative } from '../fs/pathGuard.ts';
 import { redactText } from '../runtime/redact.ts';
 import { colorForId, generateRoomCode, normalizeRoomCode } from './roomManager.ts';
 
@@ -99,7 +99,7 @@ export function normalizeCollabPath(raw: string): string {
   if (segments.length === 0) {
     throw new CollabIdeError(400, 'INVALID_PATH', 'File path must not be empty');
   }
-  if (segments.some((s) => s === '.git' || s === '.forge' || s === 'node_modules')) {
+  if (segments.some(isInternalSegment)) {
     throw new CollabIdeError(400, 'INVALID_PATH', 'Access to internal directory is not allowed');
   }
   return normalizeRelPath(segments.join('/'));
@@ -3205,8 +3205,15 @@ export class CollabIdeService {
   listAudit(auth: CollabAuthContext, roomId: string, limit = 100): CollabAuditEntry[] {
     this.assertRoomBoundary(auth, roomId);
     const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+    // Entries quote note titles and file names, so guests get the same view as filterEventForAuth.
+    const visible = auth.role === 'host' ? '' : `
+      AND target_type IS NOT 'invite'
+      AND NOT (target_type IS 'context_note' AND target_id NOT IN
+        (SELECT id FROM collab_ide_context_notes WHERE share_consent = 1))
+      AND NOT (target_type IS 'pinned_file' AND target_id NOT IN
+        (SELECT id FROM collab_ide_pinned_files WHERE share_consent = 1))`;
     const rows = this.db
-      .prepare('SELECT * FROM collab_ide_audit WHERE room_id = ? ORDER BY seq DESC LIMIT ?')
+      .prepare(`SELECT * FROM collab_ide_audit WHERE room_id = ? ${visible} ORDER BY seq DESC LIMIT ?`)
       .all(roomId, safeLimit) as Array<Record<string, unknown>>;
     return rows.map((r) => this.mapAudit(r));
   }
