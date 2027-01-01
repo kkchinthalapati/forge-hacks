@@ -1,4 +1,5 @@
 import { realpath } from 'node:fs/promises';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type {
@@ -20,8 +21,8 @@ import type {
   WorkbenchPaneId,
   WorkbenchRole,
 } from '../../../../packages/protocol/src/workbench.ts';
-import { isInside, PathError } from '../fs/pathGuard.ts';
-import { safeBranchName } from '../git/gitService.ts';
+import { isInside, isInternalSegment, PathError } from '../fs/pathGuard.ts';
+import { safeBranchName, WORKTREE_DIR } from '../git/gitService.ts';
 import { GitError } from '../git/run.ts';
 import {
   WorkbenchConflictError,
@@ -209,6 +210,12 @@ async function resolveScopedRoot(
   });
   if (!isInside(realProjectRoot, realWorktree)) {
     throw new PathError('Worktree path escapes the project root');
+  }
+  // Otherwise `<project>/.git` could be named as the root and its files read as plain paths.
+  const segments = path.relative(realProjectRoot, realWorktree).split(path.sep);
+  const isTaskWorktree = segments.length > 2 && `${segments[0]}/${segments[1]}`.toLowerCase() === WORKTREE_DIR;
+  if ((isTaskWorktree ? segments.slice(3) : segments).some(isInternalSegment)) {
+    throw new PathError('Access to internal directory is not allowed');
   }
   return { rootPath: realWorktree, worktreePath: realWorktree };
 }

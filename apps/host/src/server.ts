@@ -435,6 +435,13 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     if (err instanceof ForgeError || err instanceof PreviewError || err instanceof GitError || err instanceof PathError || err instanceof OnboardingError || err instanceof CredentialStoreError) {
       return reply.code(err.statusCode).send({ error: err.message });
     }
+    // Node's file errors quote absolute host paths.
+    const file = err as NodeJS.ErrnoException | null;
+    if (typeof file?.syscall === 'string' && typeof file.path === 'string') {
+      return file.code === 'ENOENT'
+        ? reply.code(404).send({ error: 'File not found' })
+        : reply.code(500).send({ error: `File could not be accessed (${file.code ?? 'unknown error'})` });
+    }
     const message = err instanceof Error ? err.message : 'Internal server error';
     const statusCode = (err as { statusCode?: number })?.statusCode ?? 500;
     return reply.code(statusCode).send({ error: message });
@@ -533,6 +540,14 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     return id;
   };
 
+  /** An agent token is bound to one project, whatever ids the request body names. */
+  const assertAgentScope = (agent: { projectId: string }, body: { projectId?: string | null; taskId?: string | null }): void => {
+    const task = body.taskId ? orchestration.db.getTask(body.taskId) : null;
+    if ((body.projectId && body.projectId !== agent.projectId) || (task && task.projectId !== agent.projectId)) {
+      throw new ForgeError(403, 'This agent token belongs to another project');
+    }
+  };
+
   // Health endpoint (public, no sensitive data)
   app.get('/api/health', async () => ({ status: 'ok', service: 'forge-hacks' }));
 
@@ -581,7 +596,8 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     let tracked: TrackedSocket | null = null;
     let timer: NodeJS.Timeout | null = null;
 
-    const finalizeAuth = (token: string, displayName?: string): boolean => {
+    const finalizeAuth = (token: string, rawName?: unknown): boolean => {
+      const displayName = typeof rawName === 'string' ? rawName : undefined;
       if (safeCompare(token, ownerToken)) {
         const participant = roomManager.getHostParticipant(displayName);
         tracked = { send: (d) => socket.send(d), close: (c, r) => socket.close(c, r), readyState: socket.readyState, participantId: participant.id, role: 'host' };
@@ -658,6 +674,8 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
       } catch {
         return;
       }
+      // `null` is valid JSON. A throw in this listener would end the whole process.
+      if (!msg || typeof msg !== 'object') msg = {};
       if (!authed || !tracked) {
         if (msg.type === 'auth' && typeof msg.token === 'string' && finalizeAuth(msg.token, msg.displayName)) {
           return;
@@ -921,6 +939,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     if (typeof rawAgentToken === 'string' && rawAgentToken.trim()) {
       const agent = orchestration.db.verifyAgentToken(rawAgentToken.trim());
       if (!agent) return reply.code(401).send({ error: 'Invalid or revoked agent token' });
+      assertAgentScope(agent, body);
       const session = orchestration.sessions.get(agent.sessionId);
       return orchestration.recordHandoff(
         {
@@ -1168,6 +1187,11 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
   app.post('/api/approvals/:id/decide', { preHandler: requireEditor }, async (req) => {
     const identity = getIdentity(req);
     const { id } = req.params as { id: string };
+    // Approving a plan starts the mission, which is a host action everywhere else.
+    const kind = orchestration.db.getApproval(id)?.kind;
+    if ((kind === 'plan' || kind === 'merge') && !isHostRole(identity.role)) {
+      throw new ForgeError(403, 'Host role required for this approval');
+    }
     return orchestration.decideApproval(id, req.body as DecideApprovalRequest, identity.displayName);
   });
 
@@ -1286,6 +1310,7 @@ export async function createServer(opts: ServerOptions): Promise<FastifyInstance
     if (!body.toName || !body.summary) {
       return reply.code(400).send({ error: 'toName and summary are required' });
     }
+    assertAgentScope(id, { taskId: body.taskId });
     const session = orchestration.sessions.get(id.sessionId);
     return orchestration.recordHandoff(
       {

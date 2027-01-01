@@ -61,6 +61,27 @@ export async function resolveInside(root: string, rel: unknown): Promise<string>
   return abs;
 }
 
+const INTERNAL_DIRS: ReadonlySet<string> = new Set(['.git', '.forge', 'node_modules']);
+
+/** Case-insensitive: Windows and macOS open `.GIT` as `.git`. */
+export function isInternalSegment(segment: string): boolean {
+  return INTERNAL_DIRS.has(segment.toLowerCase());
+}
+
+/**
+ * `resolveInside` for paths a guest may name: also refuses Git and FORGE internals,
+ * including when reached through a link or a Windows short name such as `git~1`.
+ */
+export async function resolvePublicPath(root: string, rel: unknown): Promise<string> {
+  const abs = await resolveInside(root, rel);
+  const real = path.relative(await realpath(root), await realExistingAncestor(abs));
+  const segments = real.toLowerCase().split(path.sep);
+  if (parseRelative(rel).some(isInternalSegment) || segments.includes('.git') || segments.includes('.forge')) {
+    throw new PathError('Access to internal directory is not allowed');
+  }
+  return abs;
+}
+
 export function normalizeRelPath(p: string): string {
   return p.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').replace(/\/$/, '');
 }
@@ -164,10 +185,7 @@ export async function readScopedFile(
 ): Promise<ScopedFileContent> {
   const maxBytes = opts.maxBytes ?? MAX_PREVIEW_BYTES;
   const segments = parseRelative(relPath);
-  if (segments.some((s) => s === '.git' || s === '.forge' || s === 'node_modules')) {
-    throw new PathError('Access to internal directory is not allowed');
-  }
-  const abs = await resolveInside(root, relPath);
+  const abs = await resolvePublicPath(root, relPath);
   const st = await lstat(abs);
   if (st.isSymbolicLink() || !st.isFile()) {
     throw new PathError('Requested path is not a regular file');
