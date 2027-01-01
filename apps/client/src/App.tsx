@@ -891,6 +891,7 @@ export const App: React.FC = () => {
   } else if (view === 'workbench') {
     body = (
       <WorkbenchPanel
+        key={`${activeProject.id}:${selectedTask?.worktreePath ?? ''}`}
         projectId={activeProject.id}
         worktreePath={selectedTask?.worktreePath ?? null}
         ownedPaths={selectedTask?.ownedPaths}
@@ -1098,6 +1099,7 @@ export const App: React.FC = () => {
         open={pausedApprovals}
         all={allApprovals}
         isViewer={isViewer}
+        isHost={currentRole === 'host'}
         taskTitle={taskTitle}
         onSelectTask={selectTask}
         notify={notify}
@@ -1163,12 +1165,13 @@ export const App: React.FC = () => {
             canStartMission={Boolean(activeProject && !isViewer)}
             onOpenNav={() => setMobileNavOpen(true)}
             onOpenPalette={() => setShowPalette(true)}
-            onShare={() => setShowShareModal(true)}
+            // The shared editor has its own invite, for editing rather than following along.
+            onShare={view === 'collab' ? null : () => setShowShareModal(true)}
             onNewMission={() => setShowMissionModal(true)}
           />
 
           <main className="flex min-h-0 flex-1 overflow-hidden max-md:pb-[calc(52px+env(safe-area-inset-bottom))]">
-            <div className={cx('min-w-0 flex-1 px-4 py-5 sm:px-6', fullHeight ? 'flex min-h-0 flex-col overflow-hidden max-md:overflow-y-auto' : 'overflow-y-auto')}>
+            <div className={cx('min-w-0 flex-1', !current.bleed && 'px-4 py-5 sm:px-6', fullHeight ? 'flex min-h-0 flex-col overflow-hidden max-md:overflow-y-auto' : 'overflow-y-auto')}>
               <Suspense fallback={<Loading />}>{body}</Suspense>
             </div>
             {showInspector && selectedTask && (

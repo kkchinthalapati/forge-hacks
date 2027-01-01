@@ -11,6 +11,8 @@ interface NeedsYouBannerProps {
   /** Every known approval, so a decision made on another device is shown here too. */
   all: ApprovalRequest[];
   isViewer: boolean;
+  /** Approving a plan starts the mission, so only a host may. The server refuses anyone else. */
+  isHost: boolean;
   taskTitle: (taskId: string) => string | undefined;
   onSelectTask?: (taskId: string) => void;
   notify: (kind: 'ok' | 'err', text: string) => void;
@@ -28,7 +30,7 @@ function waited(ms: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isViewer, taskTitle, onSelectTask, notify, compact = false }) => {
+export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isViewer, isHost, taskTitle, onSelectTask, notify, compact = false }) => {
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -229,7 +231,7 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
                           {isPlan ? '' : outcome.decision === 'approved' ? ', agent continuing' : ', agent will skip it'}
                         </p>
                       ) : (
-                        !isViewer && (
+                        !isViewer && (isHost || (a.kind !== 'plan' && a.kind !== 'merge') ? (
                           <div className="flex shrink-0 items-center gap-2">
                             <Button
                               variant="ghost"
@@ -261,7 +263,9 @@ export const NeedsYouBanner: React.FC<NeedsYouBannerProps> = ({ open, all, isVie
                               {isPlan ? 'Approve plan' : 'Approve'}
                             </Button>
                           </div>
-                        )
+                        ) : (
+                          <p className="shrink-0 text-[14px] text-fg-muted">Waiting for the host</p>
+                        ))
                       )}
                     </div>
 

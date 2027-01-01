@@ -88,20 +88,20 @@ export const CollabJoinView: React.FC = () => {
 
   if (session) {
     return (
-      <div className="h-full overflow-y-auto bg-canvas">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <ForgeMark className="h-7 w-7" />
-            <h1 className="headline text-[16px] font-semibold text-fg">{session.roomName}</h1>
+      <div className="flex h-full flex-col bg-canvas">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <ForgeMark className="h-6 w-6 shrink-0" />
+            <h1 className="headline truncate text-[16px] font-semibold text-fg">{session.roomName}</h1>
           </div>
-          <div className="flex items-center gap-3 text-[13px] text-fg-subtle">
-            <span>Editing as {session.displayName}</span>
+          <div className="flex shrink-0 items-center gap-3 text-[13px] text-fg-subtle">
+            <span className="max-sm:hidden">Editing as {session.displayName}</span>
             <Button size="sm" variant="secondary" onClick={() => leave(null)}>
               Leave room
             </Button>
           </div>
         </header>
-        <main className="p-3 sm:p-6">
+        <main className="flex min-h-0 flex-1 flex-col">
           <CollabIdePanel roomId={session.roomId} apiFetch={guestFetch} authTokenProvider={getToken} />
         </main>
       </div>

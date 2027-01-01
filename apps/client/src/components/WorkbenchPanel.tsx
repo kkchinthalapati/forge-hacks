@@ -1,13 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
-  ChevronDown,
-  ChevronRight,
   Eye,
   FileCode2,
-  FileText,
-  Folder,
   FolderGit2,
   GitBranch,
   GitCommitHorizontal,
@@ -46,6 +42,8 @@ import type {
   WorkbenchPreviewResponse,
   WorkbenchQuickOpenResponse,
 } from '../../../../packages/protocol/src/workbench.ts';
+import { CodeEditor, type CodeEditorHandle } from './ide/CodeEditor.tsx';
+import { FileTree } from './ide/FileTree.tsx';
 import { Badge, Button, EmptyState, IconButton, Kbd, Modal, Spinner, cx } from './ui.tsx';
 
 export interface WorkbenchPanelProps {
@@ -66,6 +64,8 @@ interface EditorTab {
   name: string;
   content: string;
   savedContent: string;
+  /** The file on disk uses Windows line endings. The editor works in LF and saving puts them back. */
+  crlf: boolean;
   digest: string;
   revision: string | null;
   language: string;
@@ -88,102 +88,41 @@ interface TerminalTabState {
   input: string;
 }
 
-interface Token {
-  kind: 'plain' | 'keyword' | 'string' | 'comment' | 'number' | 'tag';
-  text: string;
-}
+/** Edits survive a visit to another screen: the panel unmounts, its open tabs do not. */
+const keptTabs = new Map<string, { tabs: EditorTab[]; active: string | null }>();
 
-const KEYWORDS = new Set([
-  'async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'def', 'default',
-  'delete', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'fn', 'for', 'from',
-  'function', 'if', 'implements', 'import', 'in', 'interface', 'let', 'match', 'new', 'null',
-  'of', 'package', 'private', 'protected', 'public', 'readonly', 'return', 'static', 'struct',
-  'super', 'switch', 'this', 'throw', 'true', 'try', 'type', 'typeof', 'undefined', 'var',
-  'void', 'while', 'with', 'yield',
-]);
+const lf = (text: string) => text.replaceAll('\r\n', '\n');
 
-function tokenizeLine(line: string, language: string): Token[] {
-  if (!line) return [{ kind: 'plain', text: '' }];
-  if (language === 'text' || language === 'csv') {
-    return [{ kind: 'plain', text: line }];
-  }
-
-  const tokens: Token[] = [];
-  let i = 0;
-
-  while (i < line.length) {
-    // Line comments
-    if (
-      (line[i] === '/' && line[i + 1] === '/') ||
-      ((language === 'python' || language === 'bash' || language === 'yaml' || language === 'toml' || language === 'powershell' || language === 'ini') && line[i] === '#')
-    ) {
-      tokens.push({ kind: 'comment', text: line.slice(i) });
-      break;
-    }
-
-    // Strings
-    const ch = line[i]!;
-    if (ch === '"' || ch === "'" || ch === '`') {
-      let j = i + 1;
-      while (j < line.length) {
-        if (line[j] === '\\') {
-          j += 2;
-          continue;
-        }
-        if (line[j] === ch) {
-          j++;
-          break;
-        }
-        j++;
-      }
-      tokens.push({ kind: 'string', text: line.slice(i, j) });
-      i = j;
-      continue;
-    }
-
-    // Numbers
-    if (/\d/.test(ch) && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]!))) {
-      let j = i + 1;
-      while (j < line.length && /[0-9._a-fAxX]/.test(line[j]!)) j++;
-      tokens.push({ kind: 'number', text: line.slice(i, j) });
-      i = j;
-      continue;
-    }
-
-    // Identifiers / keywords
-    if (/[A-Za-z_$]/.test(ch)) {
-      let j = i + 1;
-      while (j < line.length && /[A-Za-z0-9_$]/.test(line[j]!)) j++;
-      const word = line.slice(i, j);
-      tokens.push({ kind: KEYWORDS.has(word) ? 'keyword' : 'plain', text: word });
-      i = j;
-      continue;
-    }
-
-    // HTML/JSX tags
-    if ((language === 'html' || language === 'xml' || language === 'tsx' || language === 'jsx') && ch === '<') {
-      const m = /^<\/?[A-Za-z][A-Za-z0-9.-]*/.exec(line.slice(i));
-      if (m) {
-        tokens.push({ kind: 'tag', text: m[0] });
-        i += m[0].length;
-        continue;
-      }
-    }
-
-    tokens.push({ kind: 'plain', text: ch });
-    i++;
-  }
-
-  return tokens;
-}
-
-const TOKEN_CLASS: Record<Token['kind'], string> = {
-  plain: 'text-fg',
-  keyword: 'text-run font-medium',
-  string: 'text-ok',
-  comment: 'text-fg-faint italic',
-  number: 'text-warn',
-  tag: 'text-bad',
+const TabEditor: React.FC<{ tab: EditorTab; readOnly: boolean; onChange: (content: string) => void }> = ({ tab, readOnly, onChange }) => {
+  const elRef = useRef<HTMLTextAreaElement | null>(null);
+  const contentRef = useRef(tab.content);
+  contentRef.current = tab.content;
+  const codeRef = useRef<CodeEditorHandle | null>(null);
+  const [caretLine, setCaretLine] = useState(1);
+  const mount = useCallback((el: HTMLTextAreaElement | null) => {
+    elRef.current = el;
+    if (el) el.value = contentRef.current;
+  }, []);
+  useLayoutEffect(() => {
+    const el = elRef.current;
+    if (el && el.value !== tab.content) el.value = tab.content;
+  }, [tab.content]);
+  useEffect(() => {
+    if (tab.highlightLine) codeRef.current?.goTo(tab.highlightLine);
+  }, [tab.highlightLine]);
+  return (
+    <CodeEditor
+      path={tab.path}
+      value={tab.content}
+      mount={mount}
+      handle={codeRef}
+      readOnly={readOnly}
+      label={`Editor for ${tab.path}`}
+      caretLine={caretLine}
+      onCaret={(position) => setCaretLine(position.line)}
+      onInput={onChange}
+    />
+  );
 };
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
@@ -384,7 +323,6 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
 
   // File tree & quick open
   const [entries, setEntries] = useState<WorkbenchFileEntry[]>([]);
-  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set());
   const [treeLoading, setTreeLoading] = useState(false);
   const [treeError, setTreeError] = useState<string | null>(null);
   const [quickOpenOpen, setQuickOpenOpen] = useState(false);
@@ -393,10 +331,17 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
   const [quickIndex, setQuickIndex] = useState(0);
 
   // Editor tabs
-  const [tabs, setTabs] = useState<EditorTab[]>([]);
-  const [activeTabPath, setActiveTabPath] = useState<string | null>(null);
+  const keptKey = `${projectId}:${worktreePath ?? ''}`;
+  const [tabs, setTabs] = useState<EditorTab[]>(() => keptTabs.get(keptKey)?.tabs ?? []);
+  const [activeTabPath, setActiveTabPath] = useState<string | null>(() => keptTabs.get(keptKey)?.active ?? null);
+  useEffect(() => {
+    keptTabs.set(keptKey, { tabs: tabs.map((t) => ({ ...t, saving: false })), active: activeTabPath });
+    if (!tabs.some((t) => t.content !== t.savedContent)) return;
+    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [keptKey, tabs, activeTabPath]);
   const [pendingClosePath, setPendingClosePath] = useState<string | null>(null);
-  const editorScrollRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Preview state
@@ -459,8 +404,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
         const tab: EditorTab = {
           path: res.path,
           name: res.name,
-          content: res.content,
-          savedContent: res.content,
+          content: lf(res.content),
+          savedContent: lf(res.content),
+          crlf: res.content.includes('\r\n'),
           digest: res.digest,
           revision: res.revision,
           language: res.language,
@@ -612,7 +558,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
           projectId,
           worktreePath,
           path: tab.path,
-          content: tab.content,
+          content: tab.crlf ? tab.content.replaceAll('\n', '\r\n') : tab.content,
           expectedDigest: tab.digest,
           ownedPaths,
         }),
@@ -620,7 +566,7 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       setTabs((prev) =>
         prev.map((t) =>
           t.path === tab.path
-            ? { ...t, saving: false, savedContent: t.content, digest: res.digest, saveError: null, conflict: null }
+            ? { ...t, saving: false, savedContent: tab.content, digest: res.digest, saveError: null, conflict: null }
             : t,
         ),
       );
@@ -685,8 +631,9 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
             t.path === filePath
               ? {
                   ...t,
-                  content: res.content,
-                  savedContent: res.content,
+                  content: lf(res.content),
+                  savedContent: lf(res.content),
+                  crlf: res.content.includes('\r\n'),
                   digest: res.digest,
                   revision: res.revision,
                   conflict: null,
@@ -732,13 +679,6 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
       cancelled = true;
     };
   }, [activeTabPath, apiFetch, ownedKey, panes.preview, projectId, renderPreviewPane, worktreePath]);
-
-  // Scroll highlighted line into view
-  useEffect(() => {
-    if (!activeTab?.highlightLine || !editorScrollRef.current) return;
-    const rowHeight = 20;
-    editorScrollRef.current.scrollTop = Math.max(0, (activeTab.highlightLine - 4) * rowHeight);
-  }, [activeTab?.path, activeTab?.highlightLine]);
 
   // Load existing terminal sessions
   useEffect(() => {
@@ -1001,32 +941,23 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
     });
   };
 
-  const visibleEntries = useMemo(() => {
-    return entries.filter((entry) => {
-      const parts = entry.path.split('/');
-      if (parts.length <= 1) return true;
-      for (let i = 1; i < parts.length; i++) {
-        const parent = parts.slice(0, i).join('/');
-        if (!expandedDirs.has(parent)) return false;
-      }
-      return true;
-    });
-  }, [entries, expandedDirs]);
-
-  const toggleDir = (dirPath: string) => {
-    setExpandedDirs((prev) => {
-      const next = new Set(prev);
-      if (next.has(dirPath)) next.delete(dirPath);
-      else next.add(dirPath);
-      return next;
-    });
-  };
+  const treeFiles = useMemo(
+    () =>
+      entries
+        .filter((entry) => entry.kind === 'file')
+        .map((entry) => ({
+          path: entry.path,
+          modified: entry.modified,
+          locked: entry.readonly && !isViewer,
+          open: tabs.some((t) => t.path === entry.path),
+        })),
+    [entries, isViewer, tabs],
+  );
 
   const showBottomDock = panes.terminal || panes.review || panes.agent;
-  const activeLines = useMemo(() => (activeTab ? activeTab.content.split(/\r?\n/) : []), [activeTab]);
 
   return (
-    <div ref={containerRef} className="flex h-full min-h-[520px] flex-col overflow-hidden rounded-lg border border-line bg-canvas text-fg">
+    <div ref={containerRef} className="flex h-full min-h-[520px] flex-col overflow-hidden bg-canvas text-fg">
       {/* Top Workbench Toolbar */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-3">
         <div className="flex min-w-0 items-center gap-2">
@@ -1148,42 +1079,10 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                 </div>
               ) : treeError ? (
                 <p className="p-3 text-[13px] text-bad">{treeError}</p>
-              ) : visibleEntries.length === 0 ? (
-                <p className="p-3 text-[13px] text-fg-faint">No files found.</p>
+              ) : treeFiles.length === 0 ? (
+                <p className="p-3 text-[13px] text-fg-subtle">This project has no files yet.</p>
               ) : (
-                visibleEntries.map((entry) => {
-                  const depth = entry.path.split('/').length - 1;
-                  const isOpen = expandedDirs.has(entry.path);
-                  const isActive = activeTabPath === entry.path;
-                  return (
-                    <button
-                      key={entry.path}
-                      type="button"
-                      onClick={() => (entry.kind === 'dir' ? toggleDir(entry.path) : void openFile(entry.path))}
-                      className={cx(
-                        'flex w-full items-center gap-1.5 px-2 py-1 text-left text-[13px] transition-colors',
-                        isActive ? 'bg-hover text-fg' : 'text-fg-muted hover:bg-hover/60',
-                      )}
-                      style={{ paddingLeft: `${8 + depth * 12}px` }}
-                      title={entry.path}
-                    >
-                      {entry.kind === 'dir' ? (
-                        <>
-                          {isOpen ? <ChevronDown className="h-3 w-3 shrink-0 text-fg-faint" /> : <ChevronRight className="h-3 w-3 shrink-0 text-fg-faint" />}
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-run/80" />
-                        </>
-                      ) : (
-                        <>
-                          <span className="w-3 shrink-0" />
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-fg-subtle" />
-                        </>
-                      )}
-                      <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                      {entry.modified && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" title="Modified" />}
-                      {entry.readonly && <Lock className="h-3 w-3 shrink-0 text-fg-faint" />}
-                    </button>
-                  );
-                })
+                <FileTree files={treeFiles} activePath={activeTabPath} onOpen={(path) => void openFile(path)} />
               )}
             </div>
           ) : (
@@ -1595,7 +1494,6 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
               {!activeTab ? (
                 <div className="flex flex-1 items-center justify-center p-6">
                   <EmptyState
-                    icon={<FileCode2 className="h-7 w-7" />}
                     title="No file open"
                     body="Select a file from the tree or press Ctrl+P to quick-open."
                     action={
@@ -1618,68 +1516,14 @@ export const WorkbenchPanel: React.FC<WorkbenchPanelProps> = ({
                   />
                 </div>
               ) : (
-                <div ref={editorScrollRef} className="relative min-h-0 flex-1 overflow-auto bg-canvas">
-                  <div className="relative flex min-h-full mono text-[13px] leading-[20px]">
-                    {/* Line numbers gutter */}
-                    <div className="sticky left-0 z-10 select-none border-r border-line bg-surface px-2.5 py-2 text-right text-fg-faint">
-                      {activeLines.map((_, idx) => {
-                        const ln = idx + 1;
-                        return (
-                          <div
-                            key={ln}
-                            className={cx(
-                              'h-[20px]',
-                              activeTab.highlightLine === ln && 'bg-run/25 text-run font-semibold',
-                            )}
-                          >
-                            {ln}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Highlighted layer + transparent editable textarea */}
-                    <div className="relative min-w-0 flex-1">
-                      <pre
-                        aria-hidden="true"
-                        className="pointer-events-none m-0 min-h-full whitespace-pre p-2 mono text-[13px] leading-[20px]"
-                      >
-                        {activeLines.map((line, idx) => {
-                          const ln = idx + 1;
-                          return (
-                            <div
-                              key={ln}
-                              className={cx('h-[20px]', activeTab.highlightLine === ln && 'bg-run/15')}
-                            >
-                              {tokenizeLine(line, activeTab.language).map((tok, ti) => (
-                                <span key={ti} className={TOKEN_CLASS[tok.kind]}>
-                                  {tok.text}
-                                </span>
-                              ))}
-                              {line.length === 0 ? ' ' : null}
-                            </div>
-                          );
-                        })}
-                      </pre>
-                      <textarea
-                        aria-label={`Editor for ${activeTab.path}`}
-                        spellCheck={false}
-                        readOnly={activeTab.readonly || isViewer}
-                        value={activeTab.content}
-                        onChange={(e) =>
-                          setTabs((prev) =>
-                            prev.map((t) =>
-                              t.path === activeTab.path
-                                ? { ...t, content: e.target.value, saveError: null }
-                                : t,
-                            ),
-                          )
-                        }
-                        className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre bg-transparent p-2 mono text-[13px] leading-[20px] text-transparent caret-fg focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
+                <TabEditor
+                  key={activeTab.path}
+                  tab={activeTab}
+                  readOnly={activeTab.readonly || isViewer}
+                  onChange={(content) =>
+                    setTabs((prev) => prev.map((t) => (t.path === activeTab.path ? { ...t, content, saveError: null } : t)))
+                  }
+                />
               )}
             </div>
           )}

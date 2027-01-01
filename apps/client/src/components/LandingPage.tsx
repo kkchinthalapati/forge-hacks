@@ -450,7 +450,7 @@ export function LandingPage() {
           </div>
           <figure>
             <Tilt>
-              <img src="/screens/shared-editor.webp" width="1192" height="640" loading="lazy" alt="Shared editor: two people editing one file, with the other person's named cursor on line five." />
+              <img src="/screens/shared-editor.webp" width="1192" height="640" loading="lazy" alt="Collab IDE: project files on the left and src/guard.js open, with a teammate's named cursor at the end of line nine." />
             </Tilt>
           </figure>
         </section>

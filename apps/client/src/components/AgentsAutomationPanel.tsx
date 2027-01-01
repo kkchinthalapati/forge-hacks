@@ -619,7 +619,7 @@ export const AgentsAutomationPanel: React.FC<AgentsAutomationPanelProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone={readyProviderCount > 0 ? 'ok' : 'warn'}>
               <Dot tone={readyProviderCount > 0 ? 'ok' : 'warn'} />
-              {readyProviderCount} ready real provider{readyProviderCount === 1 ? '' : 's'}
+              {loading && providers.length === 0 ? 'Checking providers' : `${readyProviderCount} ready real provider${readyProviderCount === 1 ? '' : 's'}`}
             </Badge>
             {canEdit && (
               <Button size="sm" variant="secondary" icon={<RefreshCw className="h-3.5 w-3.5" />} busy={refreshingProviders} onClick={() => void handleRefreshProviders()}>

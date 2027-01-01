@@ -1,15 +1,18 @@
 # Live multiplayer demo
 
-Two people can edit one file from two browsers. `npm run test:e2e:live` runs that path end to end: a guest joins by link, both type at once, a same-line conflict is shown, the host saves to the project, and revoking the invite removes the guest.
+Two people can edit one file from two browsers. `npm run test:e2e:live` covers that path: a guest joins by link, both type at once, a same-line conflict is shown, the host saves to the project, and revoking the invite removes the guest.
 
 ## In two browsers
 
 1. Run `npm run build`, then `npm start`, and open the printed link.
-2. Open **Collab IDE**, open a file from the project, and turn on **Share with room**.
-3. In **Team & Access**, create an **Editor** invite. Choose **Join as a guest in a new tab**, or send the link. For another machine, start FORGE with `npm start -- --lan`.
-4. Type in both windows. Separate edits merge as you type, and each person's cursor carries their name.
-5. Turn **Live** off in one window and change the same line in both. When you sync, choose **Use shared version** or **Keep my version**.
-6. Choose **Save to project**. If the file changed on disk in the meantime, FORGE refuses to overwrite it.
+2. Open **Collab IDE** and pick a file under **Files**, or press `Ctrl+P`.
+3. Choose **Invite**. Pick **Can edit** or **Can only watch**, keep **Also share** ticked, and choose **Create link**. Use **Join as a guest in a new tab**, or **Copy link** and send it. For another machine, start FORGE with `npm start -- --lan`.
+4. Type in both windows, on different lines. The edits merge, and each person's caret has their name and colour. Edits are sent about 250 ms after you pause, and at most 700 ms apart while you keep typing.
+5. Click someone's avatar to follow them. Click it again, or start typing, to stop.
+6. Click **Live sync on** in the status bar of one window to turn it off, then change the same line in both. If the conflict bar has not appeared, choose **Sync now**. Then choose **Use shared version** or **Keep my version**.
+7. As the host, choose **Save to project**. If the file changed on disk in the meantime, FORGE refuses to overwrite it.
+
+The switch above the editor shares or hides the open file. Files over 500 KB and binary files cannot be opened here.
 
 ## From a terminal
 
@@ -93,7 +96,7 @@ for await (const l of readline.createInterface({ input: process.stdin })) {
 
 ## Walkthrough
 
-Each step lists what you should see. All of them were run against a real host, with Chrome as the host's browser.
+Each step lists what you should see. These steps were run by hand on the previous version of the Collab IDE. The labels below are updated for the current one, but the steps have not been repeated by hand.
 
 ### 1. Start a host
 
@@ -104,17 +107,17 @@ npm start
 
 Open the `[forge] open:` link it prints. On first run choose **Skip for now** through setup, connect any Git project, then open **Collab IDE**.
 
-You should see a **Live** badge at the top of the panel.
+You should see **Live** in the status bar at the bottom of the panel.
 
 ### 2. Share a file
 
-1. In **Shared Editor**, select **Open a file**, enter `src/demo.ts`, and press Enter.
-2. Type three lines and select **Sync now**.
-3. Turn on **Share with room**. Until you do, guests get the file name but not the source, and cannot edit.
+1. In **Editor**, select **Open or create a file** (the plus button), enter `src/demo.ts`, and select **Open**.
+2. Type three lines. The status bar says **Synced** when they reach the host.
+3. Turn on **Share this file with the room**, the switch above the editor. Until you do, guests get the file name but not the source, and cannot edit.
 
 ### 3. Join as a second participant
 
-1. In **Team & Access**, select **Create invite** with the role **Editor**, then copy the token. It starts with `fci_`.
+1. In **Team & Access**, select **Create invite** with the role **Editor**, then **Copy link**. The token is the part of the link after `#token=`. It starts with `fci_`.
 2. In a terminal, run:
 
 ```
@@ -133,17 +136,17 @@ The guest prints `200 applied`. The host's editor changes without a refresh.
 
 In the guest, run `here 2`.
 
-Bob appears in the host's participant list. Presence lasts 30 seconds unless renewed. There is no "left" event: a guest who disconnects stays listed until that time runs out.
+Bob appears among the people at the top of the host's panel. Presence lasts 30 seconds unless renewed. There is no "left" event: a guest who disconnects stays listed until that time runs out.
 
 ### 6. Cause a real conflict
 
 1. In the guest, run `show` so it holds the current version.
-2. In the host's editor, change line 2 and select **Sync now**.
+2. In the host's editor, change line 2 and wait for **Synced**.
 3. In the guest, run `edit 2 bob disagrees`. Do not run `show` first.
 
 The guest prints `409 conflict` with the base, host and guest text for line 2. The host's text is kept.
 
-To see it from the host's side, turn **Live** off, type in the editor, then have the guest edit the same line. The panel shows both versions and keeps your draft until you choose one.
+To see it from the host's side, click **Live sync on** to turn it off, type in the editor, then have the guest run `show` and edit the same line. The panel shows both versions and keeps your draft until you choose one.
 
 ### 7. Disconnect, then recover
 
@@ -166,7 +169,8 @@ The nine problems listed in the first version of this page are fixed, and each h
 ## Not verified
 
 - Two machines over a network (`--lan`). Everything ran on one computer.
-- Undo and redo over the live connection.
+- The walkthrough above, by hand, on the current interface.
+- Undo and redo by hand between two browsers.
 - Long sessions, or more than twelve simultaneous connections in a room.
 
 ## Run the tests

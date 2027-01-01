@@ -16,8 +16,10 @@ export type CollabLiveErrorCode = typeof errorCodes[number];
 
 /**
  * ready starts the first page automatically. Send ordered event frames, then
- * replay-complete even for an empty page. nextSeq is the last event sent or
- * the requested cursor. If hasMore, wait for replay since nextSeq. Otherwise
+ * replay-complete even for an empty page. nextSeq is the last sequence scanned
+ * (including permission-filtered events), or the requested cursor if none.
+ * After applying the page, persist nextSeq even if no events were visible.
+ * If hasMore, wait for replay since nextSeq. Otherwise
  * drain newer events in order and continue live without a subscription gap.
  * latestSeq is informational. Never advance past unapplied events. Ignore
  * seq <= applied cursor. Global allocation means room sequences can have gaps.

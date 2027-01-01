@@ -8,6 +8,8 @@ export interface NavItem {
   needsMission: boolean;
   /** Lays itself out inside the viewport instead of scrolling the page. */
   fullHeight?: boolean;
+  /** Fills the main area edge to edge, like an editor window. */
+  bleed?: boolean;
 }
 
 export interface NavGroup {
@@ -34,7 +36,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     id: 'team',
     label: 'Team',
     items: [
-      { id: 'collab', label: 'Collab IDE', hint: 'Edit files together', needsMission: false, fullHeight: true },
+      { id: 'collab', label: 'Collab IDE', hint: 'Edit files together', needsMission: false, fullHeight: true, bleed: true },
       { id: 'fleet', label: 'Agent Fleet', hint: 'Live agent terminals and input', needsMission: true, fullHeight: true },
       { id: 'hooks', label: 'Hooks & Rules', hint: 'Every tool call, replay and guardrails', needsMission: false },
       { id: 'context', label: 'Project Context', hint: 'Shared decisions and conventions', needsMission: false },
@@ -44,7 +46,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     id: 'workspace',
     label: 'Workspace',
     items: [
-      { id: 'workbench', label: 'Workbench', hint: 'Editor, terminal and Git', needsMission: false, fullHeight: true },
+      { id: 'workbench', label: 'Workbench', hint: 'Editor, terminal and Git', needsMission: false, fullHeight: true, bleed: true },
       { id: 'agents-auto', label: 'Agents & Auto', hint: 'Providers, budgets, MCP and schedules', needsMission: false, fullHeight: true },
       { id: 'design-browser', label: 'Design Browser', hint: 'Annotate a running preview', needsMission: false, fullHeight: true },
     ],
