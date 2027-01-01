@@ -9,13 +9,13 @@ Fill these in from the final run, on the commit that is submitted. Leave **TO FI
 | Item | Command or action | Result |
 | --- | --- | --- |
 | Submitted commit | `git rev-parse HEAD` | TO FILL |
-| Host integrity and security changes are merged into that commit | Check `apps/host/src/git/gitService.ts` has `integrateBase` and `mergeVerified` | TO FILL |
-| Type check | `npm run typecheck` | TO FILL |
-| Host and client tests | `npm test` | TO FILL |
-| Production build | `npm run build` | TO FILL |
-| Secret scan | `npm run security:scan` | TO FILL |
-| Browser walkthrough of every screen | `npm run test:e2e` | TO FILL |
-| Two-browser walkthrough | `npm run test:e2e:live` | TO FILL |
+| Host integrity and security changes are merged into that commit | Check `apps/host/src/git/gitService.ts` has `integrateBase` and `mergeVerified` | Yes, both present (1 Jan 2027) |
+| Type check | `npm run typecheck` | Passed, 1 Jan 2027 |
+| Host and client tests | `npm test` | Passed, 1 Jan 2027: 252 host (run in three shards) and 51 client. The collaboration tests were rerun after the last host change; the other host tests were not |
+| Production build | `npm run build` | Passed, 1 Jan 2027 |
+| Secret scan | `npm run security:scan` | Passed, 1 Jan 2027, 260 files |
+| Browser walkthrough of every screen | `npm run test:e2e` | Passed on the final build, 1 Jan 2027 |
+| Two-browser walkthrough | `npm run test:e2e:live` | Passed on the final build, 1 Jan 2027 |
 | Fresh clone follows the README steps | Manual | TO FILL |
 | Full demo rehearsed from [DEMO.md](DEMO.md) | Manual | TO FILL |
 | Shared editing between two machines with `--lan` | Manual | TO FILL |
