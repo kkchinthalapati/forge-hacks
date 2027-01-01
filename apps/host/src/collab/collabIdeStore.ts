@@ -1744,6 +1744,15 @@ export class CollabIdeService {
     return rows.map((r) => this.mapInvite(r));
   }
 
+  /** Takes people out of the room list once their last session is revoked, instead of when their presence expires. */
+  private clearSignedOutPresence(roomId: string, revokedAt: number): void {
+    this.db
+      .prepare(`DELETE FROM collab_ide_presence WHERE room_id = ?
+        AND member_id IN (SELECT member_id FROM collab_ide_sessions WHERE room_id = ? AND revoked_at = ?)
+        AND member_id NOT IN (SELECT member_id FROM collab_ide_sessions WHERE room_id = ? AND revoked_at IS NULL)`)
+      .run(roomId, roomId, revokedAt, roomId);
+  }
+
   revokeInvite(auth: CollabAuthContext, roomId: string, inviteId: string, revokeLinkedSessions = true): CollabInvite {
     this.assertRoomBoundary(auth, roomId);
     this.assertRole(auth, ['host']);
@@ -1767,6 +1776,7 @@ export class CollabIdeService {
         .prepare('UPDATE collab_ide_sessions SET revoked_at = ? WHERE invite_id = ? AND revoked_at IS NULL')
         .run(now, inviteId);
       revokedSessions = Number(res.changes ?? 0);
+      this.clearSignedOutPresence(roomId, now);
     }
 
     const updated = this.mapInvite(
@@ -2004,6 +2014,7 @@ export class CollabIdeService {
     this.db
       .prepare('UPDATE collab_ide_sessions SET revoked_at = ? WHERE id = ? AND room_id = ?')
       .run(now, sessionId, roomId);
+    this.clearSignedOutPresence(roomId, now);
     const updated = this.mapSession(
       this.db.prepare('SELECT * FROM collab_ide_sessions WHERE id = ?').get(sessionId) as Record<string, unknown>,
     );

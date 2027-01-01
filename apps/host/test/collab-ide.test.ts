@@ -324,6 +324,19 @@ describe('Collaborative IDE & Team Management (WS1)', () => {
       })
     ).json();
 
+    const inRoom = async () =>
+      ((await h.app.inject({ method: 'GET', url: `/api/collab/rooms/${roomA.id}/snapshot`, headers: { authorization: `Bearer ${hostA}` } }))
+        .json().presence as Array<{ displayName: string }>).map((p) => p.displayName).sort();
+    for (const person of [alice, charlie]) {
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/collab/rooms/${roomA.id}/presence`,
+        headers: { authorization: `Bearer ${person.sessionToken}` },
+        payload: { clientId: 'browser', activeFilePath: null, cursor: null, status: 'active' },
+      });
+    }
+    expect(await inRoom()).toEqual(['Alice', 'Charlie']);
+
     const revokeInvRes = await h.app.inject({
       method: 'POST',
       url: `/api/collab/rooms/${roomA.id}/invites/${tempInv.invite.id}/revoke`,
@@ -338,6 +351,7 @@ describe('Collaborative IDE & Team Management (WS1)', () => {
       headers: { authorization: `Bearer ${charlie.sessionToken}` },
     });
     expect(charlieAfter.statusCode).toBe(401);
+    expect(await inRoom()).toEqual(['Alice']);
 
     // Direct session revocation rejects Alice immediately
     const revSessRes = await h.app.inject({
@@ -353,6 +367,7 @@ describe('Collaborative IDE & Team Management (WS1)', () => {
       headers: { authorization: `Bearer ${alice.sessionToken}` },
     });
     expect(aliceAfter.statusCode).toBe(401);
+    expect(await inRoom()).toEqual([]);
   });
 
   it('enforces viewer read-only, shareConsent gating, file locks, and ownedPaths permissions', async () => {

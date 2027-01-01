@@ -16,6 +16,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.FORGE_E2E_PORT ?? 4498);
 const BASE = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.FORGE_E2E_SHOTS;
+const DEADLINE_MS = 300_000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(what, check, timeoutMs = 30_000) {
@@ -91,6 +92,173 @@ async function runMission(projectId) {
     throw new Error(`${err.message}\n  ${progress}`);
   });
   return mission.id;
+}
+
+/** A second guest joins through the Invite dialog, then both sides edit, move, undo and lose the network. */
+async function collabSession({ open, shot, hana, room, projectId }) {
+  const FILE = 'src/formatter.js';
+  const PRIVATE = 'package.json';
+  const openFile = async (filePath) => {
+    await hana.getByRole('button', { name: 'Open or create a file' }).click();
+    await hana.getByLabel('File path in the project').fill(filePath);
+    await hana.getByRole('button', { name: 'Open', exact: true }).click();
+    const editor = hana.getByLabel(`Code editor for ${filePath}`);
+    await editor.waitFor();
+    return editor;
+  };
+
+  step('A guest joins from the Invite dialog and sees only what is shared');
+  await openFile(PRIVATE);
+  const hanaEditor = await openFile(FILE);
+  const original = await hanaEditor.inputValue();
+  await hana.getByRole('button', { name: 'Invite', exact: true }).click();
+  const dialog = hana.getByRole('dialog');
+  assert(await dialog.getByRole('checkbox', { name: /Also share/ }).isChecked(), 'the dialog offers to share the open file');
+  await dialog.getByRole('button', { name: 'Create link' }).click();
+  const link = await dialog.getByRole('link', { name: 'Join as a guest in a new tab' }).getAttribute('href');
+  await hana.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+
+  const priya = await open('second guest');
+  await priya.goto(link);
+  await priya.getByLabel('Your name').fill('Priya');
+  await priya.getByRole('button', { name: 'Join room' }).click();
+  const tree = priya.getByRole('tree', { name: 'Project files' });
+  await tree.waitFor();
+  const guestRow = (filePath) => tree.locator(`[role=treeitem][title="${filePath}"]`);
+  await guestRow(PRIVATE).click();
+  await priya.getByText('The host has not shared this file').waitFor();
+  assert.equal(await priya.getByLabel(`Code editor for ${PRIVATE}`).count(), 0, 'a private file has no editor for the guest');
+  if (!(await guestRow(FILE).isVisible())) await guestRow('src').click();
+  await guestRow(FILE).click();
+  const priyaEditor = priya.getByLabel(`Code editor for ${FILE}`);
+  await priyaEditor.waitFor();
+  assert.equal(await priyaEditor.inputValue(), original, 'the guest sees the shared text');
+
+  const asGuest = (url) =>
+    priya.evaluate(async (target) => {
+      const { token } = JSON.parse(sessionStorage.getItem('forge.collab.guest'));
+      const res = await fetch(target, { headers: { authorization: 'Bearer ' + token } });
+      return { status: res.status, text: await res.text() };
+    }, url);
+  const mine = await asGuest(`/api/collab/rooms/${room.id}/buffers`);
+  assert.equal(mine.status, 200, 'the guest can read its own room');
+  assert(!mine.text.includes('node --check server.mjs'), 'the text of a private file never reaches the guest');
+
+  const other = await api('POST', '/api/collab/rooms', { name: 'Another room', projectId });
+  await api('POST', `/api/collab/rooms/${other.room.id}/buffers`, { filePath: 'other.md', content: 'OTHER ROOM TEXT', shareConsent: true });
+  for (const part of ['snapshot', 'buffers']) {
+    const res = await asGuest(`/api/collab/rooms/${other.room.id}/${part}`);
+    assert([403, 404].includes(res.status), `the guest gets ${res.status} for the ${part} of another room`);
+    assert(!res.text.includes('OTHER ROOM TEXT'), 'nothing leaks from another room');
+  }
+
+  const caretTo = (editor, pos) => editor.evaluate((el, at) => { el.focus(); el.setSelectionRange(at, at); }, pos);
+  const both = async () => [await hanaEditor.inputValue(), await priyaEditor.inputValue()];
+  const converge = (what, expected, timeoutMs = 20_000) =>
+    until(what, async () => (await both()).every((v) => v === expected), timeoutMs).catch(async (err) => {
+      const [h, g] = await both();
+      throw new Error(`${err.message}\n--- expected ---\n${expected}\n--- host ---\n${h}\n--- guest ---\n${g}`);
+    });
+
+  step('Edits cross both ways, and two at once on different lines both survive');
+  let text = `// one from Hana\n${original}`;
+  await caretTo(hanaEditor, 0);
+  await hana.keyboard.type('// one from Hana\n');
+  await converge('the host edit to reach the guest', text);
+  await caretTo(priyaEditor, text.length);
+  await priya.keyboard.type('// two from Priya\n');
+  text += '// two from Priya\n';
+  await converge('the guest edit to reach the host', text);
+  await caretTo(hanaEditor, text.indexOf('\n'));
+  await caretTo(priyaEditor, text.length - 1);
+  await Promise.all([hana.keyboard.type(' at the same time', { delay: 40 }), priya.keyboard.type(' at the same time', { delay: 40 })]);
+  text = text.replace('// one from Hana', '$& at the same time').replace('// two from Priya', '$& at the same time');
+  await converge('both simultaneous edits', text);
+
+  step('Each person has their own colour, and a caret that follows its line');
+  const colourOf = (page, name) =>
+    page
+      .getByLabel('People in this room')
+      .getByRole('button', { name: `Follow ${name}`, exact: true })
+      .locator('span')
+      .first()
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+  const { members } = await api('GET', `/api/collab/rooms/${room.id}/snapshot`);
+  const hostName = members.find((m) => m.role === 'host').displayName;
+  const [priyaColour, hanaColour] = [await colourOf(hana, 'Priya'), await colourOf(priya, hostName)];
+  assert.notEqual(priyaColour, hanaColour, 'host and guest have different colours');
+  const remoteCaret = hana.locator('.caret-name', { hasText: 'Priya' });
+  const caretLine = async () =>
+    (await remoteCaret.count()) === 1 &&
+    remoteCaret.evaluate((el) => Math.round(new DOMMatrix(el.parentElement.style.transform.replace(/[\d.]+ch/, '0px')).m42 / 20) + 1);
+  const lineOf = (value, needle) => value.slice(0, value.indexOf(needle)).split('\n').length;
+  await caretTo(priyaEditor, text.indexOf('return {'));
+  const before = lineOf(text, 'return {');
+  await until('the guest caret on its line', async () => (await caretLine()) === before);
+  assert.equal(await remoteCaret.evaluate((el) => getComputedStyle(el).backgroundColor), priyaColour, 'the caret has the colour of its person');
+  await caretTo(hanaEditor, 0);
+  await hana.keyboard.type('// a\n// b\n// c\n');
+  text = '// a\n// b\n// c\n' + text;
+  await converge('three lines above the caret', text);
+  await until('the guest caret to move down with its line', async () => (await caretLine()) === before + 3).catch(async (err) => {
+    throw new Error(`${err.message}: expected line ${before + 3}, drawn on ${await caretLine()}`);
+  });
+  assert.equal(
+    await priyaEditor.evaluate((el) => el.value.slice(el.selectionStart, el.selectionStart + 8)),
+    'return {',
+    'the guest keeps its own place too',
+  );
+  await shot(hana, 'remote-caret');
+
+  step('Undo takes back only your own edit');
+  await caretTo(priyaEditor, text.length);
+  await priya.keyboard.insertText('// PRIYA UNDOES THIS\n');
+  await converge('the edit to undo', text + '// PRIYA UNDOES THIS\n');
+  await caretTo(hanaEditor, 0);
+  await hana.keyboard.insertText('// HANA KEEPS THIS\n');
+  await converge('the later host edit', '// HANA KEEPS THIS\n' + text + '// PRIYA UNDOES THIS\n');
+  await priyaEditor.focus();
+  await priya.keyboard.press('ControlOrMeta+z');
+  text = '// HANA KEEPS THIS\n' + text;
+  await converge('undo to remove only the guest edit', text);
+
+  step('A guest who loses the network catches up, with the edit made offline');
+  await priya.context().setOffline(true);
+  await caretTo(priyaEditor, text.length);
+  await priya.keyboard.insertText('// Priya, offline\n');
+  await caretTo(hanaEditor, 0);
+  await hana.keyboard.insertText('// Hana, meanwhile\n');
+  const shared = async () =>
+    (await api('GET', `/api/collab/rooms/${room.id}/buffers`)).find((b) => b.filePath === FILE).content;
+  await until('the host edit to save', async () => (await shared()).startsWith('// Hana, meanwhile\n'));
+  assert(!(await shared()).includes('// Priya, offline'), 'the guest really is offline');
+  await priya.context().setOffline(false);
+  text = '// Hana, meanwhile\n' + text + '// Priya, offline\n';
+  await converge('both sides to agree after the reconnect', text, 30_000);
+  assert.equal(await shared(), text, 'the host stored the same text');
+
+  step('Bad and revoked invites say so');
+  await hana.getByRole('tab', { name: /Team & Access/ }).click();
+  await hana.getByPlaceholder('Label (e.g. Frontend reviewer)').fill('Late link');
+  await hana.getByRole('button', { name: 'Create invite' }).click();
+  const late = await hana.getByRole('link', { name: 'Join as a guest in a new tab' }).getAttribute('href');
+  const lateRow = hana.getByRole('listitem').filter({ hasText: 'Late link' }).filter({ hasText: '0/' });
+  await lateRow.getByRole('button', { name: 'Revoke' }).click();
+  await lateRow.getByText('Revoked', { exact: true }).waitFor();
+  for (const [who, href, message] of [
+    ['invalid invite', `${BASE}/collab/join#token=not-a-real-invite`, /invite.*invalid/i],
+    ['revoked invite', late, /invite.*revoked/i],
+  ]) {
+    const page = await open(who);
+    await page.goto(href);
+    await page.getByLabel('Your name').fill('Nobody');
+    await page.getByRole('button', { name: 'Join room' }).click();
+    await page.getByRole('alert').filter({ hasText: message }).waitFor();
+    assert(await page.getByRole('heading', { name: 'Join the shared editor' }).isVisible(), `the ${who} page is not blank`);
+    await page.context().close();
+  }
+  await priya.context().close();
 }
 
 async function main() {
@@ -206,6 +374,8 @@ async function main() {
   await api('POST', `/api/collab/rooms/${room.id}/invites/${invite.invite.id}/revoke`, { revokeSessions: true });
   await omar.getByText(/access to this room (has )?ended/i).first().waitFor();
 
+  await collabSession({ open, shot, hana, room, projectId: project.id });
+
   step('Replay and evidence');
   const missionId = await mission;
   const record = await api('GET', `/api/missions/${missionId}/record`);
@@ -237,8 +407,14 @@ async function main() {
   step('PASSED');
 }
 
+let deadline;
 try {
-  await main();
+  await Promise.race([
+    main(),
+    new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error(`The whole run took longer than ${DEADLINE_MS / 1000} seconds`)), DEADLINE_MS);
+    }),
+  ]);
 } catch (err) {
   console.error('[live-e2e] FAIL:', err);
   if (SHOTS) {
@@ -248,6 +424,8 @@ try {
   if (hostLog.trim()) console.error(hostLog.slice(-2000).replaceAll(api.token ?? '\0', '[token]'));
   process.exitCode = 1;
 } finally {
+  clearTimeout(deadline);
+  setTimeout(() => process.exit(1), 20_000).unref(); // Cleanup must not hang either.
   await browser?.close().catch(() => {});
   if (host) {
     host.kill();
@@ -259,3 +437,4 @@ try {
     console.warn(`[live-e2e] Could not remove ${temp}: ${err.message}`);
   }
 }
+process.exit(); // Steps abandoned at the deadline must not keep the process alive.

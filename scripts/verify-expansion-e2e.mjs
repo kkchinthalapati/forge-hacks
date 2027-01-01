@@ -19,6 +19,10 @@ import { chromium } from '@playwright/test';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_PORT = Number(process.env.FORGE_E2E_PORT ?? 4499);
 const BASE_URL = `http://127.0.0.1:${HOST_PORT}`;
+const DEADLINE_MS = 180_000;
+
+let hostProc = null;
+let browser = null;
 
 function fail(msg) {
   console.error(`[e2e] FAIL: ${msg}`);
@@ -88,9 +92,6 @@ async function main() {
 
   const tempDataDir = mkdtempSync(path.join(os.tmpdir(), 'forge-e2e-data-'));
   const tempRepoDir = mkdtempSync(path.join(os.tmpdir(), 'forge-e2e-repo-'));
-
-  let hostProc = null;
-  let browser = null;
 
   try {
     console.log('[e2e] Creating disposable demo repo...');
@@ -304,6 +305,14 @@ async function main() {
     rmSync(tempRepoDir, { recursive: true, force: true });
   }
 }
+
+// Closing the browser and host makes whatever main() is waiting on fail, so its own cleanup still runs.
+setTimeout(() => {
+  fail(`The whole run took longer than ${DEADLINE_MS / 1000} seconds`);
+  setTimeout(() => process.exit(1), 15_000).unref();
+  void browser?.close().catch(() => {});
+  hostProc?.kill();
+}, DEADLINE_MS).unref();
 
 main().catch((err) => {
   fail(err instanceof Error ? err.stack ?? err.message : String(err));
