@@ -2,7 +2,7 @@
 
 **Many agents. One careful merge.** FORGE runs coding agents side by side on your machine, each in its own Git worktree. It checks their work independently, and nothing reaches your branch until a person says so.
 
-Built for **ForgeHacks 2026**. [Live site](https://forge-coldd1.vercel.app) · [Downloads](https://github.com/kkchinthalapati/forge-hacks/releases/latest) · [Three-minute demo script](docs/DEMO.md)
+Built for **ForgeHacks 2026**. [Live site](https://forge-blond-omega.vercel.app) · [Downloads](https://github.com/kkchinthalapati/forge-hacks/releases/latest) · [Three-minute demo script](docs/DEMO.md)
 
 ![Mission Control during a run: one agent waits for approval, one task is ready to review, one is queued](apps/client/public/screens/mission-control.webp)
 
