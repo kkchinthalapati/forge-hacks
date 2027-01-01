@@ -257,7 +257,15 @@
   }
 }
 
+@keyframes caret-name {
+  0%, 80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.caret-name { animation: caret-name 5s ease-out both; }
+
 @media (prefers-reduced-motion: reduce) {
+  .caret-name { animation: none; }
+
   *,
   *::before,
   *::after {
@@ -269,9 +277,20 @@
 /* Personalization (onboarding): density + motion preferences */
 html[data-density="compact"] { font-size: 13px; }
 html[data-density="compact"] .field { padding: 5px 8px; }
+html[data-reduce-motion="true"] .caret-name { animation: none; }
 html[data-reduce-motion="true"] *,
 html[data-reduce-motion="true"] *::before,
 html[data-reduce-motion="true"] *::after {
   animation-duration: 0.01ms !important;
   transition-duration: 0.01ms !important;
 }
+
+/* Code colours. Built from the theme's own tokens, so every theme and import keeps its contrast. */
+.syn-keyword { color: var(--color-brand-light); font-weight: 600; }
+.syn-string { color: var(--color-ok); }
+.syn-number { color: var(--color-warn); }
+.syn-comment { color: var(--color-fg-faint); font-style: italic; }
+.syn-function { color: var(--color-run); }
+.syn-type { color: var(--color-needs); }
+.syn-property { color: var(--color-run); }
+.syn-heading { color: var(--color-fg); font-weight: 700; }

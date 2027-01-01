@@ -15,7 +15,7 @@ interface TopBarProps {
   canStartMission: boolean;
   onOpenNav: () => void;
   onOpenPalette: () => void;
-  onShare: () => void;
+  onShare: (() => void) | null;
   onNewMission: () => void;
 }
 
@@ -83,9 +83,11 @@ export const TopBar: React.FC<TopBarProps> = (p) => {
           <kbd className="hidden mono text-[11px] sm:inline">{KBD}</kbd>
         </button>
 
-        <Button size="sm" variant="secondary" aria-label="Share room" icon={<Share2 className="h-3.5 w-3.5" />} onClick={p.onShare}>
-          <span className="hidden sm:inline">Share room</span>
-        </Button>
+        {p.onShare && (
+          <Button size="sm" variant="secondary" aria-label="Share room" icon={<Share2 className="h-3.5 w-3.5" />} onClick={p.onShare}>
+            <span className="hidden sm:inline">Share room</span>
+          </Button>
+        )}
         {p.canStartMission && (
           <Button size="sm" variant="primary" aria-label="New mission" icon={<Plus className="h-3.5 w-3.5" />} onClick={p.onNewMission}>
             <span className="hidden sm:inline">New mission</span>
