@@ -2194,7 +2194,7 @@ export const CollabIdePanel: React.FC<CollabIdePanelProps> = ({
               {snapshot.members.map((m) => (
                 <li key={m.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <ParticipantAvatar name={m.displayName} kind="human" color={colors.get(m.id) ?? m.color} size="sm" />
+                    <ParticipantAvatar name={m.displayName} kind="human" color={colors(m.id)} size="sm" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="truncate font-medium text-fg">{m.displayName}</span>
