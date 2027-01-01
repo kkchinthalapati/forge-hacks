@@ -337,6 +337,7 @@ export const JoinView: React.FC<JoinViewProps> = ({ onOpenDesktop }) => {
             open={openApprovals}
             all={approvals}
             isViewer={isViewer}
+            isHost={(session.role as RoomRole) === 'host'}
             taskTitle={(id) => snapshot?.tasks.find((t) => t.id === id)?.title}
             notify={notify}
             compact

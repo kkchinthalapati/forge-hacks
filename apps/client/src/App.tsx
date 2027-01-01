@@ -1099,6 +1099,7 @@ export const App: React.FC = () => {
         open={pausedApprovals}
         all={allApprovals}
         isViewer={isViewer}
+        isHost={currentRole === 'host'}
         taskTitle={taskTitle}
         onSelectTask={selectTask}
         notify={notify}
