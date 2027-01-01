@@ -2,6 +2,33 @@
 
 This checklist tracks the exact status of public distribution requirements and separates verified evidence from unverified targets. **Never claim an unverified download URL is live.**
 
+## Submission readiness
+
+Fill these in from the final run, on the commit that is submitted. Leave **TO FILL** on anything that was not run.
+
+| Item | Command or action | Result |
+| --- | --- | --- |
+| Submitted commit | `git rev-parse HEAD` | TO FILL |
+| Host integrity and security changes are merged into that commit | Check `apps/host/src/git/gitService.ts` has `integrateBase` and `mergeVerified` | TO FILL |
+| Type check | `npm run typecheck` | TO FILL |
+| Host and client tests | `npm test` | TO FILL |
+| Production build | `npm run build` | TO FILL |
+| Secret scan | `npm run security:scan` | TO FILL |
+| Browser walkthrough of every screen | `npm run test:e2e` | TO FILL |
+| Two-browser walkthrough | `npm run test:e2e:live` | TO FILL |
+| Fresh clone follows the README steps | Manual | TO FILL |
+| Full demo rehearsed from [DEMO.md](DEMO.md) | Manual | TO FILL |
+| Shared editing between two machines with `--lan` | Manual | TO FILL |
+| README screenshots match the current interface | Manual | TO FILL |
+| Live site and download links open | Manual | TO FILL |
+
+Known open items:
+
+- [ ] There is no `LICENSE` file. The README says the license is pending.
+- [ ] `npm audit --omit=dev` lists 4 moderate advisories through `@fastify/static`. `npm audit fix` offers an update; it has not been applied or tested.
+- [ ] Desktop installers are unsigned. See the table below for what was checked on each platform.
+- [ ] Published installers may be older than the submitted source. Check their version before pointing people to them.
+
 ## Verified vs unverified platforms (current checkout)
 
 | Platform / Artifact | Exact filename | Build config | SHA-256 manifest | Clean-machine GUI install | Signing / notarization | Status |
